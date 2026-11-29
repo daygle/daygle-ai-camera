@@ -42,10 +42,19 @@ REJECTED_SHARE_BELOW = 0.75
 MAX_CONFIRMED_LOST = 0.2
 # Floors considered, 0.30 to 0.90 in 0.05 steps.
 CANDIDATE_FLOORS = tuple(round(0.30 + step * 0.05, 2) for step in range(13))
+# Confidence-raise suggestions the admin removed with Dismiss are remembered
+# per camera, label and suggested floor; the oldest are dropped past
+# MAX_DISMISSED_TUNING.
+DISMISSED_TUNING_KEY = 'ai_insights_dismissed_tuning'
+MAX_DISMISSED_TUNING = 200
 
 TAGS_WINDOW_DAYS = 7
 MIN_TAG_COUNT = 3
 MAX_TAGS_PER_CAMERA = 5
+# Frequent-tag suggestions the admin removed with Dismiss are remembered here
+# per camera and tag; the oldest entries are dropped past MAX_DISMISSED_TAGS.
+DISMISSED_TAGS_KEY = 'ai_insights_dismissed_tags'
+MAX_DISMISSED_TAGS = 200
 
 
 def _cameras() -> list[dict[str, Any]]:
@@ -61,6 +70,38 @@ def _cameras() -> list[dict[str, Any]]:
 def _camera_name(cameras: list[dict[str, Any]], camera_id: str) -> str:
     camera = next((c for c in cameras if str(c.get('id') or '') == camera_id), None)
     return str((camera or {}).get('name') or camera_id)
+
+
+def _dismissed_tuning() -> list[dict[str, Any]]:
+    """Removed minimum-confidence suggestions as ``{camera_id, label,
+    min_confidence}``. Unreadable entries are ignored rather than breaking
+    the card."""
+    try:
+        raw = _state.database.get_setting(DISMISSED_TUNING_KEY)
+    except Exception:  # noqa: BLE001 - settings unreadable: offer everything again
+        logger.warning('Could not read dismissed AI confidence suggestions', exc_info=True)
+        return []
+    dismissed = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get('label') or '').strip().lower()
+        try:
+            floor = float(item['min_confidence'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if label and math.isfinite(floor):
+            dismissed.append({'camera_id': str(item.get('camera_id') or ''), 'label': label,
+                              'min_confidence': floor})
+    return dismissed
+
+
+def _tuning_dismissed(camera_id: str, label: str, min_confidence: float,
+                      dismissed: list[dict[str, Any]]) -> bool:
+    # A dismissal covers the raise the admin saw and any smaller one; a
+    # suggestion that now needs a bigger raise is offered again.
+    return any(d['camera_id'] == camera_id and d['label'] == label
+               and min_confidence <= d['min_confidence'] + 0.001 for d in dismissed)
 
 
 def current_min_confidence(camera: dict[str, Any] | None, label: str) -> float | None:
@@ -128,6 +169,7 @@ def tuning_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, Any]]:
         if row.get('zone_name'):
             zones[key].add(str(row['zone_name']))
     cameras = _cameras()
+    dismissed = _dismissed_tuning()
     suggestions = []
     for (camera_id, label), judged in sorted(grouped.items()):
         found = suggest_floor(judged)
@@ -137,6 +179,8 @@ def tuning_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, Any]]:
         current = current_min_confidence(camera, label)
         # Only a raise is a suggestion, and only for a rule that exists.
         if current is None or found['min_confidence'] <= current + 0.01:
+            continue
+        if _tuning_dismissed(camera_id, label, found['min_confidence'], dismissed):
             continue
         suggestions.append({
             'camera_id': camera_id,
@@ -150,6 +194,23 @@ def tuning_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, Any]]:
     return suggestions
 
 
+def _dismissed_tags() -> set[tuple[str, str]]:
+    """Removed frequent-tag suggestions as ``(camera_id, tag)`` pairs."""
+    try:
+        raw = _state.database.get_setting(DISMISSED_TAGS_KEY)
+    except Exception:  # noqa: BLE001 - settings unreadable: offer everything again
+        logger.warning('Could not read dismissed AI tags', exc_info=True)
+        return set()
+    dismissed = set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        tag = str(item.get('tag') or '').strip().lower()
+        if tag:
+            dismissed.add((str(item.get('camera_id') or ''), tag))
+    return dismissed
+
+
 def frequent_tags(days: int = TAGS_WINDOW_DAYS) -> list[dict[str, Any]]:
     """AI tags named often on a camera that no detector class or AI tag alert covers."""
     from app.ai_tag_alerts import zone_rules
@@ -157,6 +218,7 @@ def frequent_tags(days: int = TAGS_WINDOW_DAYS) -> list[dict[str, Any]]:
 
     since = (datetime.now(UTC) - timedelta(days=max(1, int(days)))).isoformat()
     cameras = _cameras()
+    dismissed = _dismissed_tags()
     watched: dict[str, set[str]] = {}
     for camera in cameras:
         words = {str(term).strip().lower() for _zone, rule in zone_rules(camera) for term in rule.get('tags') or []}
@@ -168,12 +230,50 @@ def frequent_tags(days: int = TAGS_WINDOW_DAYS) -> list[dict[str, Any]]:
             continue
         if canonical_label(tag) is not None or tag in watched.get(camera_id, set()):
             continue
+        if (camera_id, tag) in dismissed:
+            continue
         if len(per_camera[camera_id]) < MAX_TAGS_PER_CAMERA:
             per_camera[camera_id].append({'tag': tag, 'count': count})
     return [
         {'camera_id': camera_id, 'camera_name': _camera_name(cameras, camera_id), 'tags': tags}
         for camera_id, tags in sorted(per_camera.items())
     ]
+
+
+def dismiss_frequent_tags(camera_id: str, tags: Any) -> int:
+    """Remove frequent-tag suggestions: those tags are not offered again for
+    the camera. Returns how many new dismissals were stored."""
+    from app.auth import utc_now
+
+    camera_id = str(camera_id or '').strip()
+    if not camera_id:
+        raise HTTPException(status_code=400, detail='camera_id is required.')
+    if not isinstance(tags, list):
+        raise HTTPException(status_code=400, detail='tags must be a list of strings.')
+    wanted: list[str] = []
+    for tag in tags:
+        if not isinstance(tag, str):
+            raise HTTPException(status_code=400, detail='tags must be a list of strings.')
+        tag = tag.strip().lower()
+        if tag and tag not in wanted:
+            wanted.append(tag)
+    if not wanted:
+        raise HTTPException(status_code=400, detail='tags must name at least one tag.')
+    known = _dismissed_tags()
+    added = [tag for tag in wanted if (camera_id, tag) not in known]
+    if not added:
+        return 0
+    database = _state.database
+    try:
+        raw = database.get_setting(DISMISSED_TAGS_KEY)
+    except Exception:  # noqa: BLE001 - unreadable settings: start a fresh list
+        logger.warning('Could not read dismissed AI tags', exc_info=True)
+        raw = None
+    entries = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    now = utc_now()
+    entries.extend({'camera_id': camera_id, 'tag': tag, 'dismissed_at': now} for tag in added)
+    database.set_setting(DISMISSED_TAGS_KEY, entries[-MAX_DISMISSED_TAGS:], now)
+    return len(added)
 
 
 # Ignore-area suggestions: the frame is split into GRID x GRID cells; a cell
@@ -186,6 +286,11 @@ MAX_CONFIRMED_IN_AREA = 1
 AREA_PADDING = 0.03
 MIN_AREA_SIDE = 0.06
 MAX_AREAS_PER_LABEL = 3
+# Suggestions the admin removed with Dismiss are remembered here, so the
+# same camera, label and spot is not offered again. One settings list; the
+# oldest entries are dropped past MAX_DISMISSED_AREAS.
+DISMISSED_AREAS_KEY = 'ai_insights_dismissed_ignore_areas'
+MAX_DISMISSED_AREAS = 200
 
 
 def _center(row: dict[str, Any]) -> tuple[float, float] | None:
@@ -210,6 +315,35 @@ def _zone_contains(zone: dict[str, Any], point: tuple[float, float]) -> bool:
     if isinstance(points, list) and len(points) >= 3:
         return point_in_polygon(point[0], point[1], points)
     return _inside(point, {key: float(zone.get(key) or 0) for key in ('x', 'y', 'width', 'height')})
+
+
+def _dismissed_areas() -> list[dict[str, Any]]:
+    """Removed ignore-area suggestions, as ``{camera_id, label, x, y, width,
+    height}``. Unreadable entries are ignored rather than breaking the card."""
+    try:
+        raw = _state.database.get_setting(DISMISSED_AREAS_KEY)
+    except Exception:  # noqa: BLE001 - settings unreadable: offer everything again
+        logger.warning('Could not read dismissed ignore areas', exc_info=True)
+        return []
+    dismissed = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            values = {key: float(item[key]) for key in ('x', 'y', 'width', 'height')}
+        except (KeyError, TypeError, ValueError):
+            continue
+        label = str(item.get('label') or '').strip().lower()
+        if not label or not all(math.isfinite(v) for v in values.values()):
+            continue
+        dismissed.append({'camera_id': str(item.get('camera_id') or ''), 'label': label, **values})
+    return dismissed
+
+
+def _area_dismissed(camera_id: str, label: str, center: tuple[float, float],
+                    dismissed: list[dict[str, Any]]) -> bool:
+    return any(d['camera_id'] == camera_id and d['label'] == label and _inside(center, d)
+               for d in dismissed)
 
 
 def suggest_areas(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -270,6 +404,7 @@ def ignore_area_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, An
         if key[0] and key[1]:
             grouped[key].append(row)
     cameras = _cameras()
+    dismissed = _dismissed_areas()
     suggestions = []
     for (camera_id, label), rows in sorted(grouped.items()):
         camera = next((c for c in cameras if str(c.get('id') or '') == camera_id), None)
@@ -280,6 +415,8 @@ def ignore_area_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, An
             area = found['area']
             center = (area['x'] + area['width'] / 2, area['y'] + area['height'] / 2)
             if any(_inside(center, other) for other in existing):
+                continue
+            if _area_dismissed(camera_id, label, center, dismissed):
                 continue
             zones = [
                 zone for zone in (camera.get('detection') or {}).get('zones') or []
@@ -405,6 +542,59 @@ def remove_ignore_area(camera_id: str, zone_id: str, index: Any, apply_cameras_s
         return True
 
     return bool(_update_camera(camera_id, mutate, apply_cameras_settings))
+
+
+def dismiss_ignore_area(camera_id: str, label: str, area: Any) -> bool:
+    """Remove an ignore-area suggestion: it is not offered again for that
+    camera, label and spot. Returns whether a new dismissal was stored."""
+    from app.auth import utc_now
+
+    camera_id = str(camera_id or '').strip()
+    label = str(label or '').strip().lower()
+    if not camera_id or not label:
+        raise HTTPException(status_code=400, detail='camera_id and label are required.')
+    values = _area_payload(area)
+    center = (values['x'] + values['width'] / 2, values['y'] + values['height'] / 2)
+    if _area_dismissed(camera_id, label, center, _dismissed_areas()):
+        return False
+    database = _state.database
+    try:
+        raw = database.get_setting(DISMISSED_AREAS_KEY)
+    except Exception:  # noqa: BLE001 - unreadable settings: start a fresh list
+        logger.warning('Could not read dismissed ignore areas', exc_info=True)
+        raw = None
+    entries = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    entries.append({'camera_id': camera_id, 'label': label, **values, 'dismissed_at': utc_now()})
+    database.set_setting(DISMISSED_AREAS_KEY, entries[-MAX_DISMISSED_AREAS:], utc_now())
+    return True
+
+
+def dismiss_tuning_suggestion(camera_id: str, label: str, min_confidence: Any) -> bool:
+    """Remove a minimum-confidence suggestion: that raise is not offered again
+    for the camera and label unless the evidence calls for a bigger one.
+    Returns whether a new dismissal was stored."""
+    from app.auth import utc_now
+
+    camera_id = str(camera_id or '').strip()
+    label = str(label or '').strip().lower()
+    if not camera_id or not label:
+        raise HTTPException(status_code=400, detail='camera_id and label are required.')
+    if isinstance(min_confidence, bool) or not isinstance(min_confidence, (int, float)) \
+            or not 0.05 <= float(min_confidence) <= 0.95:
+        raise HTTPException(status_code=400, detail='min_confidence must be between 0.05 and 0.95.')
+    floor = round(float(min_confidence), 2)
+    if _tuning_dismissed(camera_id, label, floor, _dismissed_tuning()):
+        return False
+    database = _state.database
+    try:
+        raw = database.get_setting(DISMISSED_TUNING_KEY)
+    except Exception:  # noqa: BLE001 - unreadable settings: start a fresh list
+        logger.warning('Could not read dismissed AI confidence suggestions', exc_info=True)
+        raw = None
+    entries = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    entries.append({'camera_id': camera_id, 'label': label, 'min_confidence': floor, 'dismissed_at': utc_now()})
+    database.set_setting(DISMISSED_TUNING_KEY, entries[-MAX_DISMISSED_TUNING:], utc_now())
+    return True
 
 
 def apply_min_confidence(camera_id: str, label: str, min_confidence: float, apply_cameras_settings) -> int:

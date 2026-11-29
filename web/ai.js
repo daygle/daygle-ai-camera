@@ -272,6 +272,13 @@ aiBackfillBtn?.addEventListener('click', aiGuard(async () => {
   }
 }));
 
+// ---- Tab navigation ----------------------------------------------------
+// The cards are grouped into panels switched by the tab bar, the same shared
+// implementation (ARIA tabs + URL-hash deep-linking) the Models and Settings
+// pages use. Optional-chained so the page script still loads in tests and in
+// any stripped-down page that does not include utils.js.
+window.initDaygleTabs?.();
+
 loadAiPage().catch((error) => {
   if (window.daygleAuth?.redirecting) return;
   aiMessage(`Could not load AI settings: ${error.message}`, true);

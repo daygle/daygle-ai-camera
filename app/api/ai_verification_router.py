@@ -18,7 +18,15 @@ from app.ai_verification import (
     validate_ai_verification_settings,
     verification_stats,
 )
-from app.ai_insights import apply_ignore_area, apply_min_confidence, insights, remove_ignore_area
+from app.ai_insights import (
+    apply_ignore_area,
+    apply_min_confidence,
+    dismiss_frequent_tags,
+    dismiss_ignore_area,
+    dismiss_tuning_suggestion,
+    insights,
+    remove_ignore_area,
+)
 from app.auth import utc_now
 from app.auth_gates import require_admin
 from app.deps import get_apply_cameras_settings, get_database
@@ -168,4 +176,61 @@ def remove_ai_ignore_area(
         'via': 'ai_insights.ignore_area_remove',
     })
     return {'ok': True}
+
+
+@router.post('/api/settings/ai-insights/ignore-area/dismiss')
+def dismiss_ai_ignore_area(
+    request: Request,
+    db=Depends(get_database),
+    payload: dict[str, Any] = Depends(admin_json_object),
+):
+    """Remove an ignore-area suggestion so it is not offered again."""
+    require_admin(request)
+    camera_id, label = payload.get('camera_id'), payload.get('label')
+    if not isinstance(camera_id, str) or not isinstance(label, str):
+        raise HTTPException(status_code=400, detail='camera_id and label must be strings.')
+    stored = dismiss_ignore_area(camera_id, label, payload.get('area'))
+    write_audit_log(request, db, 'update', 'settings.ai_insights', details={
+        'camera_id': camera_id, 'label': label, 'area': payload.get('area'), 'dismissed': stored,
+        'via': 'ai_insights.ignore_area_dismiss',
+    })
+    return {'dismissed': stored}
+
+
+@router.post('/api/settings/ai-insights/tags/dismiss')
+def dismiss_ai_frequent_tags(
+    request: Request,
+    db=Depends(get_database),
+    payload: dict[str, Any] = Depends(admin_json_object),
+):
+    """Remove frequent-tag suggestions for a camera so they are not offered again."""
+    require_admin(request)
+    camera_id, tags = payload.get('camera_id'), payload.get('tags')
+    if not isinstance(camera_id, str) or not isinstance(tags, list):
+        raise HTTPException(status_code=400, detail='camera_id must be a string and tags a list.')
+    stored = dismiss_frequent_tags(camera_id, tags)
+    write_audit_log(request, db, 'update', 'settings.ai_insights', details={
+        'camera_id': camera_id, 'tags': tags, 'dismissed': stored,
+        'via': 'ai_insights.frequent_tags_dismiss',
+    })
+    return {'tags_dismissed': stored}
+
+
+@router.post('/api/settings/ai-insights/tuning/dismiss')
+def dismiss_ai_tuning_suggestion(
+    request: Request,
+    db=Depends(get_database),
+    payload: dict[str, Any] = Depends(admin_json_object),
+):
+    """Remove a minimum-confidence suggestion so it is not offered again."""
+    require_admin(request)
+    camera_id, label = payload.get('camera_id'), payload.get('label')
+    if not isinstance(camera_id, str) or not isinstance(label, str):
+        raise HTTPException(status_code=400, detail='camera_id and label must be strings.')
+    stored = dismiss_tuning_suggestion(camera_id, label, payload.get('min_confidence'))
+    write_audit_log(request, db, 'update', 'settings.ai_insights', details={
+        'camera_id': camera_id, 'label': label, 'min_confidence': payload.get('min_confidence'),
+        'dismissed': stored, 'via': 'ai_insights.tuning_dismiss',
+    })
+    return {'dismissed': stored}
 

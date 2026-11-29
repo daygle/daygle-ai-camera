@@ -47,7 +47,7 @@ OpenLLM, which serves models through vLLM, need a Volta or newer GPU.
 
 On a Debian install (systemd, service running as root) Daygle can install
 Ollama and its models itself. Go to **Intelligence → AI** (admin only); the
-**Local Model (Ollama)** card at the top:
+**Local Model (Ollama)** card at the top of the **Model Server** tab:
 
 1. **Install Ollama.** Downloads a pinned Ollama release (about 1.5 GB) from
    its official GitHub release, checks its SHA-256 and installs it with
@@ -202,7 +202,7 @@ relabel. The Filtered badge's tooltip shows "looks like a cat".
 
 ### Model settings
 
-Go to **Intelligence → AI** (admin only). The page has four sections: Model Server, Alert Verification, Descriptions & Search, and a pointer to AI Tag Alerts. One **Save AI Settings** button saves them all.
+Go to **Intelligence → AI** (admin only). The page is split into tabs. **Model Server** holds the server settings, the **Local Model (Ollama)** card and the **Descriptions & Search** settings, saved together with one **Save** button. **AI Insights** lists the confidence raises, ignore-area spots and frequent AI tags the model has suggested. **False Positives** holds the AI false-positive check and purge settings, with its own **Save** button.
 
 | Setting | Default | Notes |
 |---|---|---|

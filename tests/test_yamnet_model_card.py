@@ -55,6 +55,20 @@ def test_status_and_model_render_from_one_snapshot_with_one_notice():
     assert 'No camera is listening for sounds yet' in JS
 
 
+def test_update_results_are_shown_on_the_card_and_as_a_toast():
+    # The Object/Face Models pages toast a finished update check; the Sound
+    # Model page keeps the same inline status and gains the same toast.
+    assert 'function notifyUpdates(text, tone) {' in JS
+    assert "window.showToast?.(text, tone === 'is-error');" in JS
+    for message in ('notifyUpdates(`Update check failed: ${result.error}`',
+                    "notifyUpdates('A newer YAMNet model is available.'",
+                    "notifyUpdates('The YAMNet model is up to date.'",
+                    "notifyUpdates('YAMNet model updated.'"):
+        assert message in JS, message
+    # Still checking: card only, no toast.
+    assert "setUpdatesMessage('Checking for a newer YAMNet model…', 'is-loading')" in JS
+
+
 def test_yamnet_model_values_are_escaped_before_inner_html_interpolation():
     assert "const hashText = info.sha256 ? escapeHtml(info.sha256) : '';" in JS
     assert "const installedAt = info.installed_at ? escapeHtml(new Date(info.installed_at)" in JS

@@ -61,6 +61,23 @@ test('alert policy actions use the Recordings button style, with Edit last', () 
   assert.doesNotMatch(css, /\.alerts-policy-table \.alerts-table-actions button \{\s*display: inline-flex;/);
 });
 
+test('AI Insights actions are icon-only, with the name in title and aria-label', () => {
+  const js = read('ai_insights.js');
+  // No labelled action buttons remain on the suggestion rows.
+  for (const text of ['Dismiss', 'Apply', 'Ignore Area', 'Stop Ignoring']) {
+    assert.doesNotMatch(js, new RegExp(`>${text}<`), text);
+  }
+  const buttons = js.match(/<button[^>]*data-ai-(?:apply|dismiss|dismiss-tuning|dismiss-tags|ignore|unignore)[^>]*>/g) || [];
+  assert.equal(buttons.length, 6);
+  for (const button of buttons) {
+    assert.match(button, /activity-item-action-icon/, button);
+    assert.match(button, /title="[^"]+"/, button);
+    assert.match(button, /aria-label="[^"]+"/, button);
+  }
+  // The tag-alert call to action is an icon-only link too.
+  assert.match(js, /<a class="secondary activity-item-action activity-item-action-icon" href="\/zones" title="Set up an AI tag alert" aria-label="Set up an AI tag alert[^"]*">/);
+});
+
 test('zone and sound rule remove buttons use the shared delete button', () => {
   for (const file of ['zones.js', 'sounds.js']) {
     const js = read(file);

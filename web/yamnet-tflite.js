@@ -226,6 +226,13 @@ function setUpdatesMessage(text, tone) {
   yamnetModelUpdatesMessage.className = `model-library-message ${tone}`;
 }
 
+// A finished check (or update) is kept on the card as the current status and
+// also shown as a toast, like the Object/Face Models update check.
+function notifyUpdates(text, tone) {
+  setUpdatesMessage(text, tone);
+  window.showToast?.(text, tone === 'is-error');
+}
+
 async function checkYamnetUpdate() {
   if (!checkYamnetUpdateBtn) return;
   const label = checkYamnetUpdateBtn.querySelector('.model-update-check-label');
@@ -236,20 +243,20 @@ async function checkYamnetUpdate() {
   try {
     const result = await api('/api/sound/model/check', { method: 'POST' });
     if (result.error) {
-      setUpdatesMessage(`Update check failed: ${result.error}`, 'is-error');
+      notifyUpdates(`Update check failed: ${result.error}`, 'is-error');
     } else if (result.update_available) {
       pendingUpdate = result;
       reloadYamnetModelBtn.hidden = false;
       reloadYamnetModelBtn.textContent = `↻ Update model (${formatBytes(result.latest_size)})`;
-      setUpdatesMessage('A newer YAMNet model is available.', 'is-success');
+      notifyUpdates('A newer YAMNet model is available.', 'is-success');
     } else {
       pendingUpdate = null;
       reloadYamnetModelBtn.hidden = true;
-      setUpdatesMessage('The YAMNet model is up to date.', 'is-success');
+      notifyUpdates('The YAMNet model is up to date.', 'is-success');
     }
   } catch (err) {
     if (window.daygleAuth?.redirecting) return;
-    setUpdatesMessage(`Update check failed: ${err.message}`, 'is-error');
+    notifyUpdates(`Update check failed: ${err.message}`, 'is-error');
   } finally {
     checkYamnetUpdateBtn.disabled = false;
     checkYamnetUpdateBtn.classList.remove('is-checking');
@@ -268,17 +275,14 @@ async function reloadYamnetModel() {
     if (result.ok) {
       pendingUpdate = null;
       reloadYamnetModelBtn.hidden = true;
-      setUpdatesMessage('YAMNet model updated.', 'is-success');
-      window.showToast?.('YAMNet model updated.');
+      notifyUpdates('YAMNet model updated.', 'is-success');
       await loadAll();
     } else {
-      setUpdatesMessage('Failed to update the YAMNet model.', 'is-error');
-      window.showToast?.('Failed to update the YAMNet model.', true);
+      notifyUpdates('Failed to update the YAMNet model.', 'is-error');
     }
   } catch (err) {
     if (window.daygleAuth?.redirecting) return;
-    setUpdatesMessage(`Update failed: ${err.message}`, 'is-error');
-    window.showToast?.(`Update failed: ${err.message}`, true);
+    notifyUpdates(`Update failed: ${err.message}`, 'is-error');
   } finally {
     reloadYamnetModelBtn.disabled = false;
     if (!reloadYamnetModelBtn.hidden) reloadYamnetModelBtn.textContent = original;

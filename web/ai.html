@@ -68,6 +68,17 @@
       </article>
     </section>
 
+    <!-- The page's sections as tabs, the same strip Models and Settings use
+         (utils.js initDaygleTabs, called by ai.js). The verification stats
+         above stay visible on every tab. -->
+    <div class="settings-tabs" role="tablist" aria-label="AI sections">
+      <button class="settings-tab" type="button" role="tab" id="tab-server" aria-controls="panel-server" data-tab="server" aria-selected="true"><span class="settings-tab-icon" aria-hidden="true">🖥️</span><span class="settings-tab-label">Model Server</span></button>
+      <button class="settings-tab" type="button" role="tab" id="tab-insights" aria-controls="panel-insights" data-tab="insights" aria-selected="false" tabindex="-1"><span class="settings-tab-icon" aria-hidden="true">💡</span><span class="settings-tab-label">AI Insights</span></button>
+      <button class="settings-tab" type="button" role="tab" id="tab-false-positives" aria-controls="panel-false-positives" data-tab="false-positives" aria-selected="false" tabindex="-1"><span class="settings-tab-icon" aria-hidden="true">🚫</span><span class="settings-tab-label">False Positives</span></button>
+    </div>
+
+    <div class="settings-panel" id="panel-server" role="tabpanel" aria-labelledby="tab-server" data-panel="server">
+
     <!-- Built-in Ollama: install it on this server and manage its models
          (app/ollama_manager.py, /api/settings/ollama). Filled by ai-ollama.js. -->
     <section id="ollamaCard" class="card ollama-card" aria-labelledby="ollamaTitle">
@@ -197,30 +208,53 @@
         <span id="aiBackfillStatus" class="muted" aria-live="polite"></span>
       </div>
       <p class="muted ai-page-note">Save <strong>Alert Events</strong> and <strong>Other Events</strong> first; past events use the saved settings.</p>
+      <div class="button-row">
+        <button type="submit">Save</button>
+      </div>
     </section>
-
-    <div class="button-row ai-save-row">
-      <button type="submit">Save AI Settings</button>
-    </div>
     </form>
+    </div>
+
+    <div class="settings-panel" id="panel-insights" role="tabpanel" aria-labelledby="tab-insights" data-panel="insights" hidden>
+
     <!-- AI Insights (app/ai_insights.py): what the AI verdicts say about the
-         detection settings. Filled by ai_insights.js. -->
-    <section class="card" id="aiInsights">
+         detection settings, one card per suggestion type. Filled by
+         ai_insights.js. -->
+    <section class="card" aria-labelledby="aiTuningTitle">
       <div class="settings-section-header">
-        <div class="settings-section-icon" aria-hidden="true">💡</div>
+        <div class="settings-section-icon" aria-hidden="true">🎚️</div>
         <div>
-          <h2>AI Insights</h2>
-          <p class="settings-section-subtitle">Suggestions from what the AI model said about your detections. A minimum confidence the model keeps disagreeing with can be raised here, a spot where it keeps saying an object is not there can be ignored, and objects the model keeps naming can become an AI tag alert on the <a href="/zones">Zones</a> page.</p>
+          <h2 id="aiTuningTitle">Minimum Confidence</h2>
+          <p class="settings-section-subtitle">Suggested confidence raises from the AI's verdicts, with the evidence behind each. Dismiss removes a suggestion you do not want from this list.</p>
         </div>
       </div>
-      <h3 class="ai-insights-heading">Minimum Confidence</h3>
       <div id="aiTuning" class="ai-insights-list"><span class="muted">Loading…</span></div>
-      <h3 class="ai-insights-heading">Ignore Areas</h3>
-      <p class="muted ai-page-note">Places where the AI keeps saying an object is not there (a bush read as a dog). Ignoring one stops that label being detected inside the area, in that zone only; other labels are unaffected. Check the picture first: a real object there would be missed too.</p>
+    </section>
+
+    <section class="card" aria-labelledby="aiIgnoreAreasTitle">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" aria-hidden="true">📍</div>
+        <div>
+          <h2 id="aiIgnoreAreasTitle">Ignore Areas</h2>
+          <p class="settings-section-subtitle">Places where the AI keeps saying an object is not there (a bush read as a dog). Ignoring one stops that label being detected inside the area, in that zone only; other labels are unaffected. Check the picture first: a real object there would be missed too. Dismiss removes a suggestion you do not want from this list.</p>
+        </div>
+      </div>
       <div id="aiIgnoreAreas" class="ai-insights-list"><span class="muted">Loading…</span></div>
-      <h3 class="ai-insights-heading">Frequent AI Tags</h3>
+    </section>
+
+    <section class="card" aria-labelledby="aiFrequentTagsTitle">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" aria-hidden="true">🏷️</div>
+        <div>
+          <h2 id="aiFrequentTagsTitle">Frequent AI Tags</h2>
+          <p class="settings-section-subtitle">Objects the AI keeps naming that no AI tag alert watches yet. Dismiss removes a suggestion you do not want from this list.</p>
+        </div>
+      </div>
       <div id="aiFrequentTags" class="ai-insights-list"><span class="muted">Loading…</span></div>
     </section>
+    </div>
+
+    <div class="settings-panel" id="panel-false-positives" role="tabpanel" aria-labelledby="tab-false-positives" data-panel="false-positives" hidden>
 
     <!-- False positives (app/false_positives.py): its own settings key and
          Save button, filled by false_positives.js. -->
@@ -269,11 +303,12 @@
       </div>
       <p class="muted ai-page-note">A recording counts as a false positive when at least one of its events is one and none of its other events is a real detection. Purged recordings and snapshots cannot be recovered.</p>
       <div class="button-row">
-        <button type="submit">Save False Positive Settings</button>
+        <button type="submit">Save</button>
         <button id="fpPurgeBtn" class="secondary" type="button">Purge Now</button>
       </div>
     </section>
     </form>
+    </div>
   </main>
   <script src="/static/nav.js"></script>
   <script src="/static/utils.js"></script>

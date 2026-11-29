@@ -78,6 +78,8 @@ different kinds in one picture (a dog and a car) contradict nothing.
   needs at least 12 judged detections in the last 14 days, at least 5 below
   the new value, 75% of those rejected, and at most 20% of the confirmed
   ones lost; it picks the lowest value that drops the most rejections.
+  **Dismiss** removes the suggestion from the list for that camera and label;
+  evidence that later calls for a bigger raise is offered again.
 - **Ignore Areas.** Places in a camera's view where the AI keeps rejecting
   one label (a bush the detector reads as a dog). A suggestion needs at
   least 6 rejections clustered in one part of the frame, with at most one
@@ -87,8 +89,9 @@ different kinds in one picture (a dog and a car) contradict nothing.
   zones that contain it; other labels, and the rest of the zone, are
   unaffected. A real object of that label there is missed too, so check the
   picture first (when the snapshot is gone, the camera's current view is
-  shown instead). Areas in force are listed under the suggestions with
-  **Stop Ignoring**. On the Zones page the selected zone shows its ignored
+  shown instead). **Dismiss** removes a suggestion from the list for that
+  camera, label and spot; it does not change any detection. Areas in force
+  are listed under the suggestions with **Stop Ignoring**. On the Zones page the selected zone shows its ignored
   spots as red dashed boxes, listed under the zone with a × to remove one;
   they are kept when the zone is edited. A spot left outside the zone after
   it is redrawn has no effect and is marked "outside area". Admins can also
@@ -96,6 +99,7 @@ different kinds in one picture (a dog and a car) contradict nothing.
 - **Frequent AI Tags.** Objects the AI named on at least 3 events in the
   last 7 days that the detector has no class for and no AI tag alert on that
   camera watches yet, with a link to set one up on the Zones page.
+  **Dismiss** removes those tags from the list for that camera.
 
 ## AI near-miss check
 

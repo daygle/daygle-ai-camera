@@ -224,9 +224,32 @@ def test_insights_report_raises_and_frequent_untracked_tags(db, monkeypatch):
     assert len(tuning) == 1
     assert (tuning[0]['camera_name'], tuning[0]['label'], tuning[0]['zones']) == ('Driveway', 'person', ['Drive'])
     assert tuning[0]['current_min_confidence'] == 0.4 and tuning[0]['min_confidence'] >= 0.5
+    # Dismiss removes the suggestion; the same raise (or a smaller one) is not
+    # offered again, while a bigger raise still is.
+    floor = tuning[0]['min_confidence']
+    assert insights.dismiss_tuning_suggestion('cam-1', 'person', floor) is True
+    assert insights.tuning_suggestions() == []
+    assert insights.dismiss_tuning_suggestion('cam-1', 'person', floor) is False
+    assert insights._tuning_dismissed('cam-1', 'person', floor - 0.05, insights._dismissed_tuning())
+    assert not insights._tuning_dismissed('cam-1', 'person', floor + 0.05, insights._dismissed_tuning())
+    from fastapi import HTTPException
+
+    for bad in (1.5, 'high', None, True):
+        with pytest.raises(HTTPException):
+            insights.dismiss_tuning_suggestion('cam-1', 'person', bad)
     tags = insights.frequent_tags()
     # "ladder" is already watched and "kitten" is a detector class (cat).
     assert tags == [{'camera_id': 'cam-1', 'camera_name': 'Driveway', 'tags': [{'tag': 'parcel', 'count': 10}]}]
+    # Dismissed tags are not offered again; a repeat dismiss stores nothing.
+    assert insights.dismiss_frequent_tags('cam-1', ['Parcel']) == 1
+    assert insights.frequent_tags() == []
+    assert insights.dismiss_frequent_tags('cam-1', ['parcel']) == 0
+    assert insights.dismiss_frequent_tags('cam-2', ['parcel']) == 1  # another camera
+    from fastapi import HTTPException
+
+    for bad in ('parcel', [], [1], None):
+        with pytest.raises(HTTPException):
+            insights.dismiss_frequent_tags('cam-1', bad)
 
 
 def _fake_camera_store(monkeypatch, insights, cameras):
@@ -453,3 +476,31 @@ def test_applying_and_removing_an_ignore_area(monkeypatch):
             insights.apply_ignore_area('cam-1', 'dog', bad, None)
     with pytest.raises(HTTPException):
         insights.remove_ignore_area('cam-1', 'yard', 5, None)
+
+
+def test_a_dismissed_ignore_area_suggestion_is_not_offered_again(db, monkeypatch):
+    insights = importlib.import_module('app.ai_insights')
+    monkeypatch.setattr(insights._state, 'database', db)
+    camera = {'id': 'cam-1', 'name': 'Driveway', 'detection': {'zones': [
+        {'id': 'yard', 'name': 'Yard', 'x': 0, 'y': 0, 'width': 1, 'height': 1,
+         'object_rules': [{'label': 'dog'}]},
+    ]}}
+    monkeypatch.setattr(insights, '_cameras', lambda: [camera])
+    for i in range(8):
+        event_id = _event(db, [_det('dog', x=0.10 + i * 0.005)], metadata={'camera_id': 'cam-1'})
+        db.set_detection_verdicts(event_id, {'dog': {'status': 'rejected'}}, source='check')
+    suggestions = insights.ignore_area_suggestions()
+    assert len(suggestions) == 1 and suggestions[0]['label'] == 'dog'
+    area = suggestions[0]['area']
+    assert insights.dismiss_ignore_area('cam-1', 'dog', area)
+    assert insights.ignore_area_suggestions() == []
+    assert not insights.dismiss_ignore_area('cam-1', 'dog', area)  # already dismissed
+    # A dismissal is tied to its camera and label.
+    assert insights._dismissed_areas()[0]['camera_id'] == 'cam-1'
+    camera['id'] = 'cam-2'
+    assert len(insights.ignore_area_suggestions()) == 0  # events still name cam-1
+    camera['id'] = 'cam-1'
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        insights.dismiss_ignore_area('cam-1', 'dog', {'x': 2, 'y': 0, 'width': 0.1, 'height': 0.1})

@@ -10,6 +10,7 @@ import importlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -665,6 +666,26 @@ def test_ai_page_is_admin_only_and_served(tmp_path, monkeypatch):
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_ai_page_groups_its_cards_into_tabs():
+    """One tab strip, each tab paired with its panel (utils.js initDaygleTabs)."""
+    html = (Path(__file__).resolve().parents[1] / 'web' / 'ai.html').read_text(encoding='utf-8')
+    assert html.count('class="settings-tabs"') == 1
+    for name in ('server', 'insights', 'false-positives'):
+        assert f'data-tab="{name}"' in html
+        assert f'aria-controls="panel-{name}"' in html
+        assert f'id="panel-{name}"' in html
+        assert f'data-panel="{name}"' in html
+    # The verification stats stay above the tabs as a page-level summary.
+    assert html.index('ai-verify-stats') < html.index('settings-tabs')
+    assert html.index('settings-tabs') < html.index('data-panel="server"')
+    # One card per suggestion type, each keeping the list ai_insights.js fills.
+    insights = html[html.index('data-panel="insights"'):html.index('data-panel="false-positives"')]
+    assert insights.count('<section class="card"') == 3
+    for list_id in ('aiTuning', 'aiIgnoreAreas', 'aiFrequentTags'):
+        assert f'id="{list_id}"' in insights
+        assert insights.count(f'id="{list_id}"') == 1
 
 
 # ---------------------------------------------------------------------------

@@ -675,7 +675,6 @@ function bindModelCardActions() {
         const feedback = result.reload_error
           ? { text: `${successText} Detector reload failed: ${result.reload_error}`, type: 'error' }
           : { text: successText, type: 'success' };
-        window.showToast(feedback.text, feedback.type === 'error');
         // Rebuild FIRST, then confirm: loadModels() re-creates every card, so a
         // message written before it was wiped the instant it appeared - the
         // operator saw no sign the minutes-long download had finished and
@@ -687,7 +686,15 @@ function bindModelCardActions() {
         // The confirmation stays until the next action on that card, the way an
         // error message already does: the toast only lives a few seconds and
         // this may be the only in-page proof the operation finished.
-        refreshUpdateSummary(isFace ? 'face' : 'object');
+        //
+        // One popup per action: when the updates banner is visible (a check
+        // ran earlier) the settled banner is what pops, since it is the
+        // summary the operator is looking at; otherwise, or on a detector
+        // fault, the action's own message pops instead.
+        const summaryToasted = refreshUpdateSummary(isFace ? 'face' : 'object', { toast: feedback.type !== 'error' });
+        if (feedback.type === 'error' || !summaryToasted) {
+          window.showToast(feedback.text, feedback.type === 'error');
+        }
       } catch (error) {
         if (window.daygleAuth?.redirecting) return;
         setModelMessage(modelId, error.message, 'error');
@@ -801,14 +808,25 @@ function updateCheckSummary(family, errorMessage = null) {
 }
 
 // Re-run that maths after a download/update/delete changed what is installed,
-// so a finished update also settles the banner above the library.
-function refreshUpdateSummary(family) {
-  if (!updateCheckFamilies.has(family)) return;
+// so a finished update also settles the banner above the library. With
+// ``toast`` the banner's new text is popped too (the banner is the update
+// notification, and a check earlier in the session is what put it there).
+// Returns whether that popup was shown, so the caller does not queue a
+// second toast for the same action.
+function refreshUpdateSummary(family, { toast = false } = {}) {
+  if (!updateCheckFamilies.has(family)) return false;
   const messageEl = family === 'face' ? faceModelUpdatesMessage : objectModelUpdatesMessage;
-  if (!messageEl) return;
+  if (!messageEl) return false;
+  const before = messageEl.textContent;
   const { message, isError } = updateCheckSummary(family);
   messageEl.textContent = message;
   messageEl.className = `model-library-message ${isError ? 'is-error' : 'is-success'}`;
+  // ``use`` and other actions that leave the installed list alone do not
+  // change the banner, and re-popping an unchanged summary would drown out
+  // the action's own message.
+  if (!toast || message === before) return false;
+  window.showToast(message, isError);
+  return true;
 }
 
 async function checkForModelUpdates(family) {

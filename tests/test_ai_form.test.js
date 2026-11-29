@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
+test('the AI page wires the shared tab strip', () => {
+  const source = readFileSync(new URL('../web/ai.js', import.meta.url), 'utf8');
+  assert.match(source, /window\.initDaygleTabs\?\.\(\);/);
+});
+
 test('AI settings submits an empty API key to clear stored credentials', () => {
   const fields = {
     server_url: { value: 'http://localhost:11434/v1' },

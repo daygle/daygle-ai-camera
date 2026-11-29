@@ -646,7 +646,6 @@ textarea {
    same row gap as the cards on every other page (gap: inherit resolves to
    the shell's 18px/16px gap, matching the sidebar-layout override). */
 .ai-settings-form { display: grid; gap: inherit; }
-.ai-save-row { justify-content: flex-end; }
 .ai-page-note { margin: 8px 0 0; }
 .ai-test-preview { margin: 4px 0 12px; display: grid; gap: 6px; justify-items: start; }
 .ai-test-preview img { max-width: min(100%, 480px); max-height: 360px; border-radius: 10px; border: 1px solid var(--border); background: #000; }
@@ -3570,6 +3569,29 @@ button.activity-item-action.activity-item-action-delete:hover {
 :root.light button.activity-item-action.activity-item-action-delete:hover {
   background: rgba(220, 38, 38, 0.18);
   border-color: #dc2626;
+}
+/* Apply (green): accept a suggestion - same tint as Snapshot. */
+button.activity-item-action.activity-item-action-apply,
+a.activity-item-action.activity-item-action-apply {
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  color: var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+}
+button.activity-item-action.activity-item-action-apply:hover,
+a.activity-item-action.activity-item-action-apply:hover {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  border-color: var(--success);
+}
+:root.light button.activity-item-action.activity-item-action-apply,
+:root.light a.activity-item-action.activity-item-action-apply {
+  background: rgba(5, 150, 105, 0.10);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.35);
+}
+:root.light button.activity-item-action.activity-item-action-apply:hover,
+:root.light a.activity-item-action.activity-item-action-apply:hover {
+  background: rgba(5, 150, 105, 0.18);
+  border-color: #047857;
 }
 /* Edit (accent): open a row's settings - same tint as Play. */
 button.activity-item-action.activity-item-action-edit {
@@ -8077,8 +8099,7 @@ main:has(#liveCameraEmpty:not([hidden])) .live-controls-card { display: none; }
 .storage-usage-item span { color: var(--muted); font-size: 12px; }
 .system-note { margin: 0; padding: 12px 16px; border: 1px dashed var(--border); border-radius: 12px; font-size: 13px; background: var(--panel); }
 
-/* AI Insights card (ai.html, web/ai_insights.js). */
-.ai-insights-heading { margin: 18px 0 8px; font-size: 0.95rem; }
+/* AI Insights cards (ai.html, web/ai_insights.js). */
 .ai-insights-list { display: flex; flex-direction: column; gap: 10px; }
 .ai-insight-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
 .ai-insight-row p { margin: 4px 0 0; }
@@ -8109,6 +8130,7 @@ button.activity-item-action.activity-item-action-icon,
 .ai-area-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ai-area-box { position: absolute; border: 2px solid #f87171; background: rgba(248, 113, 113, 0.18); border-radius: 3px; }
 .ai-insight-text { flex: 1 1 240px; min-width: 0; }
+.ai-insight-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* Ignore areas (AI Insights) on the selected zone in the Zones editor. */
 .zone-ignore-area {

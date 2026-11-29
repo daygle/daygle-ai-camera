@@ -82,6 +82,19 @@ test('the updates banner is re-computed after a card action', () => {
   assert.match(source, /const \{ message, isError \} = updateCheckSummary\(family, result\.error \|\| null\)/);
 });
 
+test('the refreshed banner pops, without a second toast for the action', () => {
+  // A check earlier in the session leaves the banner on screen; a download
+  // or update then refreshes it, and that new text is the popup.
+  assert.match(source, /function refreshUpdateSummary\(family, \{ toast = false \} = \{\}\)/);
+  assert.match(source, /if \(!toast \|\| message === before\) return false;/);
+  assert.match(source, /window\.showToast\(message, isError\);/);
+  assert.match(actionBlock, /refreshUpdateSummary\(isFace \? 'face' : 'object', \{ toast: feedback\.type !== 'error' \}\)/);
+  // The action's own message is the fallback popup only, so one action can
+  // never queue two toasts.
+  assert.equal((actionBlock.match(/window\.showToast\(feedback\.text/g) || []).length, 1);
+  assert.match(actionBlock, /if \(feedback\.type === 'error' \|\| !summaryToasted\)/);
+});
+
 test('a delete does not paint an empty payload over the status card', () => {
   // DELETE returns {ok, message, deleted_path} with no detector status;
   // rendering that used to show "Model: Not Set / Device: N/A" until refresh.
