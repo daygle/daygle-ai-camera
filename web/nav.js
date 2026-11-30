@@ -375,7 +375,7 @@ window.daygleAuthReady = (async () => {
   let html = `
     <a class="skip-link" href="#daygle-main">Skip to main content</a>
     <div class="app-topbar">
-      <button class="app-nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false">
+      <button class="app-nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="daygle-navigation">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
       <a class="app-brand" href="/">
@@ -383,11 +383,12 @@ window.daygleAuthReady = (async () => {
         <span class="brand-text">Daygle AI Camera</span>
       </a>
     </div>
-    <div class="app-nav-body">
+    <div class="app-nav-body" id="daygle-navigation">
       <a class="app-brand app-sidebar-brand" href="/">
         <img class="brand-mark brand-logo" src="/static/favicon.svg" alt="" width="28" height="28">
         <span class="brand-text">Daygle AI Camera</span>
       </a>
+      <button class="app-nav-drawer-close" type="button" aria-label="Close navigation">${DAYGLE_BUTTON_ICONS.close}</button>
       <div class="app-nav-links">
         <div class="nav-section">`;
   html += primaryLinks.map(renderLink).join('');
@@ -412,12 +413,12 @@ window.daygleAuthReady = (async () => {
       </div>
       <div class="app-nav-account">
         <div class="nav-dropdown" data-dropdown="account">
-          <button type="button" class="nav-dropdown-trigger" aria-haspopup="true" aria-expanded="false">
+          <button type="button" class="nav-dropdown-trigger" aria-controls="daygle-account" aria-expanded="false">
             <span id="navAvatar" class="nav-avatar"></span>
             <span id="navUser" class="nav-dropdown-label">Profile</span>
             <svg class="nav-dropdown-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
           </button>
-          <div class="nav-dropdown-menu">
+          <div class="nav-dropdown-menu" id="daygle-account">
             <a href="/profile" class="nav-dropdown-item">Profile</a>
             <div class="nav-menu-heading">Theme</div>
             <button id="navThemeSystem" class="nav-dropdown-item" type="button">System</button>
@@ -530,19 +531,32 @@ window.daygleAuthReady = (async () => {
 
   /* ── Mobile drawer ── */
   const toggle = nav.querySelector('.app-nav-toggle');
+  const drawer = nav.querySelector('.app-nav-body');
+  const closeDrawer = nav.querySelector('.app-nav-drawer-close');
+  const topbar = nav.querySelector('.app-topbar');
+  const skipLink = nav.querySelector('.skip-link');
+  const drawerViewport = window.matchMedia('(max-width: 900px)');
   function setDrawer(open) {
     const wasOpen = nav.classList.contains('nav-open');
+    const focusWasInside = drawer?.contains(document.activeElement);
+    open = open && drawerViewport.matches;
     nav.classList.toggle('nav-open', open);
     document.body.classList.toggle('nav-drawer-open', open);
     if (toggle) toggle.setAttribute('aria-expanded', String(open));
-    // Keyboard users land inside the drawer when it opens and back on the
-    // menu button when it closes (the closed drawer is visibility:hidden).
+    if (main) main.inert = open;
+    if (topbar) topbar.inert = open;
+    if (skipLink) skipLink.inert = open;
+    if (drawer) drawer.inert = drawerViewport.matches && !open;
     if (open && !wasOpen) {
-      nav.querySelector('.app-nav-body .nav-item')?.focus({ preventScroll: true });
-    } else if (!open && wasOpen && nav.querySelector('.app-nav-body')?.contains(document.activeElement)) {
-      toggle?.focus({ preventScroll: true });
+      closeDrawer?.focus({ preventScroll: true });
+    } else if (!open && wasOpen) {
+      closeAllDropdowns();
+      if (drawerViewport.matches && focusWasInside) toggle?.focus({ preventScroll: true });
     }
   }
+  setDrawer(false);
+  drawerViewport.addEventListener('change', () => setDrawer(false));
+  closeDrawer?.addEventListener('click', () => setDrawer(false));
   toggle?.addEventListener('click', (e) => {
     e.stopPropagation();
     setDrawer(!nav.classList.contains('nav-open'));
@@ -552,11 +566,28 @@ window.daygleAuthReady = (async () => {
     link.addEventListener('click', () => setDrawer(false));
   });
 
-  /* Close the drawer and dropdowns on Escape */
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    closeAllDropdowns();
-    setDrawer(false);
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape') {
+      if (openDropdown) {
+        const trigger = openDropdown.querySelector('.nav-dropdown-trigger');
+        if (openDropdown.contains(document.activeElement)) trigger?.focus();
+        closeAllDropdowns();
+        e.preventDefault();
+      } else if (nav.classList.contains('nav-open')) {
+        setDrawer(false);
+        e.preventDefault();
+      }
+    }
+    if (e.key !== 'Tab' || !nav.classList.contains('nav-open')) return;
+    const focusable = Array.from(drawer.querySelectorAll('a[href], button:not([disabled])'))
+      .filter((element) => element.getClientRects().length && getComputedStyle(element).visibility === 'visible');
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      e.preventDefault();
+      (e.shiftKey ? last : first)?.focus();
+    }
   });
 
   /* ── Auth ── */

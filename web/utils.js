@@ -326,20 +326,21 @@ function observeMediaLifecycle(root) {
 // be deep-linked and survives a refresh. No-ops on pages without a tab bar,
 // so it is safe to call unconditionally. Tabs are matched to panels by their
 // shared `data-tab` / `data-panel` value.
-function initDaygleTabs() {
-  const tabs = Array.from(document.querySelectorAll('.settings-tab'));
-  if (!tabs.length) return;
+window.bindDaygleTabs = function bindDaygleTabs(tabList, panelRoot, onChange) {
+  const tabs = Array.from(tabList?.querySelectorAll('[role="tab"]') || []);
+  if (!tabs.length) return null;
   const panels = new Map(
-    Array.from(document.querySelectorAll('.settings-panel')).map((panel) => [panel.dataset.panel, panel]),
+    Array.from(panelRoot.querySelectorAll('[role="tabpanel"][data-panel]')).map((panel) => [panel.dataset.panel, panel]),
   );
 
-  function activate(name, { focus = false, updateHash = true } = {}) {
+  function activate(name, { focus = false, notify = true } = {}) {
     if (!panels.has(name)) name = tabs[0].dataset.tab;
     tabs.forEach((tab) => {
       const selected = tab.dataset.tab === name;
       tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+      tab.classList.toggle('active', selected);
       tab.tabIndex = selected ? 0 : -1;
-      if (selected && focus) tab.focus();
+      if (selected && focus) tab.focus({ preventScroll: true });
       // The tab row scrolls sideways on phones; keep the selected tab
       // visible (horizontal only, so the page itself does not jump).
       const strip = tab.parentElement;
@@ -349,47 +350,78 @@ function initDaygleTabs() {
       }
     });
     panels.forEach((panel, key) => { panel.hidden = key !== name; });
-    if (updateHash) {
-      try { history.replaceState(null, '', `#${name}`); } catch { window.location.hash = name; }
-    }
+    if (notify) onChange?.(name);
   }
 
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => activate(tab.dataset.tab));
     tab.addEventListener('keydown', (event) => {
-      const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-      if (!step) return;
+      let next = index;
+      if (event.key === 'ArrowRight') next += 1;
+      else if (event.key === 'ArrowLeft') next -= 1;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      else return;
       event.preventDefault();
-      activate(tabs[(index + step + tabs.length) % tabs.length].dataset.tab, { focus: true });
+      activate(tabs[(next + tabs.length) % tabs.length].dataset.tab, { focus: true });
     });
   });
 
-  const initial = (window.location.hash || '').replace('#', '');
-  activate(panels.has(initial) ? initial : tabs[0].dataset.tab, { updateHash: false });
+  return { activate, panels };
+};
+
+function initDaygleTabs() {
+  const main = document.querySelector('main');
+  if (!main) return;
+  const tabs = window.bindDaygleTabs(main.querySelector('.settings-tabs'), main, (name) => {
+    try { history.replaceState(null, '', `#${name}`); } catch { window.location.hash = name; }
+  });
+  if (!tabs) return;
+  tabs.activate(window.location.hash.slice(1), { notify: false });
   // An in-page link to another tab (e.g. href="#profiles") changes only the hash.
   window.addEventListener('hashchange', () => {
     const name = (window.location.hash || '').replace('#', '');
-    if (panels.has(name)) activate(name, { updateHash: false });
+    if (tabs.panels.has(name)) tabs.activate(name, { notify: false });
   });
 }
 
 // ─── Toast notification (shared by every page that fires user feedback) ────
-// Moved here from nav.js so pages can fire toasts on their own. The toast
-// container is lazily created and the toast self-removes after a short delay.
+// The visual stack and the live regions have separate lifetimes so removing an
+// old toast does not re-announce the rest of the stack.
+const toastAnnouncements = new Map();
+function announceToast(message, isError) {
+  const role = isError ? 'alert' : 'status';
+  let announcement = toastAnnouncements.get(role);
+  if (!announcement) {
+    const region = document.createElement('div');
+    region.className = 'toast-announcer';
+    region.setAttribute('role', role);
+    document.body.appendChild(region);
+    announcement = { region, timer: 0 };
+    toastAnnouncements.set(role, announcement);
+  }
+  clearTimeout(announcement.timer);
+  announcement.region.textContent = '';
+  announcement.timer = setTimeout(() => { announcement.region.textContent = message; }, 50);
+}
+
 function showToast(message, isError) {
   if (!message) return;
+  const text = String(message);
   let container = document.getElementById('toastContainer');
   if (!container) {
     container = document.createElement('div');
     container.id = 'toastContainer';
     container.className = 'toast-container';
+    container.setAttribute('aria-hidden', 'true');
     document.body.appendChild(container);
   }
   const toast = document.createElement('div');
   toast.className = 'toast' + (isError ? ' error' : '');
-  toast.textContent = String(message);
+  toast.textContent = text;
   container.appendChild(toast);
-  setTimeout(() => toast.remove(), 3500);
+  announceToast(text, isError);
+  setTimeout(() => toast.remove(), isError ? 8000 : 3500);
 }
 window.showToast = showToast;
 
@@ -857,7 +889,7 @@ function aiDescriptionTip(text) {
   const description = String(text == null ? '' : text).trim();
   if (!description) return '';
   const safe = escapeHtml(description);
-  return `<span class="info-tip" data-tip="${safe}" title="${safe}" tabindex="0" aria-label="AI description: ${safe}"></span>`;
+  return `<span class="info-tip" role="img" data-tip="${safe}" title="${safe}" tabindex="0" aria-label="AI description: ${safe}"></span>`;
 }
 
 // False positives (app/false_positives.py): a detection the local AI model

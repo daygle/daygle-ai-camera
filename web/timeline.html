@@ -87,16 +87,16 @@
       </div>
       <form id="timelineFilterForm" class="form-grid timeline-filter-grid" onsubmit="return false;">
         <label>
-          <span>Camera <span class="info-tip" data-tip="All timeline data is scoped to the selected camera. Default: first camera" title="All timeline data is scoped to the selected camera. Default: first camera" tabindex="0" aria-label="Help: All timeline data is scoped to the selected camera. Default: first camera"></span></span>
+          <span>Camera <span class="info-tip" role="img" data-tip="All timeline data is scoped to the selected camera. Default: first camera" title="All timeline data is scoped to the selected camera. Default: first camera" tabindex="0" aria-label="Help: All timeline data is scoped to the selected camera. Default: first camera"></span></span>
           <select id="timelineCameraSelect" aria-label="Select camera"></select></label>
         <label>
-          <span>Day <span class="info-tip" data-tip="Pick the date to visualise. Default: today" title="Pick the date to visualise. Default: today" tabindex="0" aria-label="Help: Pick the date to visualise. Default: today"></span></span>
+          <span>Day <span class="info-tip" role="img" data-tip="Pick the date to visualise. Default: today" title="Pick the date to visualise. Default: today" tabindex="0" aria-label="Help: Pick the date to visualise. Default: today"></span></span>
           <input id="timelineDate" type="date" aria-label="Timeline day" /></label>
         <label>
-          <span>From <span class="info-tip" data-tip="Earliest time of day to include (5-minute steps). Default: 00:00" title="Earliest time of day to include (5-minute steps). Default: 00:00" tabindex="0" aria-label="Help: Earliest time of day to include (5-minute steps). Default: 00:00"></span></span>
+          <span>From <span class="info-tip" role="img" data-tip="Earliest time of day to include (5-minute steps). Default: 00:00" title="Earliest time of day to include (5-minute steps). Default: 00:00" tabindex="0" aria-label="Help: Earliest time of day to include (5-minute steps). Default: 00:00"></span></span>
           <span id="timelineFromTimeMount" aria-label="Start time" data-time-role="from"></span></label>
         <label>
-          <span>To <span class="info-tip" data-tip="Latest time of day to include (5-minute steps). Default: 23:55" title="Latest time of day to include (5-minute steps). Default: 23:55" tabindex="0" aria-label="Help: Latest time of day to include (5-minute steps). Default: 23:55"></span></span>
+          <span>To <span class="info-tip" role="img" data-tip="Latest time of day to include (5-minute steps). Default: 23:55" title="Latest time of day to include (5-minute steps). Default: 23:55" tabindex="0" aria-label="Help: Latest time of day to include (5-minute steps). Default: 23:55"></span></span>
           <span id="timelineToTimeMount" aria-label="End time" data-time-role="to"></span></label>
       </form>
       <!-- Search, type, label, face and alerted-only: the filter bar shared
@@ -152,7 +152,7 @@
           </div>
         </div>
         <p class="muted timeline-status-text" data-timeline-card-status aria-live="polite">Loading timeline…</p>
-        <div class="timeline-legend timeline-card-key" data-timeline-card-key aria-label="Objects colour key"></div>
+        <div class="timeline-legend timeline-card-key" data-timeline-card-key role="group" aria-label="Objects colour key"></div>
         <div class="timeline-scroll">
           <div class="timeline-hours" data-timeline-card-hours></div>
           <div class="timeline-track">
@@ -174,7 +174,7 @@
           </div>
         </div>
         <p class="muted timeline-status-text" data-timeline-card-status aria-live="polite">Loading timeline…</p>
-        <div class="timeline-legend timeline-card-key" data-timeline-card-key aria-label="Motion colour key"></div>
+        <div class="timeline-legend timeline-card-key" data-timeline-card-key role="group" aria-label="Motion colour key"></div>
         <div class="timeline-scroll">
           <div class="timeline-hours" data-timeline-card-hours></div>
           <div class="timeline-track">
@@ -196,7 +196,7 @@
           </div>
         </div>
         <p class="muted timeline-status-text" data-timeline-card-status aria-live="polite">Loading timeline…</p>
-        <div class="timeline-legend timeline-card-key" data-timeline-card-key aria-label="Sounds colour key"></div>
+        <div class="timeline-legend timeline-card-key" data-timeline-card-key role="group" aria-label="Sounds colour key"></div>
         <div class="timeline-scroll">
           <div class="timeline-hours" data-timeline-card-hours></div>
           <div class="timeline-track">
@@ -218,7 +218,7 @@
           </div>
         </div>
         <p class="muted timeline-status-text" data-timeline-card-status aria-live="polite">Loading timeline…</p>
-        <div class="timeline-legend timeline-card-key" data-timeline-card-key aria-label="Continuous colour key"></div>
+        <div class="timeline-legend timeline-card-key" data-timeline-card-key role="group" aria-label="Continuous colour key"></div>
         <div class="timeline-scroll">
           <div class="timeline-hours" data-timeline-card-hours></div>
           <div class="timeline-track">

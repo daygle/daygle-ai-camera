@@ -57,7 +57,7 @@ function renderProfileLists() {
 
 function profileFieldHtml(field, value, readOnly) {
   const name = `profile_${field.key}`;
-  const tip = field.tip ? ` <span class="info-tip" data-tip="${escapeHtml(field.tip)}" title="${escapeHtml(field.tip)}" tabindex="0" aria-label="Help: ${escapeHtml(field.tip)}"></span>` : '';
+  const tip = field.tip ? ` <span class="info-tip" role="img" data-tip="${escapeHtml(field.tip)}" title="${escapeHtml(field.tip)}" tabindex="0" aria-label="Help: ${escapeHtml(field.tip)}"></span>` : '';
   // Show the global value the field falls back to, in the field's own words.
   const globalValue = globalLiveDefaults[field.key];
   const globalOption = (field.options || []).find((option) => option.value === String(globalValue));

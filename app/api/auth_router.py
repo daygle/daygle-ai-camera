@@ -14,7 +14,6 @@ from __future__ import annotations
 import hmac
 import logging
 from collections.abc import Callable
-from html import escape
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -91,20 +90,11 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
             status='failed',
             details={'reason': f'Rate limited - retry after {retry_after}s.'},
         ), logger)
-        from app.auth_helpers import csrf_token_response
         error_msg = f'Too many login attempts. Please wait {retry_after} seconds before trying again.'
-        page_body = (
-            '\n<h1>Sign In</h1><p class="muted">Enter your Daygle AI Camera credentials.</p>'
-            f'<p class="error">{escape(error_msg)}</p>'
-            '<form class="form-stack" method="post" action="/login">'
-            '  <input type="hidden" name="csrf_token" value="{csrf}" />'
-            f'  <input type="hidden" name="return_to" value="{escape(_safe_return_to(data.get("return_to")))}" />'
-            '  <label>Username<input name="username" autocomplete="username" required /></label>'
-            '  <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>'
-            '  <button class="primary" type="submit">Sign In</button>'
-            '</form>'
+        response = login_page(
+            request, error_msg, return_to=data.get('return_to'),
+            auth=auth, auth_enabled=auth_enabled, status_code=429,
         )
-        response = csrf_token_response(request, 'Login', page_body, status_code=429)
         response.headers['Retry-After'] = retry_after
         return response
 

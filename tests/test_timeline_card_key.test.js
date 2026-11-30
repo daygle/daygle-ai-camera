@@ -63,6 +63,7 @@ function makeCardStub() {
 }
 
 const documentStub = {
+  body: { appendChild() {} },
   getElementById() {
     return {
       innerHTML: '', textContent: '', value: '', checked: false,

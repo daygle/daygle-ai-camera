@@ -257,7 +257,7 @@
 :root.light .chip-warn { background: rgba(248,197,93,.12); border-color: rgba(248,197,93,.3); color: #b45309; }
 
 :root.light .chip-dim { background: rgba(0,0,0,.03); }
-:root.light .modal-backdrop { background: rgba(0,0,0,.45); }
+:root.light .camera-remove-dialog::backdrop { background: rgba(0,0,0,.45); }
 :root.light .modal-panel {
   background: #fff;
   box-shadow: 0 24px 64px rgba(0,0,0,.18);
@@ -782,6 +782,15 @@ button.ollama-suggest { background: none; border: 0; padding: 0; min-height: 0; 
 .info-tip:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .info-tip::after {
+    position: fixed;
+    inset: auto 12px 12px;
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
 }
 :root.light .info-tip {
   background: rgba(0,0,0,.05);
@@ -2550,6 +2559,10 @@ input[type="file"] { padding: 10px; }
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
+:root.light .camera-status-checking { color: #805200; }
+:root.light .camera-status-online { color: #176a41; }
+:root.light .camera-status-offline { color: #a62946; }
+:root.light :is(.camera-backend-chip, .camera-feature-pill.is-ready, .camera-profile-pill.is-active) { color: #2954ae; }
 .camera-profile-source {
   display: block;
   margin-top: 6px;
@@ -2924,16 +2937,17 @@ input[type="file"] { padding: 10px; }
 /* ─── Modal ────────────────────────────────────────────────────────────────── */
 .modal-open { overflow: hidden; }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
+.camera-remove-dialog {
+  width: min(460px, calc(100% - 32px));
+  max-width: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+}
+.camera-remove-dialog::backdrop {
   background: rgba(4, 8, 16, 0.78);
   backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
 }
 
 .modal-panel {
@@ -3082,9 +3096,20 @@ input[type="file"] { padding: 10px; }
   line-height: 1.45;
   box-shadow: 0 8px 32px rgba(0,0,0,.4);
   word-break: break-word;
-  animation: toast-in 0.22s ease, toast-out 0.3s ease 3.2s forwards;
+  animation: toast-in 0.22s ease, toast-out 0.3s ease var(--toast-exit-delay, 3.2s) forwards;
 }
-.toast.error { border-left-color: var(--danger); }
+.toast.error { border-left-color: var(--danger); --toast-exit-delay: 7.7s; }
+.toast-announcer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: none; }
+}
 @keyframes toast-in {
   from { opacity: 0; transform: translateX(12px); }
   to   { opacity: 1; transform: translateX(0); }
@@ -7027,6 +7052,7 @@ body.has-sidebar :is(input, select, textarea):focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .app-topbar { display: none; }
+.app-nav-drawer-close { display: none; }
 .app-nav-scrim { display: none; }
 .app-nav-body { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .app-brand {
@@ -7298,7 +7324,7 @@ body.has-sidebar .stats-grid .card strong { font-size: 26px; margin-top: 6px; }
   }
   .app-nav { position: sticky; inset: auto; top: 0; width: auto; height: var(--topbar-h); border-right: 0; border-bottom: 1px solid var(--border); }
   .app-topbar { display: flex; align-items: center; gap: 10px; height: var(--topbar-h); padding: 0 12px; }
-  .app-nav-toggle {
+  :is(.app-nav-toggle, .app-nav-drawer-close) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -7311,6 +7337,8 @@ body.has-sidebar .stats-grid .card strong { font-size: 26px; margin-top: 6px; }
     color: var(--text);
     cursor: pointer;
   }
+  .app-nav-drawer-close { position: absolute; top: 7px; right: 10px; }
+  .app-sidebar-brand { padding-right: 54px; }
   .app-nav-body {
     position: fixed;
     inset: 0 auto 0 0;
@@ -7335,6 +7363,9 @@ body.has-sidebar .stats-grid .card strong { font-size: 26px; margin-top: 6px; }
   body.nav-drawer-open { overflow: hidden; }
   body.has-sidebar .shell { padding: 16px 16px 32px; }
   body.has-sidebar .hero h1 { font-size: 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-nav .app-nav-body { transition: none; }
 }
 
 /* System > Health: per-camera video decoder. */
@@ -7865,7 +7896,8 @@ body.has-sidebar .stats-grid .card strong { font-size: 26px; margin-top: 6px; }
 
 /* A setting another setting currently makes do nothing (setFieldInactive in
    utils.js): dimmed, still editable, with the reason underneath. */
-label.field-inactive > :not(.field-inactive-note) { opacity: .55; }
+label.field-inactive > span { color: var(--muted); }
+label.field-inactive > :is(input, select, textarea) { background: var(--muted-bg); }
 .field-inactive-note { color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.35; }
 
 /* Settings > Live Performance: headed groups of related fields. */

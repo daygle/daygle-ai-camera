@@ -124,20 +124,21 @@ def login_page(
     *,
     auth,
     auth_enabled: bool,
+    status_code: int = 200,
 ):
     """Render the login page.
 
     ``auth`` and ``auth_enabled`` must be resolved by the caller. Route
     handler at :func:`_login_page_route` injects them via ``Depends()``.
     """
-    if auth_enabled and auth.users_exist() and auth.get_session(request.cookies.get(_session_cookie_name())):
+    if status_code == 200 and auth_enabled and auth.users_exist() and auth.get_session(request.cookies.get(_session_cookie_name())):
         # If the caller was bounced away from a real page (e.g. session timed
         # out while the tab was idle and api() triggered handleSessionLoss),
         # honour their intended destination rather than dumping them at /.
         safe_return = _safe_return_to(return_to)
         return RedirectResponse(safe_return or '/', status_code=303)
     safe_return = _safe_return_to(return_to)
-    error_html = f'<p class="error">{escape(error)}</p>' if error else ''
+    error_html = f'<p class="error" role="alert" tabindex="-1" autofocus>{escape(error)}</p>' if error else ''
     return_field = (
         f'  <input type="hidden" name="return_to" value="{escape(safe_return)}" />\n'
         if safe_return not in ('', '/')
@@ -154,6 +155,7 @@ def login_page(
         '  <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>\n'
         '  <button class="primary" type="submit">Sign In</button>\n'
         '</form>',
+        status_code=status_code,
     )
 
 
@@ -171,7 +173,7 @@ def setup_page(
     """
     if auth_enabled and auth.users_exist():
         return RedirectResponse('/login', status_code=303)
-    error_html = f'<p class="error">{escape(error)}</p>' if error else ''
+    error_html = f'<p class="error" role="alert" tabindex="-1" autofocus>{escape(error)}</p>' if error else ''
     return csrf_token_response(
         request,
         'Initial setup',

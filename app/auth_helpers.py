@@ -61,9 +61,10 @@ def auth_page(title: str, body: str) -> HTMLResponse:
     # codeql[py/stack-trace-exposure]
     return HTMLResponse(
         f'<!doctype html>\n'
-        f'<html lang="en">{theme_script}<head><meta charset="utf-8" />'
+        f'<html lang="en"><head><meta charset="utf-8" />'
         f'<meta name="viewport" content="width=device-width, initial-scale=1" />\n'
         f'<title>{escape(title)} · Daygle AI Camera</title>'
+        f'{theme_script}'
         f'<link rel="icon" href="/favicon.ico" type="image/svg+xml" />'
         f'<link rel="stylesheet" href="/static/styles.css" /></head>\n'
         f'<body><main class="auth-shell"><section class="card auth-card">'

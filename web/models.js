@@ -315,14 +315,11 @@ function renderFilesInUse() {
     .join('');
 }
 
-// The face model only matters while face detection is on: dim it otherwise.
-// Dimmed rather than disabled, because a disabled select drops out of the
-// FormData the Save button posts.
 function syncFaceModelField() {
-  const field = document.getElementById('faceModelField');
+  const field = document.getElementById('faceModelSelect');
   const toggle = aiForm?.elements['face_enabled'];
   if (!field || !toggle) return;
-  field.classList.toggle('is-inactive', toggle.value !== 'true');
+  setFieldInactive(field, toggle.value !== 'true', 'Used when Face Detection is enabled.');
 }
 
 // Fill one library (object or face) when this page has it.
