@@ -51,7 +51,7 @@ def load_labels(labels_path: str | Path | None, fallback: list[str] | None = Non
     if labels_path:
         path = _resolve_project_path(labels_path)
         if path.is_file():
-            labels = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            labels = [line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
             if labels:
                 return labels
     return fallback or []
@@ -981,7 +981,7 @@ class OnnxYoloDetector:
 
     @staticmethod
     def _shape_looks_nms_free(shape: tuple[int, ...]) -> bool | None:
-        dims = [int(d) for d in shape if d != 1]
+        dims = shape[1:] if len(shape) == 3 and shape[0] == 1 else shape
         if len(dims) == 1:
             # A single end-to-end detection can squeeze down to [6].
             return dims[0] == 6
@@ -1065,35 +1065,27 @@ class OnnxYoloDetector:
         # to 1-D and then reject.
         if predictions.ndim == 3 and predictions.shape[0] == 1:
             predictions = predictions[0]
-        predictions = predictions.reshape(-1, predictions.shape[-1])
-        if predictions.shape[1] != 6:
+        if predictions.ndim == 1 and predictions.shape[0] == 6:
+            predictions = predictions.reshape(1, 6)
+        if predictions.ndim != 2 or predictions.shape[1] != 6:
             raise ValueError(
                 f"Unexpected NMS-free output shape: {tuple(np.asarray(output).shape)}. Expected [1, N, 6]."
             )
-        # Discard malformed model rows before casting class ids or doing any
-        # geometry. A corrupt/partially-written output can contain NaN/Inf;
-        # letting those through produces invalid coordinates or confidence
-        # values that later break JSON serialization and event persistence.
-        finite_rows = np.isfinite(predictions).all(axis=1)
-        if not np.any(finite_rows):
+        # Check scores and class ids before casting. An invalid class value
+        # such as 0.8 would otherwise silently become class 0 (person on COCO).
+        scores = predictions[:, 4]
+        class_ids = predictions[:, 5].astype(np.float64, copy=False)
+        valid = (
+            np.isfinite(predictions).all(axis=1)
+            & (scores >= confidence) & (scores <= 1.0)
+            & (class_ids >= 0) & (class_ids < 2**31) & (class_ids == np.trunc(class_ids))
+        )
+        if not np.any(valid):
             return []
-        predictions = predictions[finite_rows]
-
-        # Slice into structured arrays. ``class_ids`` is cast to int32 once so
-        # the per-box label lookup below doesn't repeatedly coerce floats.
-        boxes = predictions[:, :4]  # [x1, y1, x2, y2] in input-space
-        scores = predictions[:, 4]  # confidence
-        class_ids = predictions[:, 5].astype(np.int32)  # class_id
-
-        # Vectorised conf-threshold filter replaces the old Python loop over
-        # all 300 detections; ``np.any`` short-circuits cleanly on empty masks.
-        conf_mask = scores >= confidence
-        if not np.any(conf_mask):
-            return []
-
-        filtered_boxes = boxes[conf_mask]
-        filtered_scores = scores[conf_mask]
-        filtered_class_ids = class_ids[conf_mask]
+        filtered = predictions[valid]
+        filtered_boxes = filtered[:, :4]
+        filtered_scores = filtered[:, 4]
+        filtered_class_ids = class_ids[valid].astype(np.int32)
         # Cast to float32 before NMS. FP16 model output can carry subnormal
         # values that underflow the IoU union guard (``1e-9`` -> 0 in half
         # precision), yielding NaN IoU for degenerate zero-area pairs and
@@ -1138,10 +1130,8 @@ class OnnxYoloDetector:
         if not np.any(valid):
             return []
 
-        # Round normalised coords in a single NumPy pass (``round`` and
-        # ``np.round`` both use round-half-to-even, so this matches the
-        # prior scalar ``round(..., 4)`` call bit-for-bit within the
-        # ``pytest.approx(abs=0.01)`` tolerance in test_detector_postprocess.py).
+        # Round normalized coords together and keep boxes inside the frame
+        # even when a rounded origin and size add up to more than one.
         safe_ow = ow if ow > 0 else 1.0
         safe_oh = oh if oh > 0 else 1.0
         inv_ow = 1.0 / safe_ow
@@ -1156,8 +1146,8 @@ class OnnxYoloDetector:
         s_scores = v_scores[order]
         bx = np.round(s_x1 * inv_ow, 4)
         by = np.round(s_y1 * inv_oh, 4)
-        bw = np.round((s_x2 - s_x1) * inv_ow, 4)
-        bh = np.round((s_y2 - s_y1) * inv_oh, 4)
+        bw = np.minimum(np.round((s_x2 - s_x1) * inv_ow, 4), np.round(1.0 - bx, 4))
+        bh = np.minimum(np.round((s_y2 - s_y1) * inv_oh, 4), np.round(1.0 - by, 4))
 
         n = s_x1.shape[0]
         labels = self.labels
@@ -1165,8 +1155,6 @@ class OnnxYoloDetector:
         return [
             {
                 'label': labels[int(s_classes[i])] if 0 <= int(s_classes[i]) < n_labels else f"class_{int(s_classes[i])}",
-                # Round here rather than in Detection.to_dict (removed) so the
-                # wire format is unchanged.
                 'confidence': round(float(s_scores[i]), 3),
                 'box': {
                     'x': float(bx[i]),
@@ -1202,21 +1190,23 @@ class OnnxYoloDetector:
             predictions = predictions.reshape(1, -1)
         if predictions.ndim != 2:
             raise ValueError(f"Unsupported YOLO output shape: {output.shape}")
-        # YOLO grid exports are commonly either ``[features, candidates]``
-        # (e.g. ``[84, 8400]``) or the degenerate single-candidate
-        # ``[features, 1]``. Normalize both to ``[candidates, features]``.
-        # The explicit second condition is needed because ``[5, 1]`` does not
-        # satisfy the usual ``rows < columns`` heuristic.
-        if predictions.shape[0] < predictions.shape[1] or (
-            predictions.shape[1] < 5 and predictions.shape[0] >= 5
-        ):
+        n_labels = len(self.labels)
+        keypoint_count = getattr(self, '_keypoint_count', 0)
+        feature_count = 4 + n_labels + 3 * keypoint_count
+        rows, cols = predictions.shape
+        if (rows == feature_count) != (cols == feature_count):
+            transpose = rows == feature_count
+        else:
+            # Preserve the legacy heuristic where labels do not identify the
+            # feature axis. A square tensor has no shape-based orientation.
+            transpose = rows < cols or (cols < 5 <= rows)
+        if transpose:
             predictions = predictions.T
 
         n_cols = predictions.shape[1]
         if n_cols < 5:
             return []
 
-        n_labels = len(self.labels)
         # Pose/keypoint head (e.g. a YOLO-face export): columns are
         # ``4 bbox + nc class scores + keypoint_count*3`` landmark values. The
         # trailing landmark columns carry pixel
@@ -1226,7 +1216,6 @@ class OnnxYoloDetector:
         # detection. Only take this path when the output width is consistent
         # with the declared head (``>= 4 + nc``); a mismatch (wrong labels file
         # for the model) falls through to the plain-detection heuristic below.
-        keypoint_count = getattr(self, '_keypoint_count', 0)
         if keypoint_count > 0 and n_labels > 0 and n_cols >= 4 + n_labels:
             class_scores = predictions[:, 4:4 + n_labels]
         else:
@@ -1237,16 +1226,10 @@ class OnnxYoloDetector:
         # otherwise survive vectorized post-processing and leak into normalized
         # boxes or event JSON. This is fail-closed: an invalid prediction is not
         # evidence of an object.
-        finite_rows = np.isfinite(predictions).all(axis=1)
-        if not np.any(finite_rows):
-            return []
-        predictions = predictions[finite_rows]
-        class_scores = class_scores[finite_rows]
-
         class_ids = np.argmax(class_scores, axis=1)
         scores = class_scores[np.arange(len(class_ids)), class_ids]
 
-        conf_mask = scores >= confidence
+        conf_mask = (scores >= confidence) & np.isfinite(predictions).all(axis=1)
         if not np.any(conf_mask):
             return []
 

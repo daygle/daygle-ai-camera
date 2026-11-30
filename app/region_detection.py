@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import defaultdict
+from collections.abc import Iterator
 from typing import Any
 
+from app.box_geometry import box_tuple
 from app.detector import CONTAINMENT_THRESHOLD, is_column_part, is_small_part, is_stacked_split
 
 
@@ -109,11 +112,11 @@ def _dedup_by_iou(
     Lowering it would make duplicate crop/tile boxes more likely to leak into
     the event pipeline; changing it would require labeled evaluation.
     """
-    def _is_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
-        ax1, ay1 = float(a.get("x") or 0), float(a.get("y") or 0)
-        ax2, ay2 = ax1 + float(a.get("width") or 0), ay1 + float(a.get("height") or 0)
-        bx1, by1 = float(b.get("x") or 0), float(b.get("y") or 0)
-        bx2, by2 = bx1 + float(b.get("width") or 0), by1 + float(b.get("height") or 0)
+    def _is_duplicate(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+        ax1, ay1, aw, ah = a
+        bx1, by1, bw, bh = b
+        ax2, ay2 = ax1 + aw, ay1 + ah
+        bx2, by2 = bx1 + bw, by1 + bh
         ix1, iy1, ix2, iy2 = max(ax1, bx1), max(ay1, by1), min(ax2, bx2), min(ay2, by2)
         iw, ih = ix2 - ix1, iy2 - iy1
         if iw <= 0 or ih <= 0:
@@ -135,17 +138,43 @@ def _dedup_by_iou(
 
     ordered = sorted(detections, key=lambda d: float(d.get("confidence") or 0.0), reverse=True)
     kept: list[dict[str, Any]] = []
+    boxes_by_label: dict[str, list[tuple[float, float, float, float]]] = defaultdict(list)
     for det in ordered:
         label = str(det.get("label") or "").strip().lower()
-        box = det.get("box") or {}
-        if any(
-            label == str(k.get("label") or "").strip().lower()
-            and _is_duplicate(box, k.get("box") or {})
-            for k in kept
-        ):
-            continue
+        box = box_tuple(det.get("box"))
+        if box is not None:
+            same_label = boxes_by_label[label]
+            if any(_is_duplicate(box, prior) for prior in same_label):
+                continue
+            same_label.append(box)
         kept.append(det)
     return kept
+
+
+def _mapped_crop_boxes(
+    detections: list[dict[str, Any]], region: tuple[float, float, float, float],
+) -> Iterator[tuple[dict[str, Any], dict[str, float]]]:
+    """Clip crop-local boxes and map them to the frame using the actual crop bounds."""
+    rx, ry, rw, rh = region
+    for detection in detections or []:
+        if not isinstance(detection, dict):
+            continue
+        try:
+            confidence = float(detection.get('confidence') or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        box = box_tuple(detection.get('box'))
+        if not math.isfinite(confidence) or box is None or not all(math.isfinite(value) for value in box):
+            continue
+        x, y, width, height = box
+        x1, y1 = max(0.0, x), max(0.0, y)
+        x2, y2 = min(1.0, x + width), min(1.0, y + height)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        yield detection, {
+            'x': rx + x1 * rw, 'y': ry + y1 * rh,
+            'width': (x2 - x1) * rw, 'height': (y2 - y1) * rh,
+        }
 
 
 def _with_min_size(x: float, y: float, w: float, h: float, minimum: float) -> tuple[float, float, float, float]:
@@ -183,9 +212,13 @@ def detect_with_region_boost(
     if not (hasattr(frame, "shape") and getattr(frame, "ndim", 0) == 3):
         return base_detections
 
-    regions = _motion_region_boxes(
-        diff_mask, max_regions=max_regions, min_area_frac=min_area_frac, pad_frac=pad_frac
-    )
+    try:
+        regions = _motion_region_boxes(
+            diff_mask, max_regions=max_regions, min_area_frac=min_area_frac, pad_frac=pad_frac,
+        )
+    except Exception:  # noqa: BLE001 - unusable motion data cannot discard the full-frame pass
+        logger.debug('Region boost could not select motion crops', exc_info=True)
+        return base_detections
     if not regions:
         return base_detections
 
@@ -221,37 +254,14 @@ def detect_with_region_boost(
                 exc_info=True,
             )
             continue  # a bad crop must never break the whole detection cycle
-        for det in crop_detections:
-            if not isinstance(det, dict) or not isinstance(det.get("box"), dict):
-                continue
-            box = det["box"]
-            try:
-                local_x = float(box.get("x") or 0)
-                local_y = float(box.get("y") or 0)
-                local_width = float(box.get("width") or 0)
-                local_height = float(box.get("height") or 0)
-            except (TypeError, ValueError):
-                continue
-            values = (local_x, local_y, local_width, local_height)
-            if not all(math.isfinite(value) for value in values) or local_width <= 0 or local_height <= 0:
-                continue
-            local_x2 = min(1.0, local_x + local_width)
-            local_y2 = min(1.0, local_y + local_height)
-            local_x = max(0.0, local_x)
-            local_y = max(0.0, local_y)
-            if local_x2 <= local_x or local_y2 <= local_y:
-                continue
+        for det, box in _mapped_crop_boxes(crop_detections, (rx, ry, rw, rh)):
             merged.append({
                 **det,
-                "box": {
-                    "x": round(rx + local_x * rw, 4),
-                    "y": round(ry + local_y * rh, 4),
-                    "width": round((local_x2 - local_x) * rw, 4),
-                    "height": round((local_y2 - local_y) * rh, 4),
-                },
+                "box": {key: round(value, 4) for key, value in box.items()},
                 "region_boost": True,
+                "detector_pass": "region_boost",
             })
-    return _dedup_by_iou(merged, iou_dedup)
+    return _dedup_by_iou(merged, iou_dedup) if len(merged) > len(base_detections) else base_detections
 
 
 def region_boost_enabled(live_settings: dict[str, Any]) -> bool:
@@ -373,29 +383,8 @@ def detect_with_tiling(
                 exc_info=True,
             )
             continue
-        for det in tile_detections:
-            if not isinstance(det, dict) or not isinstance(det.get("box"), dict):
-                continue
-            box = det["box"]
-            try:
-                local_x = float(box.get("x") or 0)
-                local_y = float(box.get("y") or 0)
-                local_width = float(box.get("width") or 0)
-                local_height = float(box.get("height") or 0)
-            except (TypeError, ValueError):
-                continue
-            values = (local_x, local_y, local_width, local_height)
-            if not all(math.isfinite(value) for value in values) or local_width <= 0 or local_height <= 0:
-                continue
-            local_x2 = min(1.0, local_x + local_width)
-            local_y2 = min(1.0, local_y + local_height)
-            local_x = max(0.0, local_x)
-            local_y = max(0.0, local_y)
-            if local_x2 <= local_x or local_y2 <= local_y:
-                continue
-            width = (local_x2 - local_x) * tw
-            height = (local_y2 - local_y) * th
-            tile_area_frac = width * height
+        for det, box in _mapped_crop_boxes(tile_detections, (tx, ty, tw, th)):
+            tile_area_frac = box['width'] * box['height']
             if tile_area_frac > max_det_area_frac:
                 logger.debug(
                     "Dropping large tiled detection "
@@ -411,12 +400,8 @@ def detect_with_tiling(
                 continue  # large object -> leave it to the full-frame pass
             merged.append({
                 **det,
-                "box": {
-                    "x": round(tx + local_x * tw, 4),
-                    "y": round(ty + local_y * th, 4),
-                    "width": round(width, 4),
-                    "height": round(height, 4),
-                },
+                "box": {key: round(value, 4) for key, value in box.items()},
                 "tiled": True,
+                "detector_pass": "tile",
             })
-    return _dedup_by_iou(merged, iou_dedup)
+    return _dedup_by_iou(merged, iou_dedup) if len(merged) > len(base_detections) else base_detections

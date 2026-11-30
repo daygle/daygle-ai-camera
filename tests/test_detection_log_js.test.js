@@ -72,6 +72,12 @@ test('html lists kept and dropped entries with seek times, escaping server text'
   assert.match(log.detectionLogHtml([]), /No detection checks/);
 });
 
+test('object entries identify their detection pass and optional re-check', () => {
+  const log = load();
+  assert.match(log.describeKeptDetection({ detector_pass: 'full_frame', second_look: true }), /full frame.*Second Look/);
+  assert.match(log.describeDroppedDetection({ detector_pass: 'tile', reason: 'Below minimum' }), /tile.*Below minimum/);
+});
+
 test('dropped boxes show only around the check that dropped them', () => {
   const log = load();
   assert.equal(log.droppedDetectionsAtTime(TRACK, 12.0).length, 0);

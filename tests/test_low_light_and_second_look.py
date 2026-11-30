@@ -108,6 +108,8 @@ def _candidate(confidence=0.35):
 def test_floor():
     assert sl.second_look_floor(0.5) == pytest.approx(0.3)
     assert sl.second_look_floor(0.05) == pytest.approx(0.05)
+    assert sl.second_look_floor(0.01) == pytest.approx(0.01)
+    assert sl.second_look_floor(0.0) == 0.0
 
 
 def test_above_threshold_passes_untouched_and_no_extra_inference():
@@ -135,6 +137,15 @@ def test_unconfirmed_near_miss_is_dropped():
     # The mirrored view does not agree, so the average stays under 0.5.
     detector = _CropDetector([_centre(confidence=0.6)], [])
     assert sl.confirm_borderline_detections(detector, _frame(), [_candidate()], threshold=0.5) == []
+
+
+def test_one_strong_crop_cannot_confirm_a_detection_without_its_mirror():
+    detector = _CropDetector([_centre(confidence=0.98)], [])
+    rejected = []
+    assert sl.confirm_borderline_detections(
+        detector, _frame(), [_candidate()], threshold=0.45, rejected=rejected,
+    ) == []
+    assert 'same object in both views' in rejected[0]['reason']
 
 
 def test_wrong_label_or_wrong_place_does_not_confirm():

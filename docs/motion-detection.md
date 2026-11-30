@@ -444,18 +444,18 @@ Default: `Off`
 
 ### Second Look
 
-A small, dim or partly hidden subject often scores just under its rule's
-threshold on the full-frame pass. Lowering the threshold to catch it lets every
-other weak guess through too. Second Look re-checks only those near-misses:
+A small, dim or partly hidden subject can score just below the camera's
+inference threshold on the full-frame pass. Second Look re-checks those
+near-misses. Individual zone rules still apply their own thresholds later.
 
-1. The full-frame pass runs at 60% of the camera's lowest rule threshold (a 0.5
-   rule becomes a 0.3 floor), so near-misses are kept for a moment.
+1. The full-frame pass keeps candidates down to 60% of the inference threshold
+   (0.5 becomes 0.3), with a floor of 0.05 unless the threshold is already lower.
 2. For each near-miss with a label and position some rule on this camera
    watches, the full-resolution frame is cropped around the box with context,
    and the detector runs on the crop and on a mirrored copy of it.
-3. The detection is kept only when the two re-checks, on average, clear the
-   threshold for the same label at the same spot. It is stored with the
-   re-checked confidence and box and marked `second_look`.
+3. Both views must detect the same label at the same spot, and their average
+   confidence must clear the inference threshold. The re-checked box and score
+   are recorded with `second_look`.
 
 Every other sub-threshold detection is dropped, so nothing below the threshold
 reaches the overlay, events or alerts. At most two near-misses are re-checked per

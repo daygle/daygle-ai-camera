@@ -72,6 +72,16 @@ function detectionLogSummary(track) {
   return { checks: samples.length, kept, dropped };
 }
 
+function detectionPassDetails(detection) {
+  const parts = [];
+  if (detection?.detector_pass === 'full_frame') parts.push('full frame');
+  if (detection?.detector_pass === 'region_boost') parts.push('region boost');
+  if (detection?.detector_pass === 'tile') parts.push('tile');
+  if (detection?.second_look === true) parts.push('Second Look');
+  if (detection?.ai_near_miss === true) parts.push('AI near-miss');
+  return parts;
+}
+
 // How a kept detection was classified, in words: "moving (mask) · #125 · seen 2x".
 function describeKeptDetection(detection) {
   const parts = [];
@@ -90,6 +100,7 @@ function describeKeptDetection(detection) {
   if (Number.isInteger(detection?.track_age) && detection.track_age > 0) parts.push(`seen ${detection.track_age}x`);
   if (detection?.confirmed_by === 'confidence') parts.push('confirmed by confidence');
   if (detection?.confirmed_by === 'group') parts.push('confirmed by label group');
+  parts.push(...detectionPassDetails(detection));
   return parts.join(' · ');
 }
 
@@ -99,6 +110,7 @@ function describeDroppedDetection(detection) {
   const parts = [];
   if (Number.isInteger(detection?.track_id) && detection.track_id > 0) parts.push(`#${detection.track_id}`);
   if (Number.isInteger(detection?.track_age) && detection.track_age > 1) parts.push(`seen ${detection.track_age}x`);
+  parts.push(...detectionPassDetails(detection));
   parts.push(String(detection?.reason || 'Dropped'));
   return parts.join(' · ');
 }

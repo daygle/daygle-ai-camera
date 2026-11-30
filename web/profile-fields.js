@@ -34,7 +34,7 @@ const PROFILE_FIELD_GROUPS = [
   {
     title: 'Object Detection',
     fields: [
-      { key: 'always_run_object_detection', label: 'Always Run Object Detection', kind: 'select', options: PROFILE_BOOL_OPTIONS },
+      { key: 'always_run_object_detection', label: 'Always Run Object Detection', kind: 'select', options: PROFILE_BOOL_OPTIONS, tip: 'Run the object model even when motion is quiet. This can find still subjects and can also label static patterns.' },
       { key: 'periodic_scan_interval_seconds', label: 'Periodic Scan (s)', kind: 'number', min: 0, max: 3600, step: 1, placeholder: '0', requires: 'motion-gated' },
       { key: 'object_detection_region_boost', label: 'Region Boost', kind: 'select', options: PROFILE_BOOL_OPTIONS },
       { key: 'object_detection_tiling', label: 'Tiling', kind: 'select', options: [
@@ -43,7 +43,7 @@ const PROFILE_FIELD_GROUPS = [
       { key: 'object_detection_low_light', label: 'Low-Light Enhancement', kind: 'select', tip: 'Boost contrast on the copy of the frame the object detector sees. Automatic only enhances dark frames.', options: [
         { value: 'off', label: 'Off' }, { value: 'auto', label: 'Automatic (Dark Frames)' }, { value: 'on', label: 'Always' },
       ] },
-      { key: 'object_detection_second_look', label: 'Second Look', kind: 'select', options: PROFILE_BOOL_OPTIONS, tip: 'Re-check a watched object that scores just under its threshold on a zoomed, full-resolution crop.' },
+      { key: 'object_detection_second_look', label: 'Second Look', kind: 'select', options: PROFILE_BOOL_OPTIONS, tip: 'Re-check full-frame candidates just below the camera’s inference threshold using a zoomed crop and a mirrored copy.' },
       { key: 'object_detection_ai_near_miss', label: 'AI Near-Miss Check', kind: 'select', options: PROFILE_BOOL_OPTIONS, tip: 'When Second Look still rejects a near-miss, ask the AI model in the background; a confirmed object is detected while it stays in view. Needs Second Look and the AI model server.' },
     ],
   },
@@ -52,7 +52,7 @@ const PROFILE_FIELD_GROUPS = [
     fields: [
       { key: 'motion_pixel_threshold', label: 'Ignore Small Light Changes', kind: 'pixel', tip: 'How much a single pixel must brighten or darken before it counts as changed. Raise it (High) where the night picture is grainy or flickers under IR.' },
       { key: 'motion_denoise', label: 'Clean Up Speckle Noise', kind: 'select', options: [{ value: 'true', label: 'On' }, { value: 'false', label: 'Off' }] },
-      { key: 'motion_shadow_suppression', label: 'Ignore Shadows', kind: 'select', tip: "Don't count moving shadows as motion (MOG2 only). Off for dark/IR scenes; Automatic = only while bright.", options: [
+      { key: 'motion_shadow_suppression', label: 'Ignore Shadows', kind: 'select', tip: 'Filters cast shadows from the MOG2 motion signal. Automatic applies in bright scenes. Object labels are evaluated separately.', options: [
         { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }, { value: 'auto', label: 'Automatic (Day Only)' },
       ] },
       { key: 'motion_frame_width', label: 'Motion Frame Width', kind: 'number', min: 40, max: 640, step: 1, placeholder: '320' },

@@ -115,17 +115,30 @@ def test_boost_is_noop_without_mask_or_detect_frame():
     assert rd.detect_with_region_boost(_NoDetectFrame(), frame, _mask_with_blob(), base) == base
 
 
+def test_failed_motion_crop_selection_preserves_the_full_frame_result(monkeypatch):
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    detector = _StubDetector()
+    base = detector.detect_frame(frame)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('motion mask is unusable')
+
+    monkeypatch.setattr(rd, '_motion_region_boxes', fail)
+    assert rd.detect_with_region_boost(detector, frame, _mask_with_blob(), base) is base
+    assert detector.crop_shapes == [(100, 100)]
+
+
 def test_region_and_tile_failures_log_coordinates_and_tracebacks(caplog):
     frame = np.zeros((100, 160, 3), dtype=np.uint8)
-    base = []
+    base = _StubDetector().detect_frame(frame)
 
     class _FailingDetector:
         def detect_frame(self, image, confidence=None):
             raise RuntimeError("inference failed")
 
     with caplog.at_level("DEBUG", logger="daygle.ai"):
-        rd.detect_with_region_boost(_FailingDetector(), frame, _mask_with_blob(), base)
-        rd.detect_with_tiling(_FailingDetector(), frame, base, cols=2, rows=2)
+        assert rd.detect_with_region_boost(_FailingDetector(), frame, _mask_with_blob(), base) is base
+        assert rd.detect_with_tiling(_FailingDetector(), frame, base, cols=2, rows=2) is base
 
     crop_records = [r for r in caplog.records if "Region-boost detector failed" in r.getMessage()]
     tile_records = [r for r in caplog.records if "Tiled detector failed" in r.getMessage()]
