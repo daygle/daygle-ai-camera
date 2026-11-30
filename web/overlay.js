@@ -236,10 +236,9 @@ function matchDetection(candidates, target) {
     // drifting overlay even when the timestamps are correct.
     if (targetIdPresent && candidateTrackId && targetTrackId !== candidateTrackId) continue;
     const hasTrackMatch = targetTrackId && candidateTrackId === targetTrackId;
-    if (!candidate?.box || !targetBox) {
-      if (!nearest) nearest = candidate;
-      continue;
-    }
+    // A box-less pair cannot be compared geometrically. (It never matched:
+    // the nearest-centre fallback below requires a finite distance.)
+    if (!candidate?.box || !targetBox) continue;
     const iou = boxIoU(candidate.box, targetBox);
     // Track match outranks overlap entirely: without this ordering a same-label
     // detection that carries no id but overlaps better can steal the match from
@@ -479,10 +478,13 @@ function _readElementDims(canvas, referenceEl) {
   const dims = _lastKnownDims.get(canvas);
   _lastKnownDims.delete(canvas);
   if (dims?.referenceEl === referenceEl) return dims;
-  // Fallback if drawDetectionBoxesOnCanvas is called standalone (live.js path)
+  // Fallback when drawDetectionBoxesOnCanvas runs without a preceding
+  // resizeOverlayCanvas (or twice in one frame). Mirror resizeOverlayCanvas's
+  // own size source, canvas first: reading only the reference element mapped
+  // boxes to the wrong scale whenever the canvas and media sizes differ.
   return {
-    cssWidth: Math.max(1, referenceEl.clientWidth),
-    cssHeight: Math.max(1, referenceEl.clientHeight),
+    cssWidth: Math.max(1, canvas.clientWidth || referenceEl.clientWidth),
+    cssHeight: Math.max(1, canvas.clientHeight || referenceEl.clientHeight),
     dpr: window.devicePixelRatio || 1,
   };
 }
@@ -490,14 +492,16 @@ function _readElementDims(canvas, referenceEl) {
 // Draw order for labels: the largest box first, so the outer object (a person)
 // keeps the usual spot above its box and a box drawn inside it (a bag, a
 // misread head) is the one that moves. Drawing order is otherwise unchanged.
+// Returns { detection, box } entries with each box normalized exactly once, so
+// the draw loop does not repeat the per-detection normalization; detections
+// whose box cannot be normalized are dropped here (they were never drawn).
 function labelOrder(detections, srcW, srcH) {
-  const area = (detection) => {
+  const entries = [];
+  detections.forEach((detection, index) => {
     const box = normalizeDetectionBox(detection?.box || detection || {}, srcW, srcH);
-    return box ? box.width * box.height : 0;
-  };
-  return detections.map((detection, index) => ({ detection, index, area: area(detection) }))
-    .sort((a, b) => b.area - a.area || a.index - b.index)
-    .map((entry) => entry.detection);
+    if (box) entries.push({ detection, box, index, area: box.width * box.height });
+  });
+  return entries.sort((a, b) => b.area - a.area || a.index - b.index);
 }
 
 // Where a box's label pills go: above the box when there is room, otherwise
@@ -542,9 +546,7 @@ function drawDetectionBoxesOnCanvas(canvas, detections, referenceEl) {
 
   // Labels already drawn this frame, so a later one can move off them.
   const placedLabels = [];
-  for (const detection of labelOrder(detections, srcW, srcH)) {
-    const box = normalizeDetectionBox(detection?.box || detection || {}, srcW, srcH);
-    if (!box) continue;
+  for (const { detection, box } of labelOrder(detections, srcW, srcH)) {
     const x = Math.min(Math.max(Number(box.x ?? 0), 0), 1);
     const y = Math.min(Math.max(Number(box.y ?? 0), 0), 1);
     const w = Math.min(Math.max(Number(box.x) + Number(box.width) - x, 0), 1 - x);
@@ -583,26 +585,24 @@ function drawDetectionBoxesOnCanvas(canvas, detections, referenceEl) {
     const textWidth = _measureTextWidth(ctx, label);
     const labelHeight = 20;
     const labelWidth = textWidth + 12;
-    const stateTagPreview = overlayMotionStateTag(detection);
-    const trackTagPreview = overlayTrackIdTag(detection);
-    const groupWidth = labelWidth
-      + (stateTagPreview ? _measureTextWidth(ctx, stateTagPreview.text) + 16 : 0)
-      + (trackTagPreview ? _measureTextWidth(ctx, trackTagPreview.text) + 16 : 0);
-    const labelY = placeLabel(placedLabels, dx, dy, dh, groupWidth, labelHeight, cssHeight);
-    ctx.fillStyle = OVERLAY_LABEL_BACKGROUND;
-    ctx.fillRect(dx, labelY, labelWidth, labelHeight);
-    ctx.fillStyle = overlayColor;
-    ctx.fillText(label, dx + 6, labelY + labelHeight / 2);
-    // Moving/still tag: a compact second pill naming how this object was
-    // classified, so someone watching the feed sees the same decision the
-    // Objects page filter is making. Same dark backing as the label pill;
-    // colored text tells the state at a glance.
     // Second pill: how the still/moving classifier classified this object.
     // Third pill (when the tracker stamped an id): the object's stable
     // identity, so same-label objects are visibly distinct. Both use the
     // same dark backing as the label pill; colored text tells them apart.
-    let pillX = dx + labelWidth + 4;
     const stateTag = overlayMotionStateTag(detection);
+    const trackTag = overlayTrackIdTag(detection);
+    const groupWidth = labelWidth
+      + (stateTag ? _measureTextWidth(ctx, stateTag.text) + 16 : 0)
+      + (trackTag ? _measureTextWidth(ctx, trackTag.text) + 16 : 0);
+    // Keep the pill group on the canvas: a box hugging the right edge used to
+    // push its label (and tags) past the edge, where they were clipped away.
+    const labelX = Math.max(0, Math.min(dx, cssWidth - groupWidth));
+    const labelY = placeLabel(placedLabels, labelX, dy, dh, groupWidth, labelHeight, cssHeight);
+    ctx.fillStyle = OVERLAY_LABEL_BACKGROUND;
+    ctx.fillRect(labelX, labelY, labelWidth, labelHeight);
+    ctx.fillStyle = overlayColor;
+    ctx.fillText(label, labelX + 6, labelY + labelHeight / 2);
+    let pillX = labelX + labelWidth + 4;
     if (stateTag) {
       const statePillWidth = _measureTextWidth(ctx, stateTag.text) + 12;
       ctx.fillStyle = OVERLAY_LABEL_BACKGROUND;
@@ -611,7 +611,6 @@ function drawDetectionBoxesOnCanvas(canvas, detections, referenceEl) {
       ctx.fillText(stateTag.text, pillX + 6, labelY + labelHeight / 2);
       pillX += statePillWidth + 4;
     }
-    const trackTag = overlayTrackIdTag(detection);
     if (trackTag) {
       const trackPillWidth = _measureTextWidth(ctx, trackTag.text) + 12;
       ctx.fillStyle = OVERLAY_LABEL_BACKGROUND;

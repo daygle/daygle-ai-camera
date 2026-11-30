@@ -764,7 +764,7 @@ class OnnxYoloDetector:
         """
         if self._precision == 'int8':
             return 'int8'
-        if self._input_dtype is not None and np is not None and np.dtype(self._input_dtype) == np.float16:
+        if self._input_dtype is not None and np.dtype(self._input_dtype) == np.float16:
             return 'fp16'
         if self._fp16_weights:
             return 'fp16'
@@ -789,12 +789,12 @@ class OnnxYoloDetector:
         """Preprocess, run the session, postprocess -- timing each step.
 
         ``last_timing`` is refreshed on every call with the millisecond cost of
-        each of the three steps. It is deliberately a plain attribute written
-        with a single rebind rather than three in-place mutations, so a reader
-        that samples it concurrently always sees a self-consistent snapshot of
-        one inference rather than a torn mix of two. Callers that do not care
-        (the whole of ``app/detector.py`` itself, the benchmark script) pay one
-        dict construction and three ``perf_counter`` reads per cycle.
+        each of the three steps. Each sample is a fresh dict published in one
+        rebind per slot (see ``_publish_timing`` and the ``last_timing``
+        property: one slot per inference thread plus a most-recent fallback),
+        so a concurrent reader always sees a self-consistent snapshot of one
+        inference rather than a torn mix of two. Callers that do not care pay
+        one dict construction and a few ``perf_counter`` reads per cycle.
         """
         # Pin the session before any awaitable work: a concurrent
         # ``reload_detector`` nulls ``self.session`` as part of its swap, and
@@ -1229,13 +1229,20 @@ class OnnxYoloDetector:
         class_ids = np.argmax(class_scores, axis=1)
         scores = class_scores[np.arange(len(class_ids)), class_ids]
 
-        conf_mask = (scores >= confidence) & np.isfinite(predictions).all(axis=1)
+        # Threshold first (a NaN score compares False, so it never passes),
+        # then run the finite check on the few surviving rows only: checking
+        # the whole ``[anchors, 4+nc]`` tensor every frame scanned ~700k values
+        # on a COCO grid head to reject what is almost always nothing.
+        conf_mask = scores >= confidence
         if not np.any(conf_mask):
             return []
-
         pred_f = predictions[conf_mask]
-        scores_f = scores[conf_mask].astype(np.float32)
-        class_ids_f = class_ids[conf_mask].astype(np.int32)
+        finite = np.isfinite(pred_f).all(axis=1)
+        if not np.any(finite):
+            return []
+        pred_f = pred_f[finite]
+        scores_f = scores[conf_mask][finite].astype(np.float32)
+        class_ids_f = class_ids[conf_mask][finite].astype(np.int32)
 
         cx = pred_f[:, 0]
         cy = pred_f[:, 1]
@@ -1309,7 +1316,28 @@ def _export_quantize_scheme(session: Any) -> str | None:
     return str(args['quantize'])
 
 
-def _detect_model_type(model_path: str) -> bool:
+def _optional_int_setting(config: dict[str, Any], key: str) -> int | None:
+    """Read an optional integer setting; ``None`` when absent or malformed."""
+    value = config.get(key)
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _float_setting(config: dict[str, Any], key: str, default: float) -> float:
+    """Read a float setting, falling back to ``default`` when it is absent,
+    blank or malformed (a ``null`` YAML value used to crash detector build)."""
+    value = config.get(key)
+    if value is None or value == '':
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _detect_model_type(model_path: str | Path) -> bool:
     """Detect if a model uses NMS-free format based on filename.
 
     YOLO26 models use NMS-free end-to-end detection.
@@ -1330,10 +1358,7 @@ def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
     but fails to load) returns the detector with ``available=False`` and an
     ``unavailable_reason`` so status surfaces can show why.
     """
-    enabled = ai_config.get('face_enabled', False)
-    if isinstance(enabled, str):
-        enabled = enabled.strip().lower() in {'1', 'true', 'yes', 'on'}
-    if not enabled:
+    if not normalize_bool_setting(ai_config.get('face_enabled'), False):
         return None
     raw_model_path = str(ai_config.get('face_model_path') or '').strip()
     if not raw_model_path:
@@ -1347,16 +1372,10 @@ def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
     if not resolved.is_file():
         return None
     def _optional_int(key: str) -> int | None:
-        value = ai_config.get(key)
-        try:
-            return int(value) if value is not None else None
-        except (TypeError, ValueError):
-            return None
-    confidence = ai_config.get('face_confidence')
-    try:
-        face_confidence = float(confidence) if confidence not in (None, '') else float(ai_config.get('confidence', 0.45))
-    except (TypeError, ValueError):
-        face_confidence = 0.45
+        return _optional_int_setting(ai_config, key)
+    face_confidence = _float_setting(
+        ai_config, 'face_confidence', _float_setting(ai_config, 'confidence', 0.45),
+    )
     # Only the face model's own filename decides its head format here; the
     # primary detector's ``nms_free`` flag describes a different model (the
     # output shape remains the decisive check at inference time).
@@ -1366,7 +1385,7 @@ def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
         model_path=raw_model_path,
         labels_path=str(ai_config.get('face_labels_path') or 'models/face.names'),
         confidence=face_confidence,
-        iou_threshold=float(ai_config.get('iou_threshold', 0.45)),
+        iou_threshold=_float_setting(ai_config, 'iou_threshold', 0.45),
         input_size=_optional_int('input_size') or 640,
         categories=[],
         num_threads=_optional_int('inference_threads'),
@@ -1388,12 +1407,9 @@ def create_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector:
     backend = str(ai_config.get("backend", "onnx")).lower()
     if backend != "onnx":
         raise ValueError(f"Unsupported ai.backend '{backend}'. Expected 'onnx'.")
+
     def _optional_int(key: str) -> int | None:
-        value = ai_config.get(key)
-        try:
-            return int(value) if value is not None else None
-        except (TypeError, ValueError):
-            return None
+        return _optional_int_setting(ai_config, key)
 
     model_path = ai_config.get("model_path", "models/model.onnx")
 
@@ -1409,8 +1425,8 @@ def create_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector:
     return OnnxYoloDetector(
         model_path=model_path,
         labels_path=ai_config.get("labels_path", "models/coco.names"),
-        confidence=float(ai_config.get("confidence", 0.45)),
-        iou_threshold=float(ai_config.get("iou_threshold", 0.45)),
+        confidence=_float_setting(ai_config, "confidence", 0.45),
+        iou_threshold=_float_setting(ai_config, "iou_threshold", 0.45),
         input_size=ai_config.get("input_size", 640),
         categories=ai_config.get("categories", []),
         num_threads=_optional_int("inference_threads"),
