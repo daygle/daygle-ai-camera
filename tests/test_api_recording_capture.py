@@ -406,6 +406,14 @@ def test_continuous_chunk_recording_maps_optional_audio_to_aac(tmp_path, monkeyp
     })
     stop_event = threading.Event()
     commands = []
+    # ``recordings_module.subprocess`` is the global ``subprocess`` module, so
+    # this patch is process-wide: a background thread left running by an
+    # earlier test (any ``subprocess.run``/``Popen``) would otherwise be
+    # recorded as ``commands[0]`` and set ``stop_event`` before the worker
+    # spawns ffmpeg. Only capture calls from this (the worker's) thread and
+    # hand every other thread's call to the real ``Popen``.
+    real_popen = recordings_module.subprocess.Popen
+    worker_tid = threading.get_ident()
 
     class FakeProcess:
         def __init__(self, command, *_args, **_kwargs):
@@ -415,8 +423,13 @@ def test_continuous_chunk_recording_maps_optional_audio_to_aac(tmp_path, monkeyp
         def poll(self):
             return 0
 
+    def fake_popen(command, *args, **kwargs):
+        if threading.get_ident() != worker_tid:
+            return real_popen(command, *args, **kwargs)
+        return FakeProcess(command, *args, **kwargs)
+
     monkeypatch.setattr(recordings_module.shutil, 'which', lambda _name: '/usr/bin/ffmpeg')
-    monkeypatch.setattr(recordings_module.subprocess, 'Popen', FakeProcess)
+    monkeypatch.setattr(recordings_module.subprocess, 'Popen', fake_popen)
 
     service._run_continuous_chunk_worker(
         'camera-1',
