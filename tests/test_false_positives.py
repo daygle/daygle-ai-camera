@@ -598,3 +598,26 @@ def test_viewer_purge_setting_is_validated(fp):
     assert fp.validate_false_positive_settings({'purge_include_viewers': 'false'})['purge_include_viewers'] is False
     with pytest.raises(HTTPException):
         fp.validate_false_positive_settings({'purge_include_viewers': 'maybe'})
+
+
+@pytest.mark.parametrize('label,reason', [('person', 'an empty car seat'), ('cat', 'the edge of a car bonnet')])
+def test_a_living_box_on_a_car_is_a_false_positive_not_a_car(fp, db, label, reason):
+    """A person box on a car seat (event 96261) and a cat box on a car's
+    bonnet (event 96359) both answered "instead: car" and were reclassified
+    as cars at the detector's score; a vehicle around the box is not what it is."""
+    event = db.get_event(_event(db, [{**PERSON, 'label': label}], hours_ago=1))
+    verifier = FakeVerifier({label: (False, reason, 'car')})
+    record = fp.check_event(event, _settings(), verifier=verifier)
+    assert record['status'] == 'false_positive'
+    assert 'instead' not in record['labels'][label]
+    assert 'reclassified' not in record
+
+
+@pytest.mark.parametrize('label,instead', [('dog', 'cat'), ('person', 'bicycle'), ('person', 'motorcycle')])
+def test_genuine_reclassifications_still_apply(fp, db, label, instead):
+    detection = {**PERSON, 'label': label}
+    event = db.get_event(_event(db, [detection], hours_ago=1))
+    verifier = FakeVerifier({label: (False, 'looks different', instead)})
+    record = fp.check_event(event, _settings(), verifier=verifier)
+    assert record['status'] == 'reclassified'
+    assert record['reclassified'] == {label: instead}

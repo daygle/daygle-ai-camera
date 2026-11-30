@@ -1298,3 +1298,23 @@ def test_exact_answer_wins_over_group_answer_for_a_detection(av, default_groups)
         verdicts = av.detection_verdicts(answers, detections)
         assert verdicts['cat']['status'] == 'confirmed'
         assert verdicts['dog']['status'] == 'rejected'
+
+
+def test_relabel_question_asks_for_the_mistaken_thing_not_its_surroundings(av):
+    clause = av._instead_clause(['car', 'cat'])
+    assert 'mistook' in clause and 'inside a car is not a car' in clause
+
+
+def test_enclosing_vehicle_relabels_are_dropped_for_living_labels(av, default_groups):
+    labels = {
+        'person': {'present': False, 'reason': 'seat', 'instead': 'car'},
+        'animal': {'present': False, 'reason': 'headrest', 'instead': 'truck'},
+        'dog': {'present': False, 'reason': 'a cat', 'instead': 'cat'},
+        'bicycle': {'present': False, 'reason': 'a motorbike', 'instead': 'motorcycle'},
+        'cat': {'present': False, 'reason': 'parked', 'instead': 'bicycle'},
+    }
+    av._drop_enclosing_instead(labels)
+    assert 'instead' not in labels['person'] and 'instead' not in labels['animal']
+    assert labels['dog']['instead'] == 'cat'
+    assert labels['bicycle']['instead'] == 'motorcycle'
+    assert labels['cat']['instead'] == 'bicycle'
