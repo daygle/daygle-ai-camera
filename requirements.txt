@@ -92,7 +92,8 @@ ultralytics==8.4.216
 # connected-components, VideoWriter/VideoCapture and putText/getTextSize
 # smoke run): all present, same shapes and behavior. Cap below 6.0 so a future
 # major bump gets the same review.
-opencv-python-headless>=5.1.0.95,<6.0
+# Ultralytics requires this wheel. Install only one provider of the cv2 package.
+opencv-python>=5.1.0.95,<6.0
 python-multipart>=0.0.34,<1.0
 sounddevice>=0.5.6,<1.0
 # CPU-only YAMNet sound classifier runtime.

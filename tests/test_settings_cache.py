@@ -9,6 +9,7 @@ reflected immediately.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 
 import pytest
 
@@ -86,28 +87,31 @@ def test_absent_key_is_cached_as_none(tmp_path):
     assert db.get_setting('missing') == {'x': 1}  # write invalidates the None entry
 
 
-def test_entry_stored_after_a_concurrent_write_is_not_served(tmp_path):
-    """A read that races a write must never leave a permanently stale entry.
-
-    ``get_setting`` reads the generation, queries, then stores. If a writer
-    invalidates between the store decision and the store itself, a value read
-    before that write would otherwise be memoised forever (nothing else clears
-    it until the next write). Entries are therefore tagged with the generation
-    they were read under and rejected once that generation has moved on.
-    """
+def test_read_after_a_concurrent_write_does_not_serve_stale_cache(tmp_path, monkeypatch):
     db = _db(tmp_path)
     db.set_setting('objects', {'default_mode': 'moving'}, utc_now())
-    db.get_setting('objects')  # populate the cache at the current generation
+    connect = db.connect
 
-    # Reproduce the interleaving exactly: the entry lands in the dict tagged
-    # with a generation that a writer has since superseded. ``invalidate``
-    # popped the key in that window only if the store happened first -- the
-    # bug was the store happening *after* the pop, so the entry survives.
-    cache = db._settings_cache()
-    stale_gen, _raw = cache['objects']
-    db.__dict__['_settings_cache_gen'] = stale_gen + 1
-    cache['objects'] = (stale_gen, '{"default_mode": "STALE"}')
+    @contextmanager
+    def write_after_read():
+        with connect() as connection:
+            yield connection
+        monkeypatch.setattr(db, 'connect', connect)
+        db.set_setting('objects', {'default_mode': 'any'}, utc_now())
 
-    # Without generation tagging this returns STALE and keeps doing so until
-    # the next write, because nothing else ever clears the entry.
+    monkeypatch.setattr(db, 'connect', write_after_read)
+    assert db.get_setting('objects') == {'default_mode': 'moving'}
+    assert db.get_setting('objects') == {'default_mode': 'any'}
+
+
+def test_single_setting_write_keeps_other_cache_entries(tmp_path, monkeypatch):
+    db = _db(tmp_path)
+    db.set_setting('objects', {'default_mode': 'moving'}, utc_now())
+    assert db.get_setting('objects') == {'default_mode': 'moving'}
+    db.set_setting('system', {'updated': True}, utc_now())
+
+    def unexpected_connect():
+        pytest.fail('an unrelated settings write evicted a warm cache entry')
+
+    monkeypatch.setattr(db, 'connect', unexpected_connect)
     assert db.get_setting('objects') == {'default_mode': 'moving'}

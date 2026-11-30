@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import stat
 import sys
 import zipfile
 from pathlib import Path
@@ -140,10 +142,14 @@ def test_create_full_backup_skips_backups_dir_inside_recordings(tmp_path, monkey
     # A config where recordings_dir == data_dir means the backups directory (and
     # any archive written there) lives INSIDE the walked tree. It must be pruned
     # so the archive never contains itself or accumulated backups.
-    _configure(monkeypatch, tmp_path)
+    db_path, _, _ = _configure(monkeypatch, tmp_path)
     data = tmp_path / "data"
     (data / "backups").mkdir(parents=True)
     (data / "clip.mp4").write_bytes(b"video")
+    restore_upload = data / '.restore-upload.sqlite3'
+    restore_upload.write_bytes(b'pending restore')
+    for suffix in ('-wal', '-shm', '-journal'):
+        db_path.with_name(db_path.name + suffix).write_bytes(b'live database sidecar')
     monkeypatch.setattr(
         backup_module,
         "effective_storage_config",
@@ -153,16 +159,46 @@ def test_create_full_backup_skips_backups_dir_inside_recordings(tmp_path, monkey
             "snapshots_dir": str(data),
         },
     )
-    archive = backup_module.create_full_backup()
+    archive = backup_module.create_full_backup(restore_upload=restore_upload)
     assert archive.exists()
     try:
         with zipfile.ZipFile(archive) as zf:
             names = set(zf.namelist())
             assert "recordings/clip.mp4" in names
+            assert {name for name in names if db_path.name in name} == {f'database/{db_path.name}'}
+            assert not any('.full-backup-' in name for name in names)
+            assert not any(restore_upload.name in name for name in names)
             assert not any("backups" in name for name in names)
             assert not any("daygle-full-" in name for name in names)
     finally:
         archive.unlink(missing_ok=True)
+
+
+def test_create_full_backup_uses_default_for_blank_storage_root(tmp_path, monkeypatch):
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    storage = backup_module.effective_storage_config()
+    storage['events_dir'] = ' '
+    monkeypatch.setattr(backup_module, 'effective_storage_config', lambda: storage)
+    (tmp_path / '.env').write_text('local secret', encoding='utf-8')
+    (tmp_path / 'data' / 'events').mkdir()
+    (tmp_path / 'data' / 'events' / 'event.jpg').write_bytes(b'event')
+    with zipfile.ZipFile(backup_module.create_full_backup()) as archive:
+        assert {name for name in archive.namelist() if name.startswith('events/')} == {'events/event.jpg'}
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX permission bits are unavailable')
+def test_backup_files_are_private_even_with_a_permissive_umask(tmp_path, monkeypatch):
+    _configure(monkeypatch, tmp_path)
+    old_umask = os.umask(0)
+    try:
+        database_backup = backup_module.create_database_backup()
+        full_backup = backup_module.create_full_backup()
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE(database_backup.parent.stat().st_mode) == 0o700
+    for path in (database_backup, full_backup):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_archive_directory_skips_a_clip_purged_mid_scan(tmp_path, monkeypatch):

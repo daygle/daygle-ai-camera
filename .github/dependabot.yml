@@ -12,7 +12,7 @@
 # Two mechanisms keep Dependabot inside the versions this project can actually
 # run, and they are NOT interchangeable:
 #
-#   * A range ceiling (e.g. opencv-python-headless <6.0) only suppresses a PR
+#   * A range ceiling (e.g. opencv-python <6.0) only suppresses a PR
 #     while the newest release still falls inside the range. Once a newer
 #     release exists ABOVE the ceiling, Dependabot proposes rewriting the whole
 #     specifier up to it (e.g. numpy <2.3 -> >=2.5.1,<2.6) -- the ceiling in

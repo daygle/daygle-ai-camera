@@ -100,7 +100,7 @@ def _configure_ffmpeg_log_level() -> None:
 
                 lib_paths: list[str] = []
 
-                # opencv-python-headless bundles its own copy of FFmpeg. The system
+                # The OpenCV wheel bundles its own copy of FFmpeg. The system
                 # libavutil is a separate shared-library instance, so calling
                 # av_log_set_level on it has no effect on OpenCV's decoder output.
                 # Search the cv2 package directory for the bundled libavutil first.

@@ -81,7 +81,7 @@ def _exchange(broker_url: str, request: bytes = _DESCRIBE) -> bytes:
                 if not chunk:
                     break
                 received += chunk
-        except (ConnectionResetError, BrokenPipeError):
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             # A dropped connection may surface as a reset (e.g. Windows)
             # rather than a clean EOF; either way no (more) data arrived.
             pass
