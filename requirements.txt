@@ -80,7 +80,7 @@ onnxscript>=0.7.2,<1.0
 # byte-identical graph (sha256 96cc3cfa..., the date/version metadata
 # stripped), equal initializer hashes (175 tensors), and bit-identical ORT
 # 1.20.1 CPU output on a fixed random input.
-ultralytics==8.4.216
+ultralytics==8.4.220
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
 # putText/getTextSize, VideoWriter[_fourcc], VideoCapture + CAP_PROP_BUFFERSIZE,
