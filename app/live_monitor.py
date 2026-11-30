@@ -7,6 +7,7 @@ Phase-K: live-stream detection entry points (queue_live_stream_alerts,
 
 from __future__ import annotations
 import logging
+import math
 import threading
 import time
 from pathlib import Path
@@ -260,8 +261,7 @@ def _split_faint_detections(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(kept, faint)``: faint detections scored under ``detect_floor``.
 
-    Kept detections are exactly what a detector asked at ``detect_floor``
-    returns, so everything downstream behaves as before.
+    Stamp the full-frame pass on both lists for the recording detection log.
     """
     floor = float(detect_floor)
     kept: list[dict[str, Any]] = []
@@ -269,9 +269,11 @@ def _split_faint_detections(
     for det in detections:
         try:
             confidence = float(det.get('confidence') or 0)
-        except (AttributeError, TypeError, ValueError):
-            kept.append(det)
+        except (AttributeError, TypeError, ValueError, OverflowError):
             continue
+        if not math.isfinite(confidence):
+            continue
+        det = {**det, 'detector_pass': 'full_frame'}
         if confidence < floor:
             faint.append({
                 **det,
@@ -285,10 +287,15 @@ def _split_faint_detections(
 def _faint_log_entries(early_dropped: list[dict[str, Any]], settings: dict[str, Any]) -> list[dict[str, Any]]:
     """Keep only the faint detections worth logging (see FAINT_LOG_FLOOR);
     Second Look rejections pass through untouched."""
-    faint = [det for det in early_dropped if str(det.get('reason') or '').startswith('Below the detection minimum')]
+    faint = []
+    others = []
+    for det in early_dropped:
+        if str(det.get('reason') or '').startswith('Below the detection minimum'):
+            faint.append(det)
+        else:
+            others.append(det)
     if not faint:
         return early_dropped
-    others = [det for det in early_dropped if det not in faint]
     watched = filter_detections_for_camera(faint, settings)
     watched.sort(key=lambda det: float(det.get('confidence') or 0), reverse=True)
     return others + watched[:FAINT_LOG_MAX]
@@ -1371,7 +1378,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             _low_light_mode = live_settings.get('object_detection_low_light')
             if normalize_low_light_mode(_low_light_mode) != 'off':
                 _low_light_started = time.perf_counter()
-                detector_frame, _low_light_applied = low_light_detection_frame(image, _low_light_mode)
+                detector_frame, _ = low_light_detection_frame(image, _low_light_mode)
                 _cycle_timer.add(STAGE_LOW_LIGHT, (time.perf_counter() - _low_light_started) * 1000.0)
             # Second look (opt-in): the full-frame pass runs at a lower floor so
             # near-misses survive long enough to be re-checked at higher
@@ -1423,8 +1430,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             # Tiled / sliced inference (opt-in): re-run the detector on a grid of
             # overlapping tiles covering the WHOLE frame every cycle, recovering
             # small subjects anywhere -- including stationary ones the
-            # motion-region boost never sees. Composes with region boost; the
-            # shared IoU de-dup collapses any overlap.
+            # motion-region boost never sees. The shared de-dup merges
+            # overlapping boxes for the same class.
             _tile_grid = tiling_grid(live_settings)
             if _tile_grid is not None:
                 _tiling_started = time.perf_counter()

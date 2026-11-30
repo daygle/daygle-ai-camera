@@ -19,6 +19,7 @@ from app.config_facades import (
     effective_system_config,
 )
 from app.deps import get_cameras_config, get_database
+from app.detector import load_labels
 from app.sound_detector import SOUND_CLASSES
 from app.storage_metrics import storage_status
 from app.system_metrics import GPU_TEMP_CRITICAL_C, GPU_TEMP_WARN_C, system_resources
@@ -122,9 +123,7 @@ def available_labels():
     ai_config = effective_ai_config()
     labels_path = ai_config.get('labels_path', 'models/coco.names')
     try:
-        p = Path(labels_path)
-        if p.exists():
-            object_labels = [line.strip() for line in p.read_text(encoding='utf-8').splitlines() if line.strip()]
+        object_labels = load_labels(labels_path)
     except (OSError, UnicodeDecodeError) as exc:
         logger.warning('Could not read object labels from %s: %s', labels_path, exc)
     sound_labels = [

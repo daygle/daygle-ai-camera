@@ -12,8 +12,8 @@ lands between that floor and the real threshold is re-checked:
 1. crop the full-resolution frame around the box (with context), so the small
    subject fills far more of the model input,
 2. run the detector on the crop, and again on a mirrored copy of the crop,
-3. keep the detection only when both views, on average, clear the real
-   threshold for the same label at the same place.
+3. require a matching detection in both views and an average confidence
+   that clears the real threshold.
 
 Everything still under the threshold after that is dropped, so downstream code
 sees exactly what it saw before, plus the confirmed near-misses. The cost is
@@ -59,7 +59,8 @@ def second_look_enabled(live_settings: dict[str, Any]) -> bool:
 
 def second_look_floor(threshold: float) -> float:
     """Confidence the full-frame pass runs at so near-misses are kept."""
-    return max(MIN_FLOOR, min(float(threshold), float(threshold) * FLOOR_RATIO))
+    threshold = float(threshold)
+    return min(threshold, max(MIN_FLOOR, threshold * FLOOR_RATIO))
 
 
 def _iou(a: dict[str, float], b: dict[str, float]) -> float:
@@ -85,7 +86,7 @@ def _box(value: Any) -> dict[str, float] | None:
         y = float(value.get('y') or 0)
         width = float(value.get('width') or 0)
         height = float(value.get('height') or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not all(math.isfinite(v) for v in (x, y, width, height)) or width <= 0 or height <= 0:
         return None
@@ -136,9 +137,9 @@ def _best_match(
             continue
         try:
             confidence = float(det.get('confidence') or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if confidence > best_confidence:
+        if math.isfinite(confidence) and confidence > best_confidence:
             best_confidence, best_box = confidence, mapped
     return best_confidence, best_box
 
@@ -181,7 +182,9 @@ def confirm_borderline_detections(
             continue
         try:
             confidence = float(det.get('confidence') or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(confidence):
             continue
         (kept if confidence >= threshold else borderline).append(det)
     def _reject(det: dict[str, Any], why: str) -> None:
@@ -255,22 +258,28 @@ def confirm_borderline_detections(
             crop_confidence, crop_box = _best_match(
                 detector.detect_frame(crop, confidence=floor), label, candidate_box, region, mirrored=False,
             )
-            mirrored = np.ascontiguousarray(crop[:, ::-1])
-            mirror_confidence, _mirror_box = _best_match(
-                detector.detect_frame(mirrored, confidence=floor), label, candidate_box, region, mirrored=True,
-            )
+            mirror_confidence, mirror_box = 0.0, None
+            if crop_box is not None:
+                mirrored = np.ascontiguousarray(crop[:, ::-1])
+                mirror_confidence, mirror_box = _best_match(
+                    detector.detect_frame(mirrored, confidence=floor), label, candidate_box, region, mirrored=True,
+                )
         except Exception:  # noqa: BLE001 - a failed re-check drops the candidate
             logger.debug('Second-look re-check failed for %s', label, exc_info=True)
             _reject(det, 'Second Look re-check failed')
             continue
         combined = (crop_confidence + mirror_confidence) / 2.0
+        confirmed = crop_box is not None and mirror_box is not None and combined >= threshold
         logger.debug(
             'Second look: %s full=%.3f crop=%.3f mirror=%.3f combined=%.3f threshold=%.3f -> %s',
             label, float(det.get('confidence') or 0), crop_confidence, mirror_confidence,
-            combined, threshold, 'kept' if combined >= threshold else 'dropped',
+            combined, threshold, 'kept' if confirmed else 'dropped',
         )
-        if combined < threshold or crop_box is None:
-            _reject(det, f'Second Look zoomed in and scored {combined:.2f}')
+        if not confirmed:
+            if combined >= threshold:
+                _reject(det, 'Second Look did not find the same object in both views')
+            else:
+                _reject(det, f'Second Look zoomed in and scored {combined:.2f}')
             if ai_submit is not None:
                 try:
                     ai_submit(det)

@@ -345,6 +345,30 @@ Two opt-in Live Performance settings help the detector on hard frames; see
 
 Both are timed in the pipeline breakdown as `low_light` and `second_look`.
 
+## Investigating false object detections
+
+**Daylight shadows labelled as animals.** Ignore Shadows filters the MOG2
+motion signal. With Always Run Object Detection enabled, the object model
+also evaluates still images and can classify a shadow edge as an animal. A
+higher minimum confidence on the affected Cat rule can block a weak match
+from triggering that rule. Check representative cat footage before choosing
+the minimum. If AI Insights suggests an ignored spot, applying it suppresses
+that label there, including real animals that cross the same spot.
+
+**Vehicle details labelled as people in IR.** Check the recording's Detection
+Log to see whether the kept box came from the full frame, Region Boost, or
+Tiling. Try turning off Tiling for the affected camera's night profile first
+if the box came from a tile. Tiling trades whole-scene context for detail on
+small objects, so compare against real people at the far end of the scene.
+Persistent mistakes can meet multi-frame confirmation even when the boxes do
+not move. Second Look and AI Near-Miss Check only re-check eligible full-frame
+predictions below the camera's inference threshold. To check above-threshold
+Person alerts, enable [AI Verify on the alert](ai-verification.md#turning-verification-on-for-an-alert).
+
+New recording logs show the winning detection pass and, when applicable,
+whether Second Look or AI Near-Miss contributed. If a profile is shared by
+several cameras, edit a camera-specific profile to isolate a test.
+
 ## Investigating missed detections
 
 The live pipeline records detector output before downstream filtering, so a
@@ -353,9 +377,8 @@ missing alert does not necessarily mean ONNX missed the object. The audit of
 `zone_detection.py` found these higher-probability causes:
 
 - **Object post-processing:** confidence filtering and model-head NMS can remove
-  a raw box before it reaches the live pipeline. Region/tile merging adds only
-  the documented class-aware IoU deduplication; no threshold was changed in
-  this audit.
+  a raw box before it reaches the live pipeline. Region and tile merging
+  deduplicate boxes of the same class using spatial overlap and containment.
 - **Zone/rule filtering:** normalized box geometry, zone box-centre test, camera
   or zone label allow-lists, and per-rule minimum confidence can remove a
   detector result from alerting while it remains visible in live status. The
@@ -389,9 +412,9 @@ missing alert does not necessarily mean ONNX missed the object. The audit of
   new view. A zoom rescales every box, and without this a parked car's box
   "growing" across the zoom read as moving for several checks after the
   camera stopped.
-- **Temporal confirmation:** object confirmation defaults to 2 detections in a
-  2-frame window (or the configured window), so an isolated valid detection is
-  held until it persists. Optional spatial IoU confirmation is stricter.
+- **Temporal confirmation:** the global default accepts one detection cycle.
+  Profiles can require multiple sightings within a window, optionally in the
+  same location, and will hold an isolated valid detection until it persists.
 - **One event per object (no cooldowns):** after matching, the presence gate
   (`app/event_presence.py`) decides whether a detection is a NEW event. An
   object raises one event and alert when it appears and none while it stays in

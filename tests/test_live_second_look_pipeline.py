@@ -105,6 +105,7 @@ def test_second_look_off_runs_one_pass_and_logs_the_near_miss_as_faint(tmp_path,
     assert [(d['label'], d['reason']) for d in history[-1][2]] == [
         ('person', 'Below the detection minimum (0.35 < 0.45)'),
     ]
+    assert history[-1][2][0]['detector_pass'] == 'full_frame'
 
 
 def test_second_look_confirms_a_near_miss(tmp_path, monkeypatch):
@@ -117,6 +118,9 @@ def test_second_look_confirms_a_near_miss(tmp_path, monkeypatch):
     assert all(shape != (720, 1280) for shape, _conf, _mean in detector.calls[1:])
     assert people and people[0].get('second_look') is True
     assert people[0]['confidence'] >= 0.45
+    kept = main._state.live_detection_history['camera-yard'][-1][1]
+    assert kept[0]['detector_pass'] == 'full_frame'
+    assert kept[0]['second_look'] is True
 
 
 def test_low_light_feeds_the_detector_an_enhanced_copy(tmp_path, monkeypatch):
@@ -133,6 +137,7 @@ def test_faint_detections_are_split_off_and_capped_for_the_log():
             for c in (0.9, 0.48, 0.44, 0.40, 0.33, 0.30, 0.25, 0.21)]
     kept, faint = _lm._split_faint_detections(dets, 0.5)
     assert [d['confidence'] for d in kept] == [0.9]
+    assert kept[0]['detector_pass'] == faint[0]['detector_pass'] == 'full_frame'
     assert len(faint) == 7 and faint[0]['reason'] == 'Below the detection minimum (0.48 < 0.50)'
     rejected = {'label': 'car', 'confidence': 0.4, 'box': {'x': 0.5, 'y': 0.5, 'width': 0.1, 'height': 0.1},
                 'reason': 'Below threshold (0.40 < 0.50); Second Look zoomed in and scored 0.41'}

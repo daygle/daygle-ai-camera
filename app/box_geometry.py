@@ -49,7 +49,7 @@ def box_tuple(box: Any) -> tuple[float, float, float, float] | None:
         y = float(box.get('y') or 0.0)
         w = float(box.get('width') or 0.0)
         h = float(box.get('height') or 0.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return (x, y, w, h)
 

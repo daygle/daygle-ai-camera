@@ -19,6 +19,7 @@ from app.detector import (
     OnnxYoloDetector,
     _int8_precision_supported_for_detector,
     _resolve_confidence_only_nms,
+    load_labels,
 )
 
 # Frame + letterbox geometry shared by the tests: a 1280x720 frame scaled
@@ -58,6 +59,12 @@ def _grid_output(cx, cy, w, h, cls, score, extra=None):
     return out
 
 
+def test_custom_labels_file_accepts_a_utf8_bom(tmp_path):
+    labels = tmp_path / 'custom.names'
+    labels.write_text('person\ncat\n', encoding='utf-8-sig')
+    assert load_labels(labels) == ['person', 'cat']
+
+
 def test_grid_nms_coordinate_transform():
     det = _detector(nms_free=False)
     # Box centred at input (320, 320), 100x100 px -> input xyxy (270,270,370,370)
@@ -88,6 +95,16 @@ def test_grid_nms_confidence_filter():
     out = _grid_output(320, 320, 100, 100, cls=0, score=0.2)
     res = det._postprocess_nms(out[0], SCALE, PAD_X, PAD_Y, OW, OH, 0.45)
     assert res == []
+
+
+@pytest.mark.parametrize('features_first', [True, False])
+def test_sparse_grid_detects_with_fewer_candidates_than_features(features_first):
+    detector = _detector(nms_free=False)
+    output = _grid_output(320, 320, 100, 100, cls=0, score=0.9)[0, :, :8]
+    if not features_first:
+        output = output.T
+    detections = detector._postprocess(output[None], SCALE, PAD_X, PAD_Y, OW, OH)
+    assert [detection['label'] for detection in detections] == ['person']
 
 
 def _nms_free_output(rows):
@@ -122,6 +139,16 @@ def test_nms_free_single_detection_does_not_crash():
     assert res[0]["label"] == "person"
 
 
+def test_nms_free_rejects_invalid_class_ids_and_scores():
+    detector = _detector(nms_free=True)
+    output = np.array([
+        [270, 180, 370, 280, score, class_id]
+        for score, class_id in [(0.9, 0.8), (0.9, -0.8), (0.9, 2**31), (1.1, 0), (0.8, 1)]
+    ], dtype=np.float32)
+    detections = detector._postprocess(output, SCALE, PAD_X, PAD_Y, OW, OH)
+    assert [detection['label'] for detection in detections] == ['c1']
+
+
 @pytest.mark.parametrize("shape,expected", [
     ((1, 300, 6), True),      # end-to-end / NMS-free
     ((300, 6), True),
@@ -135,6 +162,8 @@ def test_nms_free_single_detection_does_not_crash():
     # (e.g. 567 at 96px), which must not be mistaken for an end-to-end head.
     ((1, 6, 567), False),
     ((6, 567), False),
+    ((1, 6, 1), False),       # one candidate with two class scores
+    ((2, 1, 6), None),       # multiple batches, even with one candidate each
     ((2, 300, 6), None),      # >2 real dims: can't classify, fall back to flag
 ])
 def test_looks_nms_free_shape_dispatch(shape, expected):
