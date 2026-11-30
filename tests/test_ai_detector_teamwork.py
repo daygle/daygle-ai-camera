@@ -230,8 +230,8 @@ def test_insights_report_raises_and_frequent_untracked_tags(db, monkeypatch):
     assert insights.dismiss_tuning_suggestion('cam-1', 'person', floor) is True
     assert insights.tuning_suggestions() == []
     assert insights.dismiss_tuning_suggestion('cam-1', 'person', floor) is False
-    assert insights._tuning_dismissed('cam-1', 'person', floor - 0.05, insights._dismissed_tuning())
-    assert not insights._tuning_dismissed('cam-1', 'person', floor + 0.05, insights._dismissed_tuning())
+    assert insights.dismiss_tuning_suggestion('cam-1', 'person', floor - 0.05) is False
+    assert insights.dismiss_tuning_suggestion('cam-1', 'person', floor + 0.05) is True
     from fastapi import HTTPException
 
     for bad in (1.5, 'high', None, True):
@@ -281,20 +281,33 @@ def test_applying_a_suggestion_raises_only_lower_rules(monkeypatch):
     insights = importlib.import_module('app.ai_insights')
     camera = {'id': 'cam-1', 'detection': {'zones': [
         {'name': 'A', 'object_rules': [{'label': 'person', 'min_confidence': 0.4}]},
-        {'name': 'B', 'object_rules': [{'label': 'person', 'min_confidence': 0.7}, {'label': 'car', 'min_confidence': 0.3}]},
+        {'name': 'B', 'object_rules': [{'label': 'person', 'min_confidence': 0.7}, {'label': 'car', 'min_confidence': 0.3},
+                                       {'label': 'person', 'min_confidence': 0.2, 'enabled': False}]},
+        {'name': 'C', 'enabled': False, 'object_rules': [{'label': 'person', 'min_confidence': 0.3}]},
     ]}}
     saved = _fake_camera_store(monkeypatch, insights, [camera])
     assert insights.apply_min_confidence('cam-1', 'person', 0.55, lambda *_: None) == 1
-    assert insights.apply_min_confidence('cam-1', 'person', 0.55, lambda *_: None) == 0
+    assert insights.apply_min_confidence('cam-1', 'person', 0.551, lambda *_: None) == 0
     assert len(saved) == 1  # nothing to raise: nothing written
     rules = [rule for zone in saved[-1][0]['detection']['zones'] for rule in zone['object_rules']]
-    assert [r['min_confidence'] for r in rules] == [0.55, 0.7, 0.3]
+    assert [r['min_confidence'] for r in rules] == [0.55, 0.7, 0.3, 0.2, 0.3]
     from fastapi import HTTPException
 
     with pytest.raises(HTTPException):
         insights.apply_min_confidence('cam-1', 'person', 1.5, lambda *_: None)
     with pytest.raises(HTTPException):
         insights.apply_min_confidence('missing', 'person', 0.5, lambda *_: None)
+
+
+def test_insights_reads_judged_detections_once(db, monkeypatch):
+    insights = importlib.import_module('app.ai_insights')
+    monkeypatch.setattr(insights._state, 'database', db)
+    monkeypatch.setattr(insights, '_cameras', lambda: [])
+    calls = []
+    monkeypatch.setattr(db, 'ai_judged_detections', lambda since: calls.append(since) or [])
+    report = insights.insights()
+    assert report['tuning'] == report['ignore_areas'] == []
+    assert len(calls) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -457,6 +470,7 @@ def test_applying_and_removing_an_ignore_area(monkeypatch):
     saved = _fake_camera_store(monkeypatch, insights, [camera])
     area = {'x': 0.1, 'y': 0.6, 'width': 0.1, 'height': 0.2}
     assert insights.apply_ignore_area('cam-1', 'dog', area, None) == 1
+    assert insights.apply_ignore_area('cam-1', 'dog', area, None) == 0
     yard = saved[-1][0]['detection']['zones'][0]
     assert yard['ignore_areas'] == [{'label': 'dog', **area}]
     assert 'ignore_areas' not in saved[-1][0]['detection']['zones'][1]  # the area is not in Road
@@ -471,7 +485,7 @@ def test_applying_and_removing_an_ignore_area(monkeypatch):
     assert saved[-1][0]['detection']['zones'][0]['ignore_areas'] == []
     from fastapi import HTTPException
 
-    for bad in ({'x': 2, 'y': 0, 'width': 0.1, 'height': 0.1}, {'x': 0.1}, 'nope'):
+    for bad in ({**area, 'x': 2}, {**area, 'width': 0.95}, {**area, 'width': 10**500}, {'x': 0.1}, 'nope'):
         with pytest.raises(HTTPException):
             insights.apply_ignore_area('cam-1', 'dog', bad, None)
     with pytest.raises(HTTPException):
@@ -496,7 +510,7 @@ def test_a_dismissed_ignore_area_suggestion_is_not_offered_again(db, monkeypatch
     assert insights.ignore_area_suggestions() == []
     assert not insights.dismiss_ignore_area('cam-1', 'dog', area)  # already dismissed
     # A dismissal is tied to its camera and label.
-    assert insights._dismissed_areas()[0]['camera_id'] == 'cam-1'
+    assert db.get_setting(insights.DISMISSED_AREAS_KEY)[0]['camera_id'] == 'cam-1'
     camera['id'] = 'cam-2'
     assert len(insights.ignore_area_suggestions()) == 0  # events still name cam-1
     camera['id'] = 'cam-1'

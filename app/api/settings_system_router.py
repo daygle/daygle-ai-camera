@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import secrets
 import sqlite3
+import tempfile
 import threading
 import zipfile
 from pathlib import Path
@@ -147,7 +147,7 @@ async def restore_database(request: Request, db=Depends(get_database)):
     require_admin(request)
     if not DATABASE_RESTORE_LOCK.acquire(blocking=False):
         raise HTTPException(status_code=409, detail='Another database restore is already in progress.')
-    restore_temp = db.database_path.parent / f'.restore-{secrets.token_hex(8)}.sqlite3'
+    restore_temp = None
     form = None
     try:
         if not request.headers.get('content-type', '').lower().startswith('multipart/form-data'):
@@ -165,7 +165,10 @@ async def restore_database(request: Request, db=Depends(get_database)):
         # would stall the event loop -- and every concurrent live stream -- for
         # the whole upload. ``file.read`` stays on the loop (bounded 1 MiB
         # chunks) and hands each chunk to the pool for the disk write.
-        with restore_temp.open('wb') as handle:
+        with tempfile.NamedTemporaryFile(
+            mode='wb', prefix='.restore-', suffix='.sqlite3', dir=db.database_path.parent, delete=False,
+        ) as handle:
+            restore_temp = Path(handle.name)
             while True:
                 chunk = await file.read(1024 * 1024)
                 if not chunk:
@@ -180,7 +183,9 @@ async def restore_database(request: Request, db=Depends(get_database)):
             raise HTTPException(status_code=400, detail='Uploaded backup is empty.')
         if is_full_backup:
             await run_in_threadpool(validate_full_backup, restore_temp)
-            safety_backup = await run_in_threadpool(create_full_backup, 'pre-restore-daygle-full')
+            safety_backup = await run_in_threadpool(
+                create_full_backup, 'pre-restore-daygle-full', restore_upload=restore_temp,
+            )
         else:
             await run_in_threadpool(validate_restore_database, restore_temp)
             safety_backup = await run_in_threadpool(create_database_backup, 'pre-restore-daygle-database')
@@ -199,9 +204,10 @@ async def restore_database(request: Request, db=Depends(get_database)):
         return {'ok': True, 'message': message, 'source_filename': filename, 'safety_backup': str(safety_backup), 'restore': restore_result}
     finally:
         DATABASE_RESTORE_LOCK.release()
-        restore_temp.unlink(missing_ok=True)
-        for sidecar_suffix in ('-wal', '-shm'):
-            Path(f'{restore_temp}{sidecar_suffix}').unlink(missing_ok=True)
+        if restore_temp is not None:
+            restore_temp.unlink(missing_ok=True)
+            for sidecar_suffix in ('-wal', '-shm', '-journal'):
+                restore_temp.with_name(restore_temp.name + sidecar_suffix).unlink(missing_ok=True)
         if form is not None:
             await form.close()
 

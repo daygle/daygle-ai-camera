@@ -1,6 +1,6 @@
 """AI Insights: what the vision model's verdicts say about detection settings.
 
-Two read-only reports for the Intelligence → AI page, built from data the
+Reports for the Intelligence → AI page, built from data the
 AI checks already store:
 
 * **Tuning suggestions.** Every AI check writes a verdict on each detection
@@ -14,6 +14,8 @@ AI checks already store:
 * **Frequent AI tags.** Objects the model keeps naming that the detector has
   no class for (a parcel, a ladder) and no AI tag alert watches yet, as
   candidates for an AI tag alert (:func:`frequent_tags`).
+* **Ignore areas.** Repeated rejections at one spot can suggest an area to
+  ignore for that label (:func:`ignore_area_suggestions`).
 """
 
 from __future__ import annotations
@@ -21,15 +23,19 @@ from __future__ import annotations
 import copy
 import logging
 import math
+import threading
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
 
 import app.state as _state
+from app.zone_schema import MAX_IGNORE_AREAS_PER_ZONE, normalize_zone_ignore_areas
 
 logger = logging.getLogger('daygle.ai.analysis')
+_dismissals_lock = threading.Lock()
 
 TUNING_WINDOW_DAYS = 14
 # Too few verdicts say nothing; a suggestion needs this many judged
@@ -72,23 +78,29 @@ def _camera_name(cameras: list[dict[str, Any]], camera_id: str) -> str:
     return str((camera or {}).get('name') or camera_id)
 
 
-def _dismissed_tuning() -> list[dict[str, Any]]:
+def _dismissal_entries(database, key: str) -> list[dict[str, Any]]:
+    raw = database.get_setting(key)
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+def _read_dismissals(key: str) -> list[dict[str, Any]]:
+    try:
+        return _dismissal_entries(_state.database, key)
+    except Exception:  # noqa: BLE001 - a failed read should not hide the report
+        logger.warning('Could not read AI Insights dismissals for %s', key, exc_info=True)
+        return []
+
+
+def _dismissed_tuning(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Removed minimum-confidence suggestions as ``{camera_id, label,
     min_confidence}``. Unreadable entries are ignored rather than breaking
     the card."""
-    try:
-        raw = _state.database.get_setting(DISMISSED_TUNING_KEY)
-    except Exception:  # noqa: BLE001 - settings unreadable: offer everything again
-        logger.warning('Could not read dismissed AI confidence suggestions', exc_info=True)
-        return []
     dismissed = []
-    for item in raw if isinstance(raw, list) else []:
-        if not isinstance(item, dict):
-            continue
+    for item in entries:
         label = str(item.get('label') or '').strip().lower()
         try:
             floor = float(item['min_confidence'])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
         if label and math.isfinite(floor):
             dismissed.append({'camera_id': str(item.get('camera_id') or ''), 'label': label,
@@ -155,21 +167,30 @@ def suggest_floor(judged: list[tuple[float, str]]) -> dict[str, Any] | None:
     return best
 
 
-def tuning_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, Any]]:
-    """Raise-the-floor suggestions per camera and label (see the module docstring)."""
+def _judged_detections(days: int) -> list[dict[str, Any]]:
     since = (datetime.now(UTC) - timedelta(days=max(1, int(days)))).isoformat()
-    rows = _state.database.ai_judged_detections(since)
+    return _state.database.ai_judged_detections(since)
+
+
+def tuning_suggestions(days: int = TUNING_WINDOW_DAYS, *, rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Raise-the-floor suggestions per camera and label (see the module docstring)."""
+    if rows is None:
+        rows = _judged_detections(days)
     grouped: dict[tuple[str, str], list[tuple[float, str]]] = defaultdict(list)
     zones: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in rows:
         key = (str(row['camera_id'] or ''), str(row['label'] or '').strip().lower())
         if not key[0] or not key[1]:
             continue
-        grouped[key].append((float(row['confidence']), str(row['ai_status'])))
+        try:
+            confidence = float(row['confidence'])
+        except (TypeError, ValueError, OverflowError):
+            continue
+        grouped[key].append((confidence, str(row['ai_status'])))
         if row.get('zone_name'):
             zones[key].add(str(row['zone_name']))
     cameras = _cameras()
-    dismissed = _dismissed_tuning()
+    dismissed = _dismissed_tuning(_read_dismissals(DISMISSED_TUNING_KEY))
     suggestions = []
     for (camera_id, label), judged in sorted(grouped.items()):
         found = suggest_floor(judged)
@@ -194,17 +215,10 @@ def tuning_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, Any]]:
     return suggestions
 
 
-def _dismissed_tags() -> set[tuple[str, str]]:
+def _dismissed_tags(entries: list[dict[str, Any]]) -> set[tuple[str, str]]:
     """Removed frequent-tag suggestions as ``(camera_id, tag)`` pairs."""
-    try:
-        raw = _state.database.get_setting(DISMISSED_TAGS_KEY)
-    except Exception:  # noqa: BLE001 - settings unreadable: offer everything again
-        logger.warning('Could not read dismissed AI tags', exc_info=True)
-        return set()
     dismissed = set()
-    for item in raw if isinstance(raw, list) else []:
-        if not isinstance(item, dict):
-            continue
+    for item in entries:
         tag = str(item.get('tag') or '').strip().lower()
         if tag:
             dismissed.add((str(item.get('camera_id') or ''), tag))
@@ -218,7 +232,7 @@ def frequent_tags(days: int = TAGS_WINDOW_DAYS) -> list[dict[str, Any]]:
 
     since = (datetime.now(UTC) - timedelta(days=max(1, int(days)))).isoformat()
     cameras = _cameras()
-    dismissed = _dismissed_tags()
+    dismissed = _dismissed_tags(_read_dismissals(DISMISSED_TAGS_KEY))
     watched: dict[str, set[str]] = {}
     for camera in cameras:
         words = {str(term).strip().lower() for _zone, rule in zone_rules(camera) for term in rule.get('tags') or []}
@@ -250,29 +264,25 @@ def dismiss_frequent_tags(camera_id: str, tags: Any) -> int:
         raise HTTPException(status_code=400, detail='camera_id is required.')
     if not isinstance(tags, list):
         raise HTTPException(status_code=400, detail='tags must be a list of strings.')
-    wanted: list[str] = []
+    wanted: dict[str, None] = {}
     for tag in tags:
         if not isinstance(tag, str):
             raise HTTPException(status_code=400, detail='tags must be a list of strings.')
         tag = tag.strip().lower()
-        if tag and tag not in wanted:
-            wanted.append(tag)
+        if tag:
+            wanted[tag] = None
     if not wanted:
         raise HTTPException(status_code=400, detail='tags must name at least one tag.')
-    known = _dismissed_tags()
-    added = [tag for tag in wanted if (camera_id, tag) not in known]
-    if not added:
-        return 0
-    database = _state.database
-    try:
-        raw = database.get_setting(DISMISSED_TAGS_KEY)
-    except Exception:  # noqa: BLE001 - unreadable settings: start a fresh list
-        logger.warning('Could not read dismissed AI tags', exc_info=True)
-        raw = None
-    entries = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
-    now = utc_now()
-    entries.extend({'camera_id': camera_id, 'tag': tag, 'dismissed_at': now} for tag in added)
-    database.set_setting(DISMISSED_TAGS_KEY, entries[-MAX_DISMISSED_TAGS:], now)
+    with _dismissals_lock:
+        database = _state.database
+        entries = _dismissal_entries(database, DISMISSED_TAGS_KEY)
+        known = _dismissed_tags(entries)
+        added = [tag for tag in wanted if (camera_id, tag) not in known]
+        if not added:
+            return 0
+        now = utc_now()
+        entries.extend({'camera_id': camera_id, 'tag': tag, 'dismissed_at': now} for tag in added)
+        database.set_setting(DISMISSED_TAGS_KEY, entries[-MAX_DISMISSED_TAGS:], now)
     return len(added)
 
 
@@ -296,11 +306,12 @@ MAX_DISMISSED_AREAS = 200
 def _center(row: dict[str, Any]) -> tuple[float, float] | None:
     try:
         x, y, w, h = (float(row[key]) for key in ('x', 'y', 'width', 'height'))
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0:
         return None
-    return x + w / 2, y + h / 2
+    center = (x + w / 2, y + h / 2)
+    return center if all(0 <= coord <= 1 for coord in center) else None
 
 
 def _inside(point: tuple[float, float], area: dict[str, float]) -> bool:
@@ -317,21 +328,14 @@ def _zone_contains(zone: dict[str, Any], point: tuple[float, float]) -> bool:
     return _inside(point, {key: float(zone.get(key) or 0) for key in ('x', 'y', 'width', 'height')})
 
 
-def _dismissed_areas() -> list[dict[str, Any]]:
+def _dismissed_areas(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Removed ignore-area suggestions, as ``{camera_id, label, x, y, width,
     height}``. Unreadable entries are ignored rather than breaking the card."""
-    try:
-        raw = _state.database.get_setting(DISMISSED_AREAS_KEY)
-    except Exception:  # noqa: BLE001 - settings unreadable: offer everything again
-        logger.warning('Could not read dismissed ignore areas', exc_info=True)
-        return []
     dismissed = []
-    for item in raw if isinstance(raw, list) else []:
-        if not isinstance(item, dict):
-            continue
+    for item in entries:
         try:
             values = {key: float(item[key]) for key in ('x', 'y', 'width', 'height')}
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
         label = str(item.get('label') or '').strip().lower()
         if not label or not all(math.isfinite(v) for v in values.values()):
@@ -394,35 +398,45 @@ def _ignore_areas(camera: dict[str, Any]) -> list[tuple[dict[str, Any], int, dic
     ]
 
 
-def ignore_area_suggestions(days: int = TUNING_WINDOW_DAYS) -> list[dict[str, Any]]:
+def _ignore_targets(
+    camera: dict[str, Any], label: str, center: tuple[float, float],
+) -> Iterator[tuple[dict[str, Any], list[dict[str, Any]]]]:
+    for zone in (camera.get('detection') or {}).get('zones') or []:
+        if not zone.get('enabled', True) or not _zone_contains(zone, center):
+            continue
+        if not any(rule.get('enabled', True) and str(rule.get('label') or '').strip().lower() == label
+                   for rule in zone.get('object_rules') or []):
+            continue
+        current = normalize_zone_ignore_areas(zone)
+        if len(current) < MAX_IGNORE_AREAS_PER_ZONE and not any(
+            item['label'] == label and _inside(center, item) for item in current
+        ):
+            yield zone, current
+
+
+def ignore_area_suggestions(days: int = TUNING_WINDOW_DAYS, *, rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Per camera and label, areas where the AI keeps rejecting that label
     and the camera has a zone (with a rule for it) to ignore it in."""
-    since = (datetime.now(UTC) - timedelta(days=max(1, int(days)))).isoformat()
+    if rows is None:
+        rows = _judged_detections(days)
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in _state.database.ai_judged_detections(since):
+    for row in rows:
         key = (str(row.get('camera_id') or ''), str(row.get('label') or '').strip().lower())
         if key[0] and key[1]:
             grouped[key].append(row)
     cameras = _cameras()
-    dismissed = _dismissed_areas()
+    dismissed = _dismissed_areas(_read_dismissals(DISMISSED_AREAS_KEY))
     suggestions = []
     for (camera_id, label), rows in sorted(grouped.items()):
         camera = next((c for c in cameras if str(c.get('id') or '') == camera_id), None)
         if camera is None:
             continue
-        existing = [area for _zone, _index, area in _ignore_areas(camera) if area.get('label') == label]
         for found in suggest_areas(rows):
             area = found['area']
             center = (area['x'] + area['width'] / 2, area['y'] + area['height'] / 2)
-            if any(_inside(center, other) for other in existing):
-                continue
             if _area_dismissed(camera_id, label, center, dismissed):
                 continue
-            zones = [
-                zone for zone in (camera.get('detection') or {}).get('zones') or []
-                if zone.get('enabled', True) and _zone_contains(zone, center)
-                and any(str(rule.get('label') or '').strip().lower() == label for rule in zone.get('object_rules') or [])
-            ]
+            zones = [zone for zone, _current in _ignore_targets(camera, label, center)]
             if not zones:
                 continue
             suggestions.append({
@@ -448,9 +462,10 @@ def ignored_areas() -> list[dict[str, Any]]:
 
 
 def insights() -> dict[str, Any]:
+    rows = _judged_detections(TUNING_WINDOW_DAYS)
     return {
-        'tuning': tuning_suggestions(),
-        'ignore_areas': ignore_area_suggestions(),
+        'tuning': tuning_suggestions(rows=rows),
+        'ignore_areas': ignore_area_suggestions(rows=rows),
         'ignored_areas': ignored_areas(),
         'frequent_tags': frequent_tags(),
         'tuning_window_days': TUNING_WINDOW_DAYS,
@@ -493,10 +508,11 @@ def _area_payload(area: Any) -> dict[str, float]:
         raise HTTPException(status_code=400, detail='area must be an object with x, y, width and height.')
     try:
         values = {key: float(area[key]) for key in ('x', 'y', 'width', 'height')}
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='area must have numeric x, y, width and height.') from exc
-    if not all(math.isfinite(v) for v in values.values()) or values['width'] <= 0 or values['height'] <= 0 \
-            or not (0 <= values['x'] <= 1 and 0 <= values['y'] <= 1):
+    x, y, width, height = (values[key] for key in ('x', 'y', 'width', 'height'))
+    if (not all(math.isfinite(v) for v in values.values()) or width <= 0 or height <= 0
+            or x < 0 or y < 0 or x + width > 1 + 1e-9 or y + height > 1 + 1e-9):
         raise HTTPException(status_code=400, detail='area must lie within the frame (0 to 1).')
     return values
 
@@ -509,17 +525,16 @@ def apply_ignore_area(camera_id: str, label: str, area: Any, apply_cameras_setti
     if not label:
         raise HTTPException(status_code=400, detail='label is required.')
     values = _area_payload(area)
-    center = (values['x'] + values['width'] / 2, values['y'] + values['height'] / 2)
+    normalized = normalize_zone_ignore_areas({'ignore_areas': [{'label': label, **values}]})
+    if not normalized:
+        raise HTTPException(status_code=400, detail='area is too small to store.')
+    entry = normalized[0]
+    center = (entry['x'] + entry['width'] / 2, entry['y'] + entry['height'] / 2)
 
     def mutate(camera: dict) -> int:
         changed = 0
-        for zone in (camera.get('detection') or {}).get('zones') or []:
-            if not zone.get('enabled', True) or not _zone_contains(zone, center):
-                continue
-            if not any(str(rule.get('label') or '').strip().lower() == label
-                       for rule in zone.get('object_rules') or []):
-                continue
-            zone.setdefault('ignore_areas', []).append({'label': label, **values})
+        for zone, current in _ignore_targets(camera, label, center):
+            zone['ignore_areas'] = [*current, entry.copy()]
             changed += 1
         return changed
 
@@ -555,18 +570,21 @@ def dismiss_ignore_area(camera_id: str, label: str, area: Any) -> bool:
         raise HTTPException(status_code=400, detail='camera_id and label are required.')
     values = _area_payload(area)
     center = (values['x'] + values['width'] / 2, values['y'] + values['height'] / 2)
-    if _area_dismissed(camera_id, label, center, _dismissed_areas()):
-        return False
-    database = _state.database
-    try:
-        raw = database.get_setting(DISMISSED_AREAS_KEY)
-    except Exception:  # noqa: BLE001 - unreadable settings: start a fresh list
-        logger.warning('Could not read dismissed ignore areas', exc_info=True)
-        raw = None
-    entries = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
-    entries.append({'camera_id': camera_id, 'label': label, **values, 'dismissed_at': utc_now()})
-    database.set_setting(DISMISSED_AREAS_KEY, entries[-MAX_DISMISSED_AREAS:], utc_now())
+    with _dismissals_lock:
+        database = _state.database
+        entries = _dismissal_entries(database, DISMISSED_AREAS_KEY)
+        if _area_dismissed(camera_id, label, center, _dismissed_areas(entries)):
+            return False
+        now = utc_now()
+        entries.append({'camera_id': camera_id, 'label': label, **values, 'dismissed_at': now})
+        database.set_setting(DISMISSED_AREAS_KEY, entries[-MAX_DISMISSED_AREAS:], now)
     return True
+
+
+def _confidence_floor(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.05 <= value <= 0.95:
+        raise HTTPException(status_code=400, detail='min_confidence must be between 0.05 and 0.95.')
+    return round(float(value), 2)
 
 
 def dismiss_tuning_suggestion(camera_id: str, label: str, min_confidence: Any) -> bool:
@@ -579,21 +597,15 @@ def dismiss_tuning_suggestion(camera_id: str, label: str, min_confidence: Any) -
     label = str(label or '').strip().lower()
     if not camera_id or not label:
         raise HTTPException(status_code=400, detail='camera_id and label are required.')
-    if isinstance(min_confidence, bool) or not isinstance(min_confidence, (int, float)) \
-            or not 0.05 <= float(min_confidence) <= 0.95:
-        raise HTTPException(status_code=400, detail='min_confidence must be between 0.05 and 0.95.')
-    floor = round(float(min_confidence), 2)
-    if _tuning_dismissed(camera_id, label, floor, _dismissed_tuning()):
-        return False
-    database = _state.database
-    try:
-        raw = database.get_setting(DISMISSED_TUNING_KEY)
-    except Exception:  # noqa: BLE001 - unreadable settings: start a fresh list
-        logger.warning('Could not read dismissed AI confidence suggestions', exc_info=True)
-        raw = None
-    entries = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
-    entries.append({'camera_id': camera_id, 'label': label, 'min_confidence': floor, 'dismissed_at': utc_now()})
-    database.set_setting(DISMISSED_TUNING_KEY, entries[-MAX_DISMISSED_TUNING:], utc_now())
+    floor = _confidence_floor(min_confidence)
+    with _dismissals_lock:
+        database = _state.database
+        entries = _dismissal_entries(database, DISMISSED_TUNING_KEY)
+        if _tuning_dismissed(camera_id, label, floor, _dismissed_tuning(entries)):
+            return False
+        now = utc_now()
+        entries.append({'camera_id': camera_id, 'label': label, 'min_confidence': floor, 'dismissed_at': now})
+        database.set_setting(DISMISSED_TUNING_KEY, entries[-MAX_DISMISSED_TUNING:], now)
     return True
 
 
@@ -604,19 +616,20 @@ def apply_min_confidence(camera_id: str, label: str, min_confidence: float, appl
     label = str(label or '').strip().lower()
     if not label:
         raise HTTPException(status_code=400, detail='label is required.')
-    if isinstance(min_confidence, bool) or not isinstance(min_confidence, (int, float)) \
-            or not 0.05 <= float(min_confidence) <= 0.95:
-        raise HTTPException(status_code=400, detail='min_confidence must be between 0.05 and 0.95.')
+    floor = _confidence_floor(min_confidence)
+
     def mutate(camera: dict) -> int:
         changed = 0
         for zone in (camera.get('detection') or {}).get('zones') or []:
+            if not zone.get('enabled', True):
+                continue
             for rule in zone.get('object_rules') or []:
-                if str(rule.get('label') or '').strip().lower() != label:
+                if not rule.get('enabled', True) or str(rule.get('label') or '').strip().lower() != label:
                     continue
                 current = rule.get('min_confidence')
-                if isinstance(current, (int, float)) and current >= float(min_confidence):
+                if isinstance(current, (int, float)) and current >= floor:
                     continue
-                rule['min_confidence'] = round(float(min_confidence), 2)
+                rule['min_confidence'] = floor
                 changed += 1
         return changed
 

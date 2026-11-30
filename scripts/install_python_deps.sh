@@ -100,6 +100,30 @@ _remove_conflicting_runtime() {
   fi
 }
 
+# Older full installs contained both OpenCV wheels. Uninstalling the headless
+# wheel can remove shared cv2 files, so stage the replacement before touching it.
+_migrate_opencv() (
+  if ! "${VENV_BIN}" -m pip show opencv-python-headless 2>/dev/null | grep -qi '^Name: opencv-python-headless'; then
+    return 0
+  fi
+  local work_dir download_opts=()
+  work_dir="$(mktemp -d)"
+  trap 'rm -rf "${work_dir}"' EXIT
+  awk '
+    /^opencv-python([<>=!~;[:space:]]|$)/ { copying = 1 }
+    copying { print; if ($0 !~ /\\[[:space:]]*$/) exit }
+  ' "$1" > "${work_dir}/opencv.txt"
+  [[ -s "${work_dir}/opencv.txt" ]] || return 0
+  if grep -q -- '--hash=sha256:' "${work_dir}/opencv.txt"; then
+    download_opts+=(--require-hashes)
+  fi
+  "${VENV_BIN}" -m pip download "${PIP_NET_OPTS[@]}" "${download_opts[@]}" \
+    --no-deps --only-binary=:all: --dest "${work_dir}" -r "${work_dir}/opencv.txt"
+  # Remove the standard wheel first so a retry reinstalls it if interrupted.
+  "${VENV_BIN}" -m pip uninstall -y opencv-python opencv-python-headless
+  "${VENV_BIN}" -m pip install --no-index --no-deps "${work_dir}"/*.whl
+)
+
 _verify_runtime() {
   # This confirms provider registration after installation. The first actual
   # model session will still be the definitive CUDA initialization test.
@@ -308,6 +332,7 @@ if [[ -f "${LOCK_FILE}" ]]; then
     echo "WARNING: ${LOCK_FILE} has no hashes; installing its pinned constraints without --require-hashes." >&2
     "${VENV_BIN}" -m pip install "${PIP_NET_OPTS[@]}" "${PIP_PYTHON_COMPAT_OPTS[@]}" --no-cache-dir -r "${LOCK_FILE}"
   fi
+  _migrate_opencv "${LOCK_FILE}"
   _repair_pascal_cuda_stack
   _verify_runtime
   exit 0
@@ -349,5 +374,6 @@ if grep -q '^ai-edge-litert' "${REQUIREMENTS_VARIANT}"; then
 fi
 
 "${VENV_BIN}" -m pip install "${PIP_NET_OPTS[@]}" "${PIP_PYTHON_COMPAT_OPTS[@]}" --no-cache-dir -r "${REQUIREMENTS_VARIANT}"
+_migrate_opencv "${REQUIREMENTS_VARIANT}"
 _repair_pascal_cuda_stack
 _verify_runtime
