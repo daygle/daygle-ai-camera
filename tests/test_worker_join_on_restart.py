@@ -24,6 +24,8 @@ import importlib
 import threading
 import time
 
+from tests.popen_patch import patch_popen
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ffmpeg stand-in
@@ -57,7 +59,7 @@ def _install_fake_popen(monkeypatch, recordings_module, counter: list[int]) -> N
         counter[0] += 1
         return _FakeProc()
 
-    monkeypatch.setattr(recordings_module.subprocess, "Popen", fake_popen)
+    patch_popen(monkeypatch, fake_popen, recordings_module.subprocess)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -88,6 +90,13 @@ def _patch_event_recording(monkeypatch, recordings_module, target_cls):
         thread = worker.get("thread")
         with events_lock:
             events.append((time.monotonic(), "stop_worker_enter"))
+        # Signal the old worker like the real ``_stop_worker`` does. Without
+        # this the join only times out and the replaced worker keeps running
+        # for the rest of the session, launching ffmpeg (for real once this
+        # test's Popen patch is undone) from a thread no test owns.
+        stop_event = worker.get("stop_event")
+        if isinstance(stop_event, threading.Event):
+            stop_event.set()
         if isinstance(thread, threading.Thread):
             thread.join(timeout=join_timeout)
             with events_lock:
@@ -226,7 +235,7 @@ def test_ensure_prebuffer_worker_url_change_clears_marker_after_old_thread_exits
     assert isinstance(thread, threading.Thread)
     assert thread.is_alive(), "replacement worker thread should be alive after URL change"
 
-    thread.join(timeout=10)  # let the test settle; the new worker is still running
+    _stop_current_worker(service, "_prebuffer_lock")
 
 
 def test_ensure_prebuffer_worker_url_change_clears_marker_when_old_thread_dead(

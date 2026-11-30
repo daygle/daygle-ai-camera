@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.popen_patch import patch_popen
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Worker behaviour: detect, write marker, drop audio output, respawn video-only
@@ -87,7 +89,7 @@ def test_prebuffer_worker_disables_audio_when_stream_lacks_it(tmp_path, monkeypa
         return _FakeProc(return_code=0)
 
     monkeypatch.setattr(recordings_module.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
-    monkeypatch.setattr(recordings_module.subprocess, "Popen", fake_popen)
+    patch_popen(monkeypatch, fake_popen, recordings_module.subprocess)
     # Fake ffmpeg: keep the frame-clock capability probe off this Popen.
     monkeypatch.setattr(recordings_module, "stream_frame_stats_supported", lambda _ffmpeg: False)
     # Pin the decoder so the GPU-decode capability probe (app.video_decode)
@@ -174,7 +176,7 @@ def test_prebuffer_worker_skips_audio_when_marker_already_present(tmp_path, monk
         return _FakeProc()
 
     monkeypatch.setattr(recordings_module.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
-    monkeypatch.setattr(recordings_module.subprocess, "Popen", fake_popen)
+    patch_popen(monkeypatch, fake_popen, recordings_module.subprocess)
     # Fake ffmpeg: keep the frame-clock capability probe off this Popen.
     monkeypatch.setattr(recordings_module, "stream_frame_stats_supported", lambda _ffmpeg: False)
     # Pin the decoder so the GPU-decode capability probe (app.video_decode)

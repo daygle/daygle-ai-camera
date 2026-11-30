@@ -27,6 +27,7 @@ from app.frame_capture_clock import (
     stream_frame_stats_supported,
 )
 from app.recordings import RecordingService
+from tests.popen_patch import patch_popen
 
 
 def _wait_for(predicate, timeout=2.0):
@@ -194,7 +195,7 @@ def test_ingest_wires_stats_pipe_and_segment_list_when_supported(tmp_path, monke
             stop.set()
         return _Proc()
 
-    monkeypatch.setattr(recordings_module.subprocess, 'Popen', popen)
+    patch_popen(monkeypatch, popen, recordings_module.subprocess)
     service._run_prebuffer_worker('cam', 'rtsp://example/stream', {
         'stop_event': stop, 'stream_url': 'rtsp://example/stream', 'buffer_seconds': 20, 'camera_id': 'cam',
     })

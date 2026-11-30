@@ -17,6 +17,8 @@ import sys
 import threading
 from pathlib import Path
 
+from tests.popen_patch import patch_popen
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -67,7 +69,7 @@ def test_prebuffer_worker_survives_ffmpeg_spawn_failure(tmp_path, monkeypatch):
         attempts.append(1)
         _raise_spawn_error()
 
-    monkeypatch.setattr(recordings_module.subprocess, 'Popen', _raise)
+    patch_popen(monkeypatch, _raise, recordings_module.subprocess)
 
     stop_event = threading.Event()
 
@@ -86,11 +88,7 @@ def test_prebuffer_worker_survives_ffmpeg_spawn_failure(tmp_path, monkeypatch):
 def test_continuous_chunk_worker_survives_ffmpeg_spawn_failure(tmp_path, monkeypatch):
     service = _service(tmp_path)
     monkeypatch.setattr(recordings_module.shutil, 'which', lambda _name: '/nonexistent/ffmpeg')
-    monkeypatch.setattr(
-        recordings_module.subprocess,
-        'Popen',
-        _raise_spawn_error,
-    )
+    patch_popen(monkeypatch, _raise_spawn_error, recordings_module.subprocess)
     stop_event = threading.Event()
 
     def target():

@@ -15,6 +15,7 @@ from app.cloudflare_tunnel import (
     SubprocessCloudflared,
     resolve_cloudflare_tunnel_settings,
 )
+from tests.popen_patch import patch_popen
 
 
 class FakeProcess:
@@ -138,7 +139,7 @@ def test_spawn_passes_no_autoupdate_and_captures_output(monkeypatch) -> None:
         def poll(self):
             return self.returncode
 
-    monkeypatch.setattr(subprocess, "Popen", FakePopen)
+    patch_popen(monkeypatch, FakePopen)
     connector = SubprocessCloudflared("cloudflared")
     connector.start("secret-token")
 
@@ -169,7 +170,7 @@ def test_connector_log_level_can_be_overridden_from_environment(monkeypatch) -> 
         def poll(self):
             return self.returncode
 
-    monkeypatch.setattr(subprocess, "Popen", FakePopen)
+    patch_popen(monkeypatch, FakePopen)
     monkeypatch.setenv("TUNNEL_LOGLEVEL", "info")
     SubprocessCloudflared("cloudflared").start("secret-token")
 
