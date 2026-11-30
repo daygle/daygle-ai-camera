@@ -570,8 +570,42 @@ def _instead_clause(candidates: list[str] | None) -> str:
     if not candidates:
         return ''
     names = ', '.join(f'"{name}"' for name in candidates)
-    return (f'"instead": when it is not real but is clearly one of {names}, that name exactly; '
-            'otherwise "none". ')
+    return (f'"instead": when it is not real, the thing the detector actually mistook for it, when that '
+            f'thing is clearly one of {names}: that name exactly; otherwise "none". Name the mistaken thing '
+            'itself, never something larger it is part of or inside: a seat or headrest inside a car is '
+            'not a car, so answer "none" for it. ')
+
+
+# Vehicles a person- or animal-sized box sits *inside* rather than *is*. A
+# rejected person box on a car seat came back "instead: car" (the close-up is
+# mostly car interior), and the event was reclassified as a car at the
+# person's score. Bicycles and motorcycles are left out: a parked bike really
+# can be read as a person.
+_ENCLOSING_VEHICLES = frozenset({'car', 'truck', 'bus'})
+
+
+def _is_living_label(label: str) -> bool:
+    """A person or animal class, or a group (``animal``/``pet``) of them."""
+    from app.label_groups import cached_label_groups
+    from app.label_vocabulary import family
+
+    key = str(label or '').strip().lower()
+    if family(key) in ('person', 'animal'):
+        return True
+    members = cached_label_groups().get(key) or ()
+    return any(family(member) in ('person', 'animal') for member in members)
+
+
+def _drop_enclosing_instead(labels: dict[str, dict[str, Any]]) -> None:
+    """Forget an ``instead`` that names a vehicle around a person/animal box.
+
+    The answer then stays a plain "not there", so the event counts as a
+    false positive instead of being reclassified (and drawn) as a vehicle.
+    """
+    for label, result in labels.items():
+        if (isinstance(result, dict) and str(result.get('instead') or '').strip().lower() in _ENCLOSING_VEHICLES
+                and _is_living_label(label)):
+            result.pop('instead', None)
 
 
 def _kinds(label: str) -> list[str]:
@@ -1344,6 +1378,7 @@ def verify_and_describe_event(
         except Exception as exc:  # noqa: BLE001 - fail open on anything unexpected
             logger.exception('AI verification failed unexpectedly for label %s', label)
             record['labels'][label] = {'present': None, 'error': f'unexpected error: {exc}'[:200]}
+    _drop_enclosing_instead(record['labels'])
     record['latency_ms'] = int((time.monotonic() - started) * 1000)
     results = list(record['labels'].values())
     if any(result.get('present') is False for result in results):
