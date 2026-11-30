@@ -70,7 +70,7 @@ test('free-text search reaches the API server-side', () => {
   assert.match(js, /filterSearch[\s\S]{0,200}Enter/);
 });
 
-const utils = readFileSync(path.resolve(here, '../web/utils.js'), 'utf8');
+const utils = readFileSync(path.resolve(here, '../web/utils.js'), 'utf8').replace(/\r\n/g, '\n');
 
 function loadLogLabel() {
   const start = utils.indexOf('const LOG_LABEL_ACRONYMS');

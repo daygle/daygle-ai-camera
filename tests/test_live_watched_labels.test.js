@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const liveSource = readFileSync(path.resolve(here, '../web/live.js'), 'utf8');
+const liveSource = readFileSync(path.resolve(here, '../web/live.js'), 'utf8').replace(/\r\n/g, '\n');
 
 function functionSource(name) {
   const start = liveSource.indexOf(`function ${name}(`);
@@ -90,7 +90,7 @@ test('live boxes are placed at the displayed frame, not the wall clock', () => {
 });
 
 test('the events page says a held-back candidate alert was not sent', () => {
-  const eventsSource = readFileSync(path.resolve(here, '../web/events.js'), 'utf8');
+  const eventsSource = readFileSync(path.resolve(here, '../web/events.js'), 'utf8').replace(/\r\n/g, '\n');
   const start = eventsSource.indexOf('function aiVerificationInfo(');
   const body = eventsSource.slice(start, eventsSource.indexOf('\n}\n', start) + 2);
   const aiVerificationInfo = new Function(`${body}; return aiVerificationInfo;`)();

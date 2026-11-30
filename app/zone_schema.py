@@ -1001,16 +1001,18 @@ def normalize_zone_ignore_areas(zone: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         label = str(item.get('label') or '').strip().lower()
         try:
-            x = max(0.0, min(1.0, float(item.get('x'))))
-            y = max(0.0, min(1.0, float(item.get('y'))))
-            width = max(0.01, min(1.0 - x, float(item.get('width'))))
-            height = max(0.01, min(1.0 - y, float(item.get('height'))))
-        except (TypeError, ValueError):
+            x, y, width, height = (float(item[key]) for key in ('x', 'y', 'width', 'height'))
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
-        if not label or not all(math.isfinite(v) for v in (x, y, width, height)):
+        if not label or not all(math.isfinite(v) for v in (x, y, width, height)) or width <= 0 or height <= 0:
             continue
-        areas.append({'label': label, 'x': round(x, 4), 'y': round(y, 4),
-                      'width': round(width, 4), 'height': round(height, 4)})
+        x = round(max(0.0, x), 4)
+        y = round(max(0.0, y), 4)
+        if x >= 1 or y >= 1:
+            continue
+        width = round(min(1.0 - x, max(0.01, width)), 4)
+        height = round(min(1.0 - y, max(0.01, height)), 4)
+        areas.append({'label': label, 'x': x, 'y': y, 'width': width, 'height': height})
         if len(areas) >= MAX_IGNORE_AREAS_PER_ZONE:
             break
     return areas

@@ -24,9 +24,9 @@ import contextlib
 import json
 import logging
 import os
-import secrets
 import shutil
 import sqlite3
+import stat
 import tempfile
 import threading
 import time
@@ -39,6 +39,7 @@ from fastapi import HTTPException
 
 import app.state as _state
 from app.config_facades import (
+    DEFAULT_STORAGE_CONFIG,
     effective_ai_config,
     effective_auth_config,
     effective_cameras_config,
@@ -99,12 +100,18 @@ _ALLOWED_VIRTUAL_TABLE_DDL: dict[str, str] = {
 
 def backup_directory() -> Path:
     backups_dir = Path(str(effective_storage_config().get('data_dir') or 'data')) / 'backups'
-    backups_dir.mkdir(parents=True, exist_ok=True)
+    backups_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     return backups_dir
 
 
 def safe_backup_timestamp() -> str:
     return datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
+
+
+def _private_temp_path(directory: Path, prefix: str, suffix: str) -> Path:
+    fd, path = tempfile.mkstemp(dir=directory, prefix=prefix, suffix=suffix)
+    os.close(fd)
+    return Path(path)
 
 
 def _online_backup_snapshot(source_path: str | Path, destination_path: str | Path, *, failure_detail: str) -> None:
@@ -115,7 +122,7 @@ def _online_backup_snapshot(source_path: str | Path, destination_path: str | Pat
     source connection is mid-write. ``PRAGMA integrity_check`` then confirms the
     page tree + free lists on the new file BEFORE callers declare success (N1):
     torn writes, power loss, or mid-cycle filesystem faults are rejected here
-    instead of surfacing weeks later at restore-restore validation time.
+    instead of surfacing during a restore.
     """
     source = sqlite3.connect(str(source_path))
     try:
@@ -137,7 +144,7 @@ def _online_backup_snapshot(source_path: str | Path, destination_path: str | Pat
 
 
 def create_database_backup(prefix: str = 'daygle-database') -> Path:
-    backup_path = backup_directory() / f'{prefix}-{safe_backup_timestamp()}-{secrets.token_hex(4)}.sqlite3'
+    backup_path = _private_temp_path(backup_directory(), f'{prefix}-{safe_backup_timestamp()}-', '.sqlite3')
     try:
         _online_backup_snapshot(
             _state.database.database_path,
@@ -164,13 +171,12 @@ def _archive_directory(
     source_root: Path,
     arc_prefix: str,
     *,
-    excluded_abs: set[str],
+    excluded_abs: set[Path],
     excluded_names: frozenset[str],
 ) -> dict[str, int]:
     """Zip *source_root* into *archive* under ``arc_prefix/``.
 
-    Symlinks at any depth are skipped rather than followed, so a planted link
-    cannot pull external files into the archive. Directories in
+    Symlinks and other non-regular files are skipped. Entries in
     ``excluded_names`` (rolling ingest state, the backups dir) and any path in
     ``excluded_abs`` (the live database, the archive itself) are pruned. Media
     is already compressed, so files >= 1 MiB are stored verbatim instead of
@@ -185,16 +191,16 @@ def _archive_directory(
         for name in dirnames:
             child = current / name
             if (
-                name in excluded_names
+                name.casefold() in excluded_names
                 or child.is_symlink()
-                or str(child.resolve(strict=False)) in excluded_abs
+                or child in excluded_abs
             ):
                 continue
             kept.append(name)
         dirnames[:] = kept
         for name in filenames:
             child = current / name
-            if child.is_symlink():
+            if name.casefold() in excluded_names or child in excluded_abs:
                 continue
             # Skip capture/render intermediates: a mid-write temp clip, audio-
             # mux staging copy, or concat manifest would be archived torn and
@@ -207,15 +213,14 @@ def _archive_directory(
                 or '.recording.tmp.' in lower
             ):
                 continue
+            arcname = f'{arc_prefix}/{child.relative_to(source_root).as_posix()}'
             try:
-                rel = child.relative_to(source_root)
-            except ValueError:
-                continue
-            arcname = f'{arc_prefix}/{rel.as_posix()}'
-            try:
-                size = child.stat().st_size
+                file_stat = child.lstat()
             except OSError:
                 continue
+            if not stat.S_ISREG(file_stat.st_mode):
+                continue
+            size = file_stat.st_size
             try:
                 if size < 1024 * 1024:
                     archive.write(child, arcname, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
@@ -234,14 +239,11 @@ def _archive_directory(
 
 
 def _resolve_storage_root(storage_config: dict[str, Any], key: str) -> Path:
-    raw = storage_config.get(key)
-    root = Path(str(raw)).expanduser() if raw else Path.cwd()
-    if not root.is_absolute():
-        root = Path.cwd() / root
-    return root.resolve(strict=False)
+    raw = str(storage_config.get(key) or '').strip() or DEFAULT_STORAGE_CONFIG[key]
+    return Path(raw).expanduser().resolve()
 
 
-def create_full_backup(prefix: str = 'daygle-full') -> Path:
+def create_full_backup(prefix: str = 'daygle-full', *, restore_upload: Path | None = None) -> Path:
     """Create a downloadable zip containing the database, recordings, and snapshots.
 
     The archive is intentionally a zip (openable on Windows and Linux without
@@ -267,16 +269,21 @@ def create_full_backup(prefix: str = 'daygle-full') -> Path:
     snapshots_root = _resolve_storage_root(storage_config, 'snapshots_dir')
     events_root = _resolve_storage_root(storage_config, 'events_dir')
     models_root = MODELS_ROOT
-    archive_path = backup_directory() / f'{prefix}-{safe_backup_timestamp()}-{secrets.token_hex(4)}.zip'
-    db_filename = Path(str(_state.database.database_path)).name
-    db_snapshot = Path(str(_state.database.database_path)).parent / f'.full-backup-{secrets.token_hex(4)}.sqlite3'
-    excluded_abs = {
-        str(Path(str(_state.database.database_path)).resolve(strict=False)),
-        str(archive_path.resolve(strict=False)),
-        str(db_snapshot.resolve(strict=False)),
-    }
+    archive_path = _private_temp_path(backup_directory(), f'{prefix}-{safe_backup_timestamp()}-', '.zip')
+    database_path = Path(_state.database.database_path).absolute()
+    db_filename = database_path.name
     excluded_names = frozenset({'.prebuffer', '.frames', '.audio', 'backups'})
+    db_snapshot = None
     try:
+        db_snapshot = _private_temp_path(database_path.parent, '.full-backup-', '.sqlite3')
+        excluded_abs = {archive_path.resolve()}
+        for path in (database_path, db_snapshot, restore_upload):
+            if path is None:
+                continue
+            for location in {path, path.resolve()}:
+                excluded_abs.update(
+                    location.with_name(location.name + suffix) for suffix in ('', '-wal', '-shm', '-journal')
+                )
         _snapshot_database_file(db_snapshot)
         included: dict[str, Any] = {}
         with zipfile.ZipFile(archive_path, 'w', allowZip64=True) as archive:
@@ -329,7 +336,8 @@ def create_full_backup(prefix: str = 'daygle-full') -> Path:
         archive_path.unlink(missing_ok=True)
         raise
     finally:
-        db_snapshot.unlink(missing_ok=True)
+        if db_snapshot is not None:
+            db_snapshot.unlink(missing_ok=True)
     return archive_path
 
 

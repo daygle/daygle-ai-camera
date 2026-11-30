@@ -37,10 +37,10 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
         # Reuse downloaded wheels between runs. The key is the hash of
-        # requirements.txt (per Python version and OS), so a dependency change
+        # the runtime lock (per Python version and OS), so a dependency change
         # starts a fresh cache.
         cache: pip
-        cache-dependency-path: requirements.txt
+        cache-dependency-path: requirements.cpu.lock.txt
     - name: Read runner image version
       # The ffmpeg cache key must track the runner image: the .debs depend on
       # that image's libraries, and restoring packages downloaded for an older
@@ -98,7 +98,7 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install ruff pytest pytest-cov pytest-xdist
-        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+        DAYGLE_ONNXRUNTIME_VARIANT=cpu ./scripts/install_python_deps.sh "$(command -v python)" requirements.txt
     - name: Lint with ruff
       run: ruff check app/ scripts/ tests/
     - name: Test with pytest

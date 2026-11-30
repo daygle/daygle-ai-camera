@@ -44,6 +44,26 @@ if [[ "$*" == *" uninstall "* ]]; then
   fi
   exit 0
 fi
+if [[ "$*" == *" show opencv-python-headless" ]]; then
+  [[ "${DAYGLE_TEST_LEGACY_OPENCV:-0}" == "1" ]] || exit 1
+  printf '%s\n' 'Name: opencv-python-headless'
+  exit 0
+fi
+if [[ "$*" == *" download "* ]]; then
+  printf '%s\n' "$*" >> "${DAYGLE_TEST_CAPTURE_ARGS}.migration"
+  for ((i = 1; i < $#; i++)); do
+    next=$((i + 1))
+    case "${!i}" in
+      --dest) touch "${!next}/opencv_python.whl" ;;
+      -r) cp "${!next}" "${DAYGLE_TEST_CAPTURE}.opencv" ;;
+    esac
+  done
+  exit 0
+fi
+if [[ "$*" == *" install --no-index --no-deps "* ]]; then
+  printf '%s\n' "$*" >> "${DAYGLE_TEST_CAPTURE_ARGS}.migration"
+  exit 0
+fi
 printf '%s\n' "$@" > "${DAYGLE_TEST_CAPTURE_ARGS}"
 for ((i = 1; i <= $#; i++)); do
   if [[ "${!i}" == "-r" ]]; then
@@ -73,7 +93,7 @@ fi
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    def _run(self, variant: str, provider_fail: bool = False) -> str:
+    def _run(self, variant: str, provider_fail: bool = False, *, legacy_opencv: bool = False) -> str:
         env = dict(os.environ)
         env["PATH"] = f"{self.bin_dir}{os.pathsep}{env.get('PATH', '')}"
         env["DAYGLE_ONNXRUNTIME_VARIANT"] = variant
@@ -81,6 +101,7 @@ fi
         env["DAYGLE_TEST_CAPTURE_ARGS"] = str(self.capture_args)
         env["DAYGLE_TEST_PROVIDER_FAIL"] = "1" if provider_fail else "0"
         env["DAYGLE_TEST_NO_GPU"] = "0"
+        env["DAYGLE_TEST_LEGACY_OPENCV"] = "1" if legacy_opencv else "0"
         env["DAYGLE_TEST_UNINSTALL_LOG"] = str(self.tmpdir / "uninstalled.txt")
         result = subprocess.run(
             [BASH, str(INSTALL_SCRIPT), str(self.fake_python), str(REPO_DIR / "requirements.txt")],
@@ -137,6 +158,19 @@ fi
         lines = self._package_lines(self._run("cpu"))
         self.assertTrue(any(line.startswith("onnxruntime==") for line in lines))
         self.assertFalse(any(line.startswith("onnxruntime-gpu") for line in lines))
+
+    def test_cpu_upgrade_repairs_shared_opencv_files_with_locked_wheel(self):
+        lines = self._package_lines(self._run("cpu", legacy_opencv=True))
+        self.assertFalse(any(line.startswith("opencv-python-headless") for line in lines))
+        opencv_lock = self.capture.with_suffix(".txt.opencv").read_text(encoding="utf-8")
+        self.assertTrue(opencv_lock.startswith("opencv-python=="))
+        self.assertIn("--hash=sha256:", opencv_lock)
+        download, reinstall = self.capture_args.with_suffix(".txt.migration").read_text(encoding="utf-8").splitlines()
+        self.assertIn("download", download)
+        self.assertIn("--require-hashes", download)
+        self.assertIn("opencv-python", self._uninstalled())
+        self.assertIn("opencv-python-headless", self._uninstalled())
+        self.assertIn("install --no-index --no-deps", reinstall)
 
     def test_cpu_lock_allows_litert_python_metadata_bug(self):
         self._run("cpu")

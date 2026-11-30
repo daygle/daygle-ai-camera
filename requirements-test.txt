@@ -1,11 +1,9 @@
 # Test-only dependencies: everything the web, auth and middleware suites need,
-# and nothing from the detection stack.
+# with the native libraries that app.main imports at startup.
 #
-# requirements.txt installs ultralytics (and its torch dependency), onnxruntime,
-# the sound runtime and opencv. No HTTP-layer test imports those, but importing
-# app.main does import cv2 and numpy at module scope, so that native pair stays.
-# The shared pins mirror requirements.txt -- bump them together, and only after
-# the review that file asks for (the numpy/onnxruntime ceilings are deliberate).
+# This environment uses the headless OpenCV wheel because it does not install
+# Ultralytics, which requires the standard wheel. Keep the OpenCV and NumPy
+# ranges in sync with requirements.txt.
 #
 # Used by scripts/install_test_deps.sh and the web-auth job in
 # .github/workflows/python-app.yml, so a local run and CI resolve the same set.
@@ -17,6 +15,8 @@ python-multipart>=0.0.34,<1.0
 numpy>=2.2.6,<2.3
 opencv-python-headless>=5.1.0.95,<6.0
 Pillow>=13.0.0,<14.0
+# Windows needs the packaged IANA database for zoneinfo lookups.
+tzdata>=2026.6
 # Starlette's TestClient imports ``httpx2`` (falling back to ``httpx`` with a
 # deprecation warning). Neither is a runtime dependency of this app, and
 # ``requirements-test.txt`` is installed without ``requirements.txt``, so

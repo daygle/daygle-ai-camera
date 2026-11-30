@@ -83,7 +83,9 @@ class EventDatabase(
     def __init__(self, database_path: str) -> None:
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self.__dict__.setdefault('_settings_cache_gen', 0)
+        self._settings_cache_gen = 0
+        self._settings_json_cache: dict[str, str | None] = {}
+        self._settings_cache_lock = threading.Lock()
         # SQLite serialises writers, but an unbounded number of camera threads
         # can still queue on that lock. Keep a small admission gate so bursts
         # apply backpressure before they create an unbounded wait population.
@@ -107,14 +109,6 @@ class EventDatabase(
             self.database_path, timeout=SQLITE_BUSY_TIMEOUT_SECONDS
         )
         connection.row_factory = sqlite3.Row
-        # ``busy_timeout`` is a per-connection PRAGMA (not persisted in the WAL
-        # database), so set it on every connection to keep contended writers
-        # waiting for the lock rather than erroring with "database is locked".
-        # Redundant with the ``timeout=`` above but explicit and independent of
-        # how the driver maps that argument.
-        connection.execute(
-            'PRAGMA busy_timeout=%d;' % int(SQLITE_BUSY_TIMEOUT_SECONDS * 1000)
-        )
         try:
             yield connection
             connection.commit()

@@ -7,6 +7,7 @@ import subprocess
 import time
 import urllib.error
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -55,6 +56,14 @@ def _completed(stdout='', returncode=0, stderr=''):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
 
 
+def _mock_systemd(monkeypatch):
+    host_os = Mock(wraps=om.os)
+    host_os.name = 'posix'
+    monkeypatch.setattr(om, 'os', host_os)
+    is_dir = Path.is_dir
+    monkeypatch.setattr(Path, 'is_dir', lambda path: path == Path('/run/systemd/system') or is_dir(path))
+
+
 def _manager(tmp_path: Path, http: FakeHttp | None = None, *, managed=False, binary=None, runner=None, **kwargs) -> OllamaManager:
     unit = tmp_path / 'ollama.service'
     if managed:
@@ -92,7 +101,7 @@ def test_invalid_model_names(name):
 
 
 def test_status_not_installed_offers_install(tmp_path, monkeypatch):
-    monkeypatch.setattr(om.Path, 'is_dir', lambda self: True)
+    _mock_systemd(monkeypatch)
     manager = _manager(tmp_path, FakeHttp(reachable=False))
     status = manager.status()
     assert status['installed'] is False
@@ -113,7 +122,7 @@ def test_install_refused_in_container_and_when_disabled(tmp_path):
 
 
 def test_install_refused_over_an_unmanaged_ollama(tmp_path, monkeypatch):
-    monkeypatch.setattr(om.Path, 'is_dir', lambda self: True)
+    _mock_systemd(monkeypatch)
     manager = _manager(tmp_path, binary='/usr/bin/ollama', runner=lambda *a, **k: _completed('ollama version is 0.30.0'))
     status = manager.status()
     assert status['installed'] is True
@@ -125,7 +134,7 @@ def test_install_refused_over_an_unmanaged_ollama(tmp_path, monkeypatch):
 
 
 def test_managed_old_version_offers_update(tmp_path, monkeypatch):
-    monkeypatch.setattr(om.Path, 'is_dir', lambda self: True)
+    _mock_systemd(monkeypatch)
     manager = _manager(tmp_path, managed=True, binary='/usr/local/bin/ollama',
                        runner=lambda cmd, **k: _completed('ollama version is 0.30.1' if '--version' in cmd else 'active'))
     status = manager.status()
@@ -150,7 +159,7 @@ class FakePopen:
 
 
 def test_install_runs_script_and_reports_failure(tmp_path, monkeypatch):
-    monkeypatch.setattr(om.Path, 'is_dir', lambda self: True)
+    _mock_systemd(monkeypatch)
     FakePopen.calls = []
     manager = _manager(tmp_path, popen=FakePopen, is_root=False)
     manager.start_install()
@@ -164,7 +173,7 @@ def test_install_runs_script_and_reports_failure(tmp_path, monkeypatch):
 
 
 def test_service_action_validates_and_runs_systemctl(tmp_path, monkeypatch):
-    monkeypatch.setattr(om.Path, 'is_dir', lambda self: True)
+    _mock_systemd(monkeypatch)
     calls = []
 
     def runner(cmd, **kwargs):
@@ -179,7 +188,7 @@ def test_service_action_validates_and_runs_systemctl(tmp_path, monkeypatch):
 
 
 def test_service_action_reports_systemctl_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(om.Path, 'is_dir', lambda self: True)
+    _mock_systemd(monkeypatch)
     manager = _manager(tmp_path, binary='/usr/local/bin/ollama',
                        runner=lambda cmd, **k: _completed(returncode=5, stderr='Unit ollama.service not found.'))
     with pytest.raises(RuntimeError, match='not found'):
@@ -342,7 +351,7 @@ def test_release_asset_name():
 
 
 def _managed_at(tmp_path, monkeypatch, version, updates, http=None, popen=None):
-    monkeypatch.setattr(om.Path, 'is_dir', lambda self: True)
+    _mock_systemd(monkeypatch)
     return _manager(tmp_path, http, managed=True, binary='/usr/local/bin/ollama', updates=updates,
                     asset_name='ollama-linux-amd64.tar.zst', popen=popen,
                     runner=lambda cmd, **k: _completed(f'ollama version is {version}' if '--version' in cmd else 'active'))
