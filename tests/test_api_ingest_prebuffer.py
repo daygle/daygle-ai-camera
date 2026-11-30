@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import _load_app, _m
+from tests.popen_patch import patch_popen
 
 
 
@@ -219,7 +220,7 @@ def test_shared_ingest_worker_command_fans_out_three_outputs(tmp_path, monkeypat
         return _FakeProc()
 
     monkeypatch.setattr(recordings_module.shutil, 'which', lambda _name: '/usr/bin/ffmpeg')
-    monkeypatch.setattr(recordings_module.subprocess, 'Popen', fake_popen)
+    patch_popen(monkeypatch, fake_popen, recordings_module.subprocess)
     # Fake ffmpeg: keep the frame-clock capability probe off this Popen.
     monkeypatch.setattr(recordings_module, 'stream_frame_stats_supported', lambda _ffmpeg: False)
 
@@ -654,7 +655,7 @@ def test_prebuffer_worker_backs_off_and_throttles_on_dead_link(tmp_path, monkeyp
 
     warnings: list[str] = []
     monkeypatch.setattr(recordings_module.shutil, 'which', lambda _name: '/usr/bin/ffmpeg')
-    monkeypatch.setattr(recordings_module.subprocess, 'Popen', fake_popen)
+    patch_popen(monkeypatch, fake_popen, recordings_module.subprocess)
     # Fake ffmpeg: keep the frame-clock capability probe off this Popen.
     monkeypatch.setattr(recordings_module, 'stream_frame_stats_supported', lambda _ffmpeg: False)
     monkeypatch.setattr(

@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.inference_scheduler import LiveInferenceScheduler
+from tests.popen_patch import patch_popen
 
 
 def _wait_for(predicate, timeout: float = 3.0) -> bool:
@@ -83,7 +84,7 @@ def test_continuous_recorder_restarts_a_stalled_ffmpeg(tmp_path, monkeypatch):
         def kill(self):
             self.returncode = -9
 
-    monkeypatch.setattr(recordings_module.subprocess, 'Popen', lambda cmd, **_kw: HungProc())
+    patch_popen(monkeypatch, lambda cmd, **_kw: HungProc(), recordings_module.subprocess)
     worker = threading.Thread(
         target=service._run_continuous_chunk_worker,
         args=(camera_key, 'rtsp://example/stream', chunks_dir, 60, None, stop_event),

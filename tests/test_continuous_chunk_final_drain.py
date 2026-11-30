@@ -15,6 +15,8 @@ from __future__ import annotations
 import threading
 import time
 
+from tests.popen_patch import patch_popen
+
 
 def test_continuous_chunk_worker_drains_final_chunk_after_graceful_shutdown(
     tmp_path, monkeypatch
@@ -81,7 +83,7 @@ def test_continuous_chunk_worker_drains_final_chunk_after_graceful_shutdown(
         def kill(self) -> None:
             return None
 
-    monkeypatch.setattr(recordings_module.subprocess, "Popen", lambda cmd, **_kw: FakeProc())
+    patch_popen(monkeypatch, lambda cmd, **_kw: FakeProc(), recordings_module.subprocess)
 
     stop_event = threading.Event()
     captured: list[tuple[str, str]] = []

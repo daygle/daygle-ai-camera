@@ -5,6 +5,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tests.popen_patch import patch_popen
+
 
 def test_stream_url_prefers_configured_url_and_injects_credentials():
     from app.utils import build_stream_url
@@ -88,7 +90,7 @@ def test_continuous_chunk_command_preserves_source_video(monkeypatch, tmp_path):
         return FakeProcess()
 
     monkeypatch.setattr(recordings_module.shutil, 'which', lambda _name: '/usr/bin/ffmpeg')
-    monkeypatch.setattr(recordings_module.subprocess, 'Popen', fake_popen)
+    patch_popen(monkeypatch, fake_popen, recordings_module.subprocess)
 
     service._run_continuous_chunk_worker(
         'front',

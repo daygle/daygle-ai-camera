@@ -17,6 +17,7 @@ import pytest
 
 import app.recordings as recordings_module
 from app import video_decode
+from tests.popen_patch import patch_popen
 
 RecordingService = recordings_module.RecordingService
 
@@ -117,7 +118,7 @@ def ingest(tmp_path, monkeypatch):
                 return behaviour(cmd, stderr)
             return _Proc(code=0)
 
-        monkeypatch.setattr(recordings_module.subprocess, 'Popen', popen)
+        patch_popen(monkeypatch, popen, recordings_module.subprocess)
         service._run_prebuffer_worker('cam', 'rtsp://example/stream', {
             'stop_event': stop, 'stream_url': 'rtsp://example/stream', 'buffer_seconds': 20, 'camera_id': 'cam',
         })
