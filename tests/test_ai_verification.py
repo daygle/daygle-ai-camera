@@ -1239,3 +1239,62 @@ def test_backlogged_job_holds_back_alerts_that_need_the_model(av, flow):
     assert 'need the AI to confirm' in record['reason']
     av.verify_and_forward([_alert('cat', 0.8, ai_required=True)], 14, [], '', submitted_at=-1e9)
     assert db.metadata[14]['ai_verification']['delivered'] is False
+
+
+# ---------------------------------------------------------------------------
+# Audit regressions: ai_required delivery, verdict parsing, crop shapes
+# ---------------------------------------------------------------------------
+
+def test_ai_required_alerts_are_asked_before_the_label_cap(av):
+    strong = [_alert(label, 0.95) for label in ('car', 'truck', 'bus')]
+    required = _alert('cat', 0.4, ai_required=True, ai_verify_skip_above=1.0)
+    labels = av.labels_to_verify([*strong, required])
+    assert len(labels) == av.MAX_LABELS_PER_EVENT
+    assert labels[0] == 'cat'
+
+
+def test_nothing_to_verify_never_delivers_an_ai_required_alert(av, flow):
+    configure, forwarded = flow
+    configure({})
+    plain = {'label': 'person', 'confidence': 0.5, 'rule_name': 'P'}
+    required = _alert('face', 0.9, ai_required=True)  # unverifiable label: nothing can confirm it
+    av.verify_and_forward([plain, required], 30, [], '')
+    assert forwarded == [[plain]]
+
+
+def test_direct_delivery_drops_an_unconfirmable_ai_required_alert(av, submit_env):
+    use, _pool, direct, queued = submit_env
+    use({**av.DEFAULT_AI_VERIFICATION_SETTINGS})
+    assert av.submit_alert_notification_with_verification(
+        [_alert('face', 0.9, ai_required=True)], 31, [], camera_id='cam') is False
+    assert direct == [] and queued == []
+    av.submit_alert_notification_with_verification(
+        [{'label': 'person', 'confidence': 0.5}, _alert('face', 0.9, ai_required=True)], 32, [], camera_id='cam')
+    assert direct == [32]
+
+
+@pytest.mark.parametrize('reply,expected', [
+    ('{"reason": "a cat", "present": "Yes."}', True),
+    ('{"reason": "empty", "present": "false!"}', False),
+    ('Uncertain, too dark to tell', 'unsure'),
+])
+def test_verdict_parsing_tolerates_punctuation_and_uncertain(av, reply, expected):
+    assert av.parse_verdict(reply)[0] == expected
+
+
+def test_label_box_reads_nested_and_flat_boxes_alike(av):
+    flat = [{'label': 'person', 'x': 0.1, 'y': 0.2, 'width': 0.1, 'height': 0.3}]
+    nested = [{'label': 'person', 'box': {'x': 0.1, 'y': 0.2, 'width': 0.1, 'height': 0.3}}]
+    assert av._label_box(nested, 'person') == pytest.approx(av._label_box(flat, 'person'))
+    assert av._label_box(nested, 'person') == pytest.approx((0.1, 0.2, 0.2, 0.5))
+
+
+def test_exact_answer_wins_over_group_answer_for_a_detection(av, default_groups):
+    detections = [{'label': 'cat'}, {'label': 'dog'}]
+    for answers in (
+        {'cat': {'present': True, 'reason': 'a cat'}, 'animal': {'present': False, 'reason': 'nothing'}},
+        {'animal': {'present': False, 'reason': 'nothing'}, 'cat': {'present': True, 'reason': 'a cat'}},
+    ):
+        verdicts = av.detection_verdicts(answers, detections)
+        assert verdicts['cat']['status'] == 'confirmed'
+        assert verdicts['dog']['status'] == 'rejected'

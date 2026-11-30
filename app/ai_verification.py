@@ -542,10 +542,16 @@ def _alert_confidence(alert: dict[str, Any]) -> float:
 
 
 def labels_to_verify(triggered: list[dict[str, Any]]) -> list[str]:
-    """Distinct alert labels to ask about, strongest alert first."""
+    """Distinct alert labels to ask about, strongest alert first.
+
+    ``ai_required`` alerts come first: they deliver only on the model's yes,
+    so one pushed past ``MAX_LABELS_PER_EVENT`` by stronger ordinary alerts
+    was dropped without ever being asked. Ordinary alerts past the cap are
+    still delivered (unverified), so they lose nothing by going last.
+    """
     ordered = sorted(
         (alert for alert in triggered if _is_verifiable(alert)),
-        key=lambda alert: -_alert_confidence(alert),
+        key=lambda alert: (not alert.get('ai_required'), -_alert_confidence(alert)),
     )
     labels: list[str] = []
     for alert in ordered:
@@ -730,7 +736,8 @@ def _present_value(value: Any) -> bool | str | None:
     """True, False, UNSURE, or None for an answer that is none of those."""
     if isinstance(value, bool):
         return value
-    text = value.strip().lower() if isinstance(value, str) else ''
+    # Small models often punctuate a bare word ("Yes.", "false!").
+    text = value.strip().rstrip('.!').strip().lower() if isinstance(value, str) else ''
     if text in {'true', 'false', 'yes', 'no'}:
         return text in {'true', 'yes'}
     return UNSURE if text in {UNSURE, 'uncertain'} else None
@@ -759,10 +766,12 @@ def parse_verdict(text: str, candidates: list[str] | None = None) -> tuple[Any, 
             if present is not None:
                 reason = ' '.join(str(data.get('reason') or '').split())[:200]
                 return _verdict(data, present, reason, candidates)
-    match = re.match(r'^\W*(yes|no|true|false|unsure)\b[\s.,:;-]*(.*)$', content, re.IGNORECASE | re.DOTALL)
+    match = re.match(r'^\W*(yes|no|true|false|unsure|uncertain)\b[\s.,:;-]*(.*)$', content,
+                     re.IGNORECASE | re.DOTALL)
     if match:
         word = match.group(1).lower()
-        present = UNSURE if word == UNSURE else word in {'yes', 'true'}
+        # 'uncertain' reads as unsure, as it does inside the JSON answer.
+        present = UNSURE if word in {UNSURE, 'uncertain'} else word in {'yes', 'true'}
         reason = ' '.join(match.group(2).split())[:200]
         return (present, reason, None) if candidates else (present, reason)
     raise VerificationError(f'unrecognised model reply: {content[:120]!r}')
@@ -1098,9 +1107,12 @@ def _label_box(detections: list[dict[str, Any]], label: str | None) -> tuple[flo
         name = str(detection.get('label') or '').strip().lower()
         if (label is not None and not _shows_label(detection, label)) or (label is None and name in ('', 'motion')):
             continue
+        # Stored events carry flat x/y/width/height columns; live detections
+        # nest them under ``box``. Accept both, as ai_tag_alerts does.
+        source = detection.get('box') if isinstance(detection.get('box'), dict) else detection
         try:
-            x, y = float(detection['x']), float(detection['y'])
-            w, h = float(detection['width']), float(detection['height'])
+            x, y = float(source['x']), float(source['y'])
+            w, h = float(source['width']), float(source['height'])
         except (KeyError, TypeError, ValueError):
             continue
         if not all(math.isfinite(value) for value in (x, y, w, h)):
@@ -1393,6 +1405,10 @@ def detection_verdicts(answers: dict[str, Any], detections: list[dict[str, Any]]
     the detection unjudged.
     """
     verdicts: dict[str, dict[str, Any]] = {}
+    # Detections already judged by an answer about their own label: a group
+    # answer (``animal``) must not overwrite it, whatever order the answers
+    # came in (previously the last answer won).
+    exact: set[str] = set()
     for asked, answer in (answers or {}).items():
         if not isinstance(answer, dict):
             continue
@@ -1410,8 +1426,13 @@ def detection_verdicts(answers: dict[str, Any], detections: list[dict[str, Any]]
         asked_label = str(asked).strip().lower()
         for detection in detections or []:
             name = str(detection.get('label') or '').strip().lower()
-            if name and name not in _UNVERIFIABLE_LABELS and _shows_label(detection, asked_label):
-                verdicts[name] = {'status': status, 'reason': reason}
+            if not name or name in _UNVERIFIABLE_LABELS or not _shows_label(detection, asked_label):
+                continue
+            if name == asked_label:
+                exact.add(name)
+            elif name in exact:
+                continue
+            verdicts[name] = {'status': status, 'reason': reason}
     return verdicts
 
 
@@ -1622,7 +1643,10 @@ def _verify_and_forward(
     labels = labels_to_verify(triggered)
     mode = camera_describe_mode(camera_id, settings) if camera_id is not None else describe_mode(settings)
     if not labels and mode == 'off':
-        _forward(triggered, event_id, rules)
+        # Nothing to ask, so nothing is confirmed: an ``ai_required`` alert
+        # (deliverable only on the model's yes) must not slip out here when
+        # every other path drops it.
+        _forward(_unverified_ok(triggered), event_id, rules)
         return
     # A backlog of alerts means they are already late; deliver rather than
     # add more. Time spent behind a background caption is not a backlog: the
@@ -2025,7 +2049,10 @@ def submit_alert_notification_with_verification(
         triggered = unverified
         if not triggered:
             return False
-    return submit_alert_notification(deliver_alert_notifications, triggered, event_id, rules)
+        return submit_alert_notification(deliver_alert_notifications, triggered, event_id, rules)
+    # No AI work: an ``ai_required`` alert has nothing that could confirm it.
+    triggered = _unverified_ok(triggered)
+    return bool(triggered) and submit_alert_notification(deliver_alert_notifications, triggered, event_id, rules)
 
 
 def run_connection_test(settings: dict[str, Any], *, event_id: int | None = None) -> dict[str, Any]:
