@@ -9,7 +9,7 @@
 # .github/workflows/python-app.yml, so a local run and CI resolve the same set.
 fastapi>=0.165.0,<1.0
 uvicorn>=0.55.0,<1.0
-PyYAML>=6.0.3,<7.0
+PyYAML>=6.0.4,<7.0
 bcrypt>=5.0.0,<6.0
 python-multipart>=0.0.34,<1.0
 numpy>=2.2.6,<2.3
