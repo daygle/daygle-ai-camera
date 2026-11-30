@@ -116,7 +116,7 @@
         </div>
         <div class="ollama-pull-row">
           <label>
-            <span>Download a Model <span class="info-tip" data-tip="Any model from ollama.com/library. It must read images (vision); gemma3:4b is a good start. Models are 2-8 GB." title="Any model from ollama.com/library. It must read images (vision); gemma3:4b is a good start. Models are 2-8 GB." tabindex="0" aria-label="Help: Any model from ollama.com/library. It must read images (vision); gemma3:4b is a good start. Models are 2-8 GB."></span></span>
+            <span>Download a Model <span class="info-tip" role="img" data-tip="Any model from ollama.com/library. It must read images (vision); gemma3:4b is a good start. Models are 2-8 GB." title="Any model from ollama.com/library. It must read images (vision); gemma3:4b is a good start. Models are 2-8 GB." tabindex="0" aria-label="Help: Any model from ollama.com/library. It must read images (vision); gemma3:4b is a good start. Models are 2-8 GB."></span></span>
             <input id="ollamaPullName" list="ollamaSuggested" placeholder="gemma3:4b" autocomplete="off" spellcheck="false" maxlength="200" />
           </label>
           <datalist id="ollamaSuggested"></datalist>
@@ -142,16 +142,16 @@
       </div>
       <div class="form-grid">
         <label>
-          <span>Server URL <span class="info-tip" data-tip="OpenAI-compatible API base URL. For Ollama on this server: http://127.0.0.1:11434/v1. Default: http://127.0.0.1:11434/v1" title="OpenAI-compatible API base URL. For Ollama on this server: http://127.0.0.1:11434/v1. Default: http://127.0.0.1:11434/v1" tabindex="0" aria-label="Help: OpenAI-compatible API base URL. For Ollama on this server: http://127.0.0.1:11434/v1. Default: http://127.0.0.1:11434/v1"></span></span>
+          <span>Server URL <span class="info-tip" role="img" data-tip="OpenAI-compatible API base URL. For Ollama on this server: http://127.0.0.1:11434/v1. Default: http://127.0.0.1:11434/v1" title="OpenAI-compatible API base URL. For Ollama on this server: http://127.0.0.1:11434/v1. Default: http://127.0.0.1:11434/v1" tabindex="0" aria-label="Help: OpenAI-compatible API base URL. For Ollama on this server: http://127.0.0.1:11434/v1. Default: http://127.0.0.1:11434/v1"></span></span>
           <input name="server_url" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" /></label>
         <label>
-          <span>Model <span class="info-tip" data-tip="A vision-capable model on that server, e.g. gemma3:4b or qwen2.5vl:3b. Default: gemma3:4b" title="A vision-capable model on that server, e.g. gemma3:4b or qwen2.5vl:3b. Default: gemma3:4b" tabindex="0" aria-label="Help: A vision-capable model on that server, e.g. gemma3:4b or qwen2.5vl:3b. Default: gemma3:4b"></span></span>
+          <span>Model <span class="info-tip" role="img" data-tip="A vision-capable model on that server, e.g. gemma3:4b or qwen2.5vl:3b. Default: gemma3:4b" title="A vision-capable model on that server, e.g. gemma3:4b or qwen2.5vl:3b. Default: gemma3:4b" tabindex="0" aria-label="Help: A vision-capable model on that server, e.g. gemma3:4b or qwen2.5vl:3b. Default: gemma3:4b"></span></span>
           <input name="model" placeholder="gemma3:4b" autocomplete="off" /></label>
         <label>
-          <span>API Key <span class="info-tip" data-tip="Only needed if the model server requires one. Ollama does not. Default: (none)" title="Only needed if the model server requires one. Ollama does not. Default: (none)" tabindex="0" aria-label="Help: Only needed if the model server requires one. Ollama does not. Default: (none)"></span></span>
+          <span>API Key <span class="info-tip" role="img" data-tip="Only needed if the model server requires one. Ollama does not. Default: (none)" title="Only needed if the model server requires one. Ollama does not. Default: (none)" tabindex="0" aria-label="Help: Only needed if the model server requires one. Ollama does not. Default: (none)"></span></span>
           <input name="api_key" type="password" placeholder="Optional" autocomplete="new-password" /></label>
         <label>
-          <span>Timeout (seconds) <span class="info-tip" data-tip="How long an alert waits for the model, including waiting for another request to finish. On timeout the alert is sent without the AI step. Default: 20" title="How long an alert waits for the model, including waiting for another request to finish. On timeout the alert is sent without the AI step. Default: 20" tabindex="0" aria-label="Help: How long an alert waits for the model, including waiting for another request to finish. On timeout the alert is sent without the AI step. Default: 20"></span></span>
+          <span>Timeout (seconds) <span class="info-tip" role="img" data-tip="How long an alert waits for the model, including waiting for another request to finish. On timeout the alert is sent without the AI step. Default: 20" title="How long an alert waits for the model, including waiting for another request to finish. On timeout the alert is sent without the AI step. Default: 20" tabindex="0" aria-label="Help: How long an alert waits for the model, including waiting for another request to finish. On timeout the alert is sent without the AI step. Default: 20"></span></span>
           <input name="timeout_seconds" type="number" min="3" max="120" step="1" placeholder="20" /></label>
       </div>
       <p id="aiTestResult" class="muted" aria-live="polite"></p>
@@ -174,7 +174,7 @@
       </div>
       <div class="form-grid">
         <label>
-          <span>Alert Events <span class="info-tip" data-tip="What the model writes for events that send an alert. A description leads the email and push notification; tags show in the Events list and search. Tags only is the quickest reply. Default: Off" title="What the model writes for events that send an alert. A description leads the email and push notification; tags show in the Events list and search. Tags only is the quickest reply. Default: Off" tabindex="0" aria-label="Help: What the model writes for events that send an alert. A description leads the email and push notification; tags show in the Events list and search. Tags only is the quickest reply. Default: Off"></span></span>
+          <span>Alert Events <span class="info-tip" role="img" data-tip="What the model writes for events that send an alert. A description leads the email and push notification; tags show in the Events list and search. Tags only is the quickest reply. Default: Off" title="What the model writes for events that send an alert. A description leads the email and push notification; tags show in the Events list and search. Tags only is the quickest reply. Default: Off" tabindex="0" aria-label="Help: What the model writes for events that send an alert. A description leads the email and push notification; tags show in the Events list and search. Tags only is the quickest reply. Default: Off"></span></span>
           <select name="describe_alerts">
             <option value="off">Off</option>
             <option value="tags">Tags Only</option>
@@ -182,7 +182,7 @@
             <option value="both">Description and Tags</option>
           </select></label>
         <label>
-          <span>Other Events <span class="info-tip" data-tip="What the model writes for every other event with a snapshot, in the background behind alert work (more GPU time; Tags only is the quickest). Makes all footage searchable. Default: Off" title="What the model writes for every other event with a snapshot, in the background behind alert work (more GPU time; Tags only is the quickest). Makes all footage searchable. Default: Off" tabindex="0" aria-label="Help: What the model writes for every other event with a snapshot, in the background behind alert work (more GPU time; Tags only is the quickest). Makes all footage searchable. Default: Off"></span></span>
+          <span>Other Events <span class="info-tip" role="img" data-tip="What the model writes for every other event with a snapshot, in the background behind alert work (more GPU time; Tags only is the quickest). Makes all footage searchable. Default: Off" title="What the model writes for every other event with a snapshot, in the background behind alert work (more GPU time; Tags only is the quickest). Makes all footage searchable. Default: Off" tabindex="0" aria-label="Help: What the model writes for every other event with a snapshot, in the background behind alert work (more GPU time; Tags only is the quickest). Makes all footage searchable. Default: Off"></span></span>
           <select name="describe_other_events">
             <option value="off">Off</option>
             <option value="tags">Tags Only</option>
@@ -190,7 +190,7 @@
             <option value="both">Description and Tags</option>
           </select></label>
         <fieldset class="ai-verification-cameras">
-          <legend>Cameras <span class="info-tip" data-tip="Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described." title="Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described." tabindex="0" aria-label="Help: Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described."></span></legend>
+          <legend>Cameras <span class="info-tip" role="img" data-tip="Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described." title="Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described." tabindex="0" aria-label="Help: Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described."></span></legend>
           <div id="aiCameras" class="ai-verification-camera-list"><span class="muted">Loading cameras…</span></div>
         </fieldset>
       </div>
@@ -270,34 +270,34 @@
       <p id="fpStats" class="muted" aria-live="polite"></p>
       <div class="form-grid">
         <label>
-          <span>AI Check All Object Events <span class="info-tip" data-tip="Ask the model about every live object event, in the background while it is idle, and mark the ones where nothing it was asked about is really there. Reuses alert verification answers, never delays alerts and never overrides a user. Events from the last 24 hours are checked. Default: Off" title="Ask the model about every live object event, in the background while it is idle, and mark the ones where nothing it was asked about is really there. Reuses alert verification answers, never delays alerts and never overrides a user. Events from the last 24 hours are checked. Default: Off" tabindex="0" aria-label="Help: Ask the model about every live object event, in the background while it is idle, and mark the ones where nothing it was asked about is really there. Reuses alert verification answers, never delays alerts and never overrides a user. Events from the last 24 hours are checked. Default: Off"></span></span>
+          <span>AI Check All Object Events <span class="info-tip" role="img" data-tip="Ask the model about every live object event, in the background while it is idle, and mark the ones where nothing it was asked about is really there. Reuses alert verification answers, never delays alerts and never overrides a user. Events from the last 24 hours are checked. Default: Off" title="Ask the model about every live object event, in the background while it is idle, and mark the ones where nothing it was asked about is really there. Reuses alert verification answers, never delays alerts and never overrides a user. Events from the last 24 hours are checked. Default: Off" tabindex="0" aria-label="Help: Ask the model about every live object event, in the background while it is idle, and mark the ones where nothing it was asked about is really there. Reuses alert verification answers, never delays alerts and never overrides a user. Events from the last 24 hours are checked. Default: Off"></span></span>
           <select name="ai_check">
             <option value="false">Off</option>
             <option value="true">On</option>
           </select></label>
         <label>
-          <span>Purge False Positives <span class="info-tip" data-tip="Delete false-positive recordings and snapshots once they are older than Purge After. Runs with the periodic retention sweep. Uploaded clips are never purged. Default: Off" title="Delete false-positive recordings and snapshots once they are older than Purge After. Runs with the periodic retention sweep. Uploaded clips are never purged. Default: Off" tabindex="0" aria-label="Help: Delete false-positive recordings and snapshots once they are older than Purge After. Runs with the periodic retention sweep. Uploaded clips are never purged. Default: Off"></span></span>
+          <span>Purge False Positives <span class="info-tip" role="img" data-tip="Delete false-positive recordings and snapshots once they are older than Purge After. Runs with the periodic retention sweep. Uploaded clips are never purged. Default: Off" title="Delete false-positive recordings and snapshots once they are older than Purge After. Runs with the periodic retention sweep. Uploaded clips are never purged. Default: Off" tabindex="0" aria-label="Help: Delete false-positive recordings and snapshots once they are older than Purge After. Runs with the periodic retention sweep. Uploaded clips are never purged. Default: Off"></span></span>
           <select name="purge_enabled">
             <option value="false">Off</option>
             <option value="true">On</option>
           </select></label>
         <label>
-          <span>Purge After (hours) <span class="info-tip" data-tip="How long a false positive is kept before the purge deletes it, so you can review and un-mark it first. 1 to 720. Default: 24" title="How long a false positive is kept before the purge deletes it, so you can review and un-mark it first. 1 to 720. Default: 24" tabindex="0" aria-label="Help: How long a false positive is kept before the purge deletes it, so you can review and un-mark it first. 1 to 720. Default: 24"></span></span>
+          <span>Purge After (hours) <span class="info-tip" role="img" data-tip="How long a false positive is kept before the purge deletes it, so you can review and un-mark it first. 1 to 720. Default: 24" title="How long a false positive is kept before the purge deletes it, so you can review and un-mark it first. 1 to 720. Default: 24" tabindex="0" aria-label="Help: How long a false positive is kept before the purge deletes it, so you can review and un-mark it first. 1 to 720. Default: 24"></span></span>
           <input name="purge_after_hours" type="number" min="1" max="720" step="1" placeholder="24" /></label>
         <label>
-          <span>Purge AI-Marked <span class="info-tip" data-tip="Whether the purge deletes false positives the AI marked, or only those a user marked. Default: Yes" title="Whether the purge deletes false positives the AI marked, or only those a user marked. Default: Yes" tabindex="0" aria-label="Help: Whether the purge deletes false positives the AI marked, or only those a user marked. Default: Yes"></span></span>
+          <span>Purge AI-Marked <span class="info-tip" role="img" data-tip="Whether the purge deletes false positives the AI marked, or only those a user marked. Default: Yes" title="Whether the purge deletes false positives the AI marked, or only those a user marked. Default: Yes" tabindex="0" aria-label="Help: Whether the purge deletes false positives the AI marked, or only those a user marked. Default: Yes"></span></span>
           <select name="purge_include_ai">
             <option value="true">Yes, AI and User Marked</option>
             <option value="false">No, Only User Marked</option>
           </select></label>
         <label>
-          <span>Purge Viewer-Marked <span class="info-tip" data-tip="Whether the purge deletes false positives a viewer account marked, or only those an admin (or the AI) marked. Each mark shows who made it. Default: Yes" title="Whether the purge deletes false positives a viewer account marked, or only those an admin (or the AI) marked. Default: Yes" tabindex="0" aria-label="Help: Whether the purge deletes false positives a viewer account marked, or only those an admin (or the AI) marked. Default: Yes"></span></span>
+          <span>Purge Viewer-Marked <span class="info-tip" role="img" data-tip="Whether the purge deletes false positives a viewer account marked, or only those an admin (or the AI) marked. Each mark shows who made it. Default: Yes" title="Whether the purge deletes false positives a viewer account marked, or only those an admin (or the AI) marked. Default: Yes" tabindex="0" aria-label="Help: Whether the purge deletes false positives a viewer account marked, or only those an admin (or the AI) marked. Default: Yes"></span></span>
           <select name="purge_include_viewers">
             <option value="true">Yes, Viewer Marks Too</option>
             <option value="false">No, Only Admin Marked</option>
           </select></label>
         <fieldset class="ai-verification-cameras">
-          <legend>AI Check Cameras <span class="info-tip" data-tip="Cameras whose events the AI checks. None ticked = all cameras." title="Cameras whose events the AI checks. None ticked = all cameras." tabindex="0" aria-label="Help: Cameras whose events the AI checks. None ticked = all cameras."></span></legend>
+          <legend>AI Check Cameras <span class="info-tip" role="img" data-tip="Cameras whose events the AI checks. None ticked = all cameras." title="Cameras whose events the AI checks. None ticked = all cameras." tabindex="0" aria-label="Help: Cameras whose events the AI checks. None ticked = all cameras."></span></legend>
           <div id="fpCameras" class="ai-verification-camera-list"><span class="muted">Loading cameras…</span></div>
         </fieldset>
       </div>

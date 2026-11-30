@@ -1,11 +1,16 @@
 let cameras = [];
 let cameraProfilePresets = [];
 let pendingDeleteIndex = null;
+let draftCamera = null;
+let draftTrigger = null;
+let cameraWritePending = false;
 const cameraResolutions = {};
 const cameraFps = {};
 
 const messageEl = document.getElementById('cameraMessage');
+const filterHintEl = document.getElementById('cameraFilterHint');
 const gridEl = document.getElementById('cameraGrid');
+const addCameraButtons = ['addCameraBtn', 'addCameraEmptyBtn'].map((id) => document.getElementById(id));
 
 // Below 600px the table stacks into one card per camera (.stack-table); in
 // the narrow-tablet range it keeps its columns (its headers are the sort
@@ -35,6 +40,7 @@ if (gridEl) {
 }
 const emptyEl = document.getElementById('cameraEmpty');
 const deleteModal = document.getElementById('deleteModal');
+const deleteModalError = document.getElementById('deleteModalError');
 
 // Health + filter state
 const cameraHealth = {};
@@ -47,7 +53,8 @@ const filter = {
 
 function setMessage(text, isError = false) {
   messageEl.textContent = text;
-  messageEl.className = isError ? 'error' : 'muted';
+  messageEl.classList.toggle('error', isError);
+  messageEl.classList.toggle('muted', !isError);
   if (text) window.showToast?.(text, isError);
 }
 
@@ -102,7 +109,7 @@ function profileLinkSectionHtml(camera) {
 function ptzAutoTrackSectionHtml(camera, index) {
   var at = (camera.ptz && camera.ptz.auto_track) || {};
   var tip = function(text) {
-    return ' <span class="info-tip" data-tip="' + escapeHtml(text) + '" title="' + escapeHtml(text) + '" tabindex="0" aria-label="Help: ' + escapeHtml(text) + '"></span>';
+    return ' <span class="info-tip" role="img" data-tip="' + escapeHtml(text) + '" title="' + escapeHtml(text) + '" tabindex="0" aria-label="Help: ' + escapeHtml(text) + '"></span>';
   };
   var onOff = function(name, on) {
     return '<select name="' + name + '">' +
@@ -315,7 +322,10 @@ function buildEditFormHtml(camera, index) {
   const isRtsp = backend === 'rtsp';
   const rowId = 'edit-row-' + index;
   const formId = 'edit-form-' + index;
+  const isDraft = camera === draftCamera;
   const htmlAttr = (value) => escapeHtml(value == null ? '' : String(value));
+  const editTab = (key, icon, label) => `<button class="modal-tab" id="${formId}-tab-${key}" data-tab="${key}" type="button" role="tab" aria-controls="${formId}-panel-${key}"><span class="modal-tab-icon" aria-hidden="true">${icon}</span>${label}</button>`;
+  const editPanel = (key) => `<div class="modal-tab-panel" id="${formId}-panel-${key}" data-panel="${key}" role="tabpanel" aria-labelledby="${formId}-tab-${key}"${key === 'connection' ? '' : ' hidden'}>`;
   const runtimeActive = camera.profile_status?.active || camera.detection_profiles?.active || 'day';
   const runtimeSource = camera.detection_profiles?.source || 'manual';
   const runtimeSourceLabel = runtimeSource === 'solar' ? 'Solar' : runtimeSource === 'schedule' ? 'Scheduled' : runtimeSource === 'onvif' ? 'ONVIF' : 'Manual';
@@ -328,21 +338,21 @@ function buildEditFormHtml(camera, index) {
         : 'Manual profile selection is active.';
   return '<tr class="camera-edit-row" id="' + htmlAttr(rowId) + '"><td colspan="7"><div class="camera-edit-panel">' +
     '<div class="cam-edit-head">' +
-      '<span class="cam-edit-head-title">Editing <strong>' + escapeHtml(camera.name || camera.id || ('Camera ' + (index + 1))) + '</strong></span>' +
+      '<span class="cam-edit-head-title">' + (isDraft ? 'Add Camera' : 'Editing <strong>' + escapeHtml(camera.name || camera.id || ('Camera ' + (index + 1))) + '</strong>') + '</span>' +
       (camera.id ? '<span class="cam-edit-head-id">ID · ' + escapeHtml(camera.id) + '</span>' : '') +
       '<button type="button" class="secondary cam-edit-collapse-btn" data-index="' + htmlAttr(index) + '" title="Collapse camera settings" aria-label="Collapse camera settings">' + ICONS.chevronUp + '</button>' +
     '</div>' +
-    '<div class="modal-tabs" role="tablist">' +
-      '<button class="modal-tab active" data-tab="connection" data-form="' + htmlAttr(formId) + '" type="button" role="tab" aria-selected="true"><span class="modal-tab-icon" aria-hidden="true">🔌</span>Connection</button>' +
-      '<button class="modal-tab" data-tab="recording" data-form="' + htmlAttr(formId) + '" type="button" role="tab" aria-selected="false" tabindex="-1"><span class="modal-tab-icon" aria-hidden="true">🎬</span>Recording</button>' +
-      '<button class="modal-tab" data-tab="ptz" data-form="' + htmlAttr(formId) + '" type="button" role="tab" aria-selected="false" tabindex="-1"><span class="modal-tab-icon" aria-hidden="true">🎯</span>PTZ</button>' +
-      '<button class="modal-tab" data-tab="advanced" data-form="' + htmlAttr(formId) + '" type="button" role="tab" aria-selected="false" tabindex="-1"><span class="modal-tab-icon" aria-hidden="true">🛠️</span>Advanced</button>' +
+    '<div class="modal-tabs" role="tablist" aria-label="Camera settings">' +
+      editTab('connection', '🔌', 'Connection') +
+      editTab('recording', '🎬', 'Recording') +
+      editTab('ptz', '🎯', 'PTZ') +
+      editTab('advanced', '🛠️', 'Advanced') +
     '</div>' +
     '<form class="camera-edit-form modal-body" data-camera-index="' + htmlAttr(index) + '" id="' + htmlAttr(formId) + '" novalidate autocomplete="off">' +
       '<input type="hidden" name="camera_index" value="' + htmlAttr(index) + '" />' +
 
       // Connection tab
-      '<div class="modal-tab-panel" data-panel="connection">' +
+      editPanel('connection') +
         '<div class="cam-edit-section">' +
           '<h4 class="cam-edit-section-title">Status</h4>' +
           '<div class="form-grid">' +
@@ -399,7 +409,7 @@ function buildEditFormHtml(camera, index) {
       '</div>' +
 
       // Recording tab
-      '<div class="modal-tab-panel" data-panel="recording" hidden>' +
+      editPanel('recording') +
         '<div class="cam-edit-section">' +
           '<h4 class="cam-edit-section-title">Recording</h4>' +
           '<div class="form-grid">' +
@@ -415,7 +425,7 @@ function buildEditFormHtml(camera, index) {
       '</div>' +
 
       // PTZ tab
-      '<div class="modal-tab-panel" data-panel="ptz" hidden>' +
+      editPanel('ptz') +
         '<div class="cam-edit-section">' +
           '<h4 class="cam-edit-section-title">Control</h4>' +
           '<div class="form-grid">' +
@@ -430,22 +440,22 @@ function buildEditFormHtml(camera, index) {
         '<div class="cam-edit-section">' +
           '<h4 class="cam-edit-section-title">Connection</h4>' +
           '<div class="form-grid">' +
-            '<label class="full-width"><span>Protocol <span class="info-tip" data-tip="ONVIF uses standard PTZ over the camera&#39;s HTTP port. TCP PelcoD sends raw binary commands to the Command Port." title="ONVIF uses standard PTZ over the camera&#39;s HTTP port. TCP PelcoD sends raw binary commands to the Command Port." tabindex="0" aria-label="Help: ONVIF uses standard PTZ over the camera&#39;s HTTP port. TCP PelcoD sends raw binary commands to the Command Port."></span></span>' +
+            '<label class="full-width"><span>Protocol <span class="info-tip" role="img" data-tip="ONVIF uses standard PTZ over the camera&#39;s HTTP port. TCP PelcoD sends raw binary commands to the Command Port." title="ONVIF uses standard PTZ over the camera&#39;s HTTP port. TCP PelcoD sends raw binary commands to the Command Port." tabindex="0" aria-label="Help: ONVIF uses standard PTZ over the camera&#39;s HTTP port. TCP PelcoD sends raw binary commands to the Command Port."></span></span>' +
               '<select name="ptz_protocol">' +
                 '<option value="onvif"' + ((camera.ptz?.protocol || 'onvif') === 'onvif' ? ' selected' : '') + '>ONVIF (Recommended)</option>' +
                 '<option value="tcp_pelcod"' + (camera.ptz?.protocol === 'tcp_pelcod' ? ' selected' : '') + '>TCP PelcoD (Legacy Cameras)</option>' +
               '</select></label>' +
-            '<label><span>HTTP Port <span class="info-tip" data-tip="Camera web (ONVIF) port, usually 80 (ONVIF only)." title="Camera web (ONVIF) port, usually 80 (ONVIF only)." tabindex="0" aria-label="Help: Camera web (ONVIF) port, usually 80 (ONVIF only)."></span></span><input name="ptz_http_port" type="number" min="1" max="65535" placeholder="80" value="' + htmlAttr(camera.ptz?.http_port || 80) + '" /></label>' +
-            '<label><span>Command Port <span class="info-tip" data-tip="Port for TCP PelcoD only (default 6060)." title="Port for TCP PelcoD only (default 6060)." tabindex="0" aria-label="Help: Port for TCP PelcoD only (default 6060)."></span></span><input name="ptz_port" type="number" min="1" max="65535" placeholder="6060" value="' + htmlAttr(camera.ptz?.port || 6060) + '" /></label>' +
+            '<label><span>HTTP Port <span class="info-tip" role="img" data-tip="Camera web (ONVIF) port, usually 80 (ONVIF only)." title="Camera web (ONVIF) port, usually 80 (ONVIF only)." tabindex="0" aria-label="Help: Camera web (ONVIF) port, usually 80 (ONVIF only)."></span></span><input name="ptz_http_port" type="number" min="1" max="65535" placeholder="80" value="' + htmlAttr(camera.ptz?.http_port || 80) + '" /></label>' +
+            '<label><span>Command Port <span class="info-tip" role="img" data-tip="Port for TCP PelcoD only (default 6060)." title="Port for TCP PelcoD only (default 6060)." tabindex="0" aria-label="Help: Port for TCP PelcoD only (default 6060)."></span></span><input name="ptz_port" type="number" min="1" max="65535" placeholder="6060" value="' + htmlAttr(camera.ptz?.port || 6060) + '" /></label>' +
           '</div>' +
         '</div>' +
         '<div class="cam-edit-section">' +
           '<h4 class="cam-edit-section-title">Movement</h4>' +
           '<div class="form-grid">' +
-            '<label><span>PTZ Address <span class="info-tip" data-tip="PelcoD device address (default 1, TCP PelcoD only)." title="PelcoD device address (default 1, TCP PelcoD only)." tabindex="0" aria-label="Help: PelcoD device address (default 1, TCP PelcoD only)."></span></span><input name="ptz_address" type="number" min="1" max="255" placeholder="1" value="' + htmlAttr(camera.ptz?.address || 1) + '" /></label>' +
-            '<label><span>Speed <span class="info-tip" data-tip="Movement speed (1-8, default 5)." title="Movement speed (1-8, default 5)." tabindex="0" aria-label="Help: Movement speed (1-8, default 5)."></span></span><input name="ptz_speed" type="number" min="1" max="8" placeholder="5" value="' + htmlAttr(camera.ptz?.speed || 5) + '" /></label>' +
-            '<label class="full-width"><span>Step Duration (s) <span class="info-tip" data-tip="How long each press keeps the camera moving. Hold longer for continuous pan; short values act like fixed-step nudges (0.1-5 s, default 0.4)." title="How long each press keeps the camera moving. Hold longer for continuous pan; short values act like fixed-step nudges (0.1-5 s, default 0.4)." tabindex="0" aria-label="Help: How long each press keeps the camera moving. Hold longer for continuous pan; short values act like fixed-step nudges (0.1-5 s, default 0.4)."></span></span><input name="ptz_step_duration" type="number" min="0.1" max="5" step="0.1" placeholder="0.4" value="' + htmlAttr(camera.ptz?.step_duration != null ? Number(camera.ptz.step_duration).toFixed(2) : '') + '" /></label>' +
-            '<label class="full-width"><span>PTZ Motion Detection <span class="info-tip" data-tip="Spot camera movement this app did not make (the camera&#39;s own patrol, return to home, or another app) from the whole picture changing. While it moves, objects cannot be judged moving or still, so only objects set to Moving &amp; Still alert, and the motion background is re-learned once it stops. Moves made from this app are always handled. Automatic = on when PTZ is enabled here. Use On for a PTZ moved by another app, Off if large close subjects filling the view pause alerts." title="Spot camera movement this app did not make (the camera&#39;s own patrol, return to home, or another app) from the whole picture changing. While it moves, objects cannot be judged moving or still, so only objects set to Moving &amp; Still alert, and the motion background is re-learned once it stops. Moves made from this app are always handled. Automatic = on when PTZ is enabled here. Use On for a PTZ moved by another app, Off if large close subjects filling the view pause alerts." tabindex="0" aria-label="Help: Spot camera movement this app did not make (the camera&#39;s own patrol, return to home, or another app) from the whole picture changing. While it moves, objects cannot be judged moving or still, so only objects set to Moving &amp; Still alert, and the motion background is re-learned once it stops. Moves made from this app are always handled. Automatic = on when PTZ is enabled here. Use On for a PTZ moved by another app, Off if large close subjects filling the view pause alerts."></span></span><select name="ptz_motion_detection">' +
+            '<label><span>PTZ Address <span class="info-tip" role="img" data-tip="PelcoD device address (default 1, TCP PelcoD only)." title="PelcoD device address (default 1, TCP PelcoD only)." tabindex="0" aria-label="Help: PelcoD device address (default 1, TCP PelcoD only)."></span></span><input name="ptz_address" type="number" min="1" max="255" placeholder="1" value="' + htmlAttr(camera.ptz?.address || 1) + '" /></label>' +
+            '<label><span>Speed <span class="info-tip" role="img" data-tip="Movement speed (1-8, default 5)." title="Movement speed (1-8, default 5)." tabindex="0" aria-label="Help: Movement speed (1-8, default 5)."></span></span><input name="ptz_speed" type="number" min="1" max="8" placeholder="5" value="' + htmlAttr(camera.ptz?.speed || 5) + '" /></label>' +
+            '<label class="full-width"><span>Step Duration (s) <span class="info-tip" role="img" data-tip="How long each press keeps the camera moving. Hold longer for continuous pan; short values act like fixed-step nudges (0.1-5 s, default 0.4)." title="How long each press keeps the camera moving. Hold longer for continuous pan; short values act like fixed-step nudges (0.1-5 s, default 0.4)." tabindex="0" aria-label="Help: How long each press keeps the camera moving. Hold longer for continuous pan; short values act like fixed-step nudges (0.1-5 s, default 0.4)."></span></span><input name="ptz_step_duration" type="number" min="0.1" max="5" step="0.1" placeholder="0.4" value="' + htmlAttr(camera.ptz?.step_duration != null ? Number(camera.ptz.step_duration).toFixed(2) : '') + '" /></label>' +
+            '<label class="full-width"><span>PTZ Motion Detection <span class="info-tip" role="img" data-tip="Spot camera movement this app did not make (the camera&#39;s own patrol, return to home, or another app) from the whole picture changing. While it moves, objects cannot be judged moving or still, so only objects set to Moving &amp; Still alert, and the motion background is re-learned once it stops. Moves made from this app are always handled. Automatic = on when PTZ is enabled here. Use On for a PTZ moved by another app, Off if large close subjects filling the view pause alerts." title="Spot camera movement this app did not make (the camera&#39;s own patrol, return to home, or another app) from the whole picture changing. While it moves, objects cannot be judged moving or still, so only objects set to Moving &amp; Still alert, and the motion background is re-learned once it stops. Moves made from this app are always handled. Automatic = on when PTZ is enabled here. Use On for a PTZ moved by another app, Off if large close subjects filling the view pause alerts." tabindex="0" aria-label="Help: Spot camera movement this app did not make (the camera&#39;s own patrol, return to home, or another app) from the whole picture changing. While it moves, objects cannot be judged moving or still, so only objects set to Moving &amp; Still alert, and the motion background is re-learned once it stops. Moves made from this app are always handled. Automatic = on when PTZ is enabled here. Use On for a PTZ moved by another app, Off if large close subjects filling the view pause alerts."></span></span><select name="ptz_motion_detection">' +
               '<option value="auto"' + ((camera.detection?.ptz_motion_detection || 'auto') === 'auto' ? ' selected' : '') + '>Automatic (Follow PTZ)</option>' +
               '<option value="on"' + (camera.detection?.ptz_motion_detection === 'on' ? ' selected' : '') + '>On</option>' +
               '<option value="off"' + (camera.detection?.ptz_motion_detection === 'off' ? ' selected' : '') + '>Off</option>' +
@@ -457,7 +467,7 @@ function buildEditFormHtml(camera, index) {
       '</div>' +
 
       // Advanced tab
-      '<div class="modal-tab-panel" data-panel="advanced" hidden>' +
+      editPanel('advanced') +
         '<div class="cam-edit-section">' +
           '<h4 class="cam-edit-section-title">Detection Profile</h4>' +
           '<div class="form-grid">' +
@@ -488,8 +498,8 @@ function buildEditFormHtml(camera, index) {
         '<div class="cam-edit-section">' +
           '<h4 class="cam-edit-section-title">Stream</h4>' +
           '<div class="form-grid">' +
-            '<label><span>FPS <span class="info-tip" data-tip="Leave empty to auto-detect from the stream. Enter a value only if the detected FPS is wrong." title="Leave empty to auto-detect from the stream. Enter a value only if the detected FPS is wrong." tabindex="0" aria-label="Help: Leave empty to auto-detect from the stream. Enter a value only if the detected FPS is wrong."></span></span><input name="fps" type="number" min="1" max="120" placeholder="Automatic" value="' + htmlAttr(camera.fps != null ? camera.fps : '') + '" /></label>' +
-            '<label><span>Frame Buffer Drains <span class="info-tip" data-tip="Stale frames to discard before reading the latest. Lower = faster response, higher = more stable. Leave empty for automatic (FPS/4)." title="Stale frames to discard before reading the latest. Lower = faster response, higher = more stable. Leave empty for automatic (FPS/4)." tabindex="0" aria-label="Help: Stale frames to discard before reading the latest. Lower = faster response, higher = more stable. Leave empty for automatic (FPS/4)."></span></span><input name="stale_frame_grabs" type="number" min="0" max="20" placeholder="Automatic" value="' + htmlAttr(camera.stale_frame_grabs != null ? camera.stale_frame_grabs : '') + '" /></label>' +
+            '<label><span>FPS <span class="info-tip" role="img" data-tip="Leave empty to auto-detect from the stream. Enter a value only if the detected FPS is wrong." title="Leave empty to auto-detect from the stream. Enter a value only if the detected FPS is wrong." tabindex="0" aria-label="Help: Leave empty to auto-detect from the stream. Enter a value only if the detected FPS is wrong."></span></span><input name="fps" type="number" min="1" max="120" placeholder="Automatic" value="' + htmlAttr(camera.fps != null ? camera.fps : '') + '" /></label>' +
+            '<label><span>Frame Buffer Drains <span class="info-tip" role="img" data-tip="Stale frames to discard before reading the latest. Lower = faster response, higher = more stable. Leave empty for automatic (FPS/4)." title="Stale frames to discard before reading the latest. Lower = faster response, higher = more stable. Leave empty for automatic (FPS/4)." tabindex="0" aria-label="Help: Stale frames to discard before reading the latest. Lower = faster response, higher = more stable. Leave empty for automatic (FPS/4)."></span></span><input name="stale_frame_grabs" type="number" min="0" max="20" placeholder="Automatic" value="' + htmlAttr(camera.stale_frame_grabs != null ? camera.stale_frame_grabs : '') + '" /></label>' +
           '</div>' +
           '<p class="form-help muted">Frame-buffer drains is a hint passed to the stream decoder. Leave FPS empty to auto-detect it from the stream; override it only if the detected value is wrong.</p>' +
         '</div>' +
@@ -506,14 +516,28 @@ function buildEditFormHtml(camera, index) {
 // ─── Inline edit management ───────────────────────────────────────────────────
 
 function closeAllEditForms() {
-  if (openCameraEditIndex === null) return;
+  if (cameraWritePending || openCameraEditIndex === null) return;
+  const index = openCameraEditIndex;
+  const trigger = draftTrigger;
+  draftCamera = null;
+  draftTrigger = null;
   openCameraEditIndex = null;
   renderGrid();
+  const editButton = gridEl.querySelector(`.cam-edit-btn[data-index="${index}"]`);
+  (trigger?.getClientRects().length ? trigger : editButton || document.getElementById('addCameraBtn'))?.focus();
 }
 
-function toggleEditForm(camera, index) {
-  openCameraEditIndex = openCameraEditIndex === index ? null : index;
+function toggleEditForm(index) {
+  if (cameraWritePending) return;
+  if (openCameraEditIndex === index) {
+    closeAllEditForms();
+    return;
+  }
+  draftCamera = null;
+  draftTrigger = null;
+  openCameraEditIndex = index;
   renderGrid();
+  gridEl.querySelector('.camera-edit-row [role="tab"][aria-selected="true"]')?.focus();
 }
 
 function wireEditFormHandlers(index) {
@@ -523,20 +547,7 @@ function wireEditFormHandlers(index) {
   var panel = form.closest('.camera-edit-panel');
   if (!panel) return;
 
-  // Tab switching - tabs are siblings of the form, so query from the panel
-  panel.querySelectorAll('.modal-tab').forEach(function(tab) {
-    tab.addEventListener('click', function() {
-      var tabName = tab.dataset.tab;
-      panel.querySelectorAll('.modal-tab').forEach(function(t) {
-        var active = t.dataset.tab === tabName;
-        t.classList.toggle('active', active);
-        t.setAttribute('aria-selected', String(active));
-      });
-      form.querySelectorAll('.modal-tab-panel').forEach(function(panelEl) {
-        panelEl.hidden = panelEl.dataset.panel !== tabName;
-      });
-    });
-  });
+  window.bindDaygleTabs(panel.querySelector('.modal-tabs'), form)?.activate('connection');
 
   var collapseButton = panel.querySelector('.cam-edit-collapse-btn');
   if (collapseButton) collapseButton.addEventListener('click', closeAllEditForms);
@@ -595,34 +606,37 @@ function wireEditFormHandlers(index) {
   // Form submit
   form.addEventListener('submit', async function(e) {
     e.preventDefault();
-    var data = collectFormData(form);
-    var camerasBefore = cameras.slice();
-    var editTargetBefore = cameras[index];
-
-    if (index >= cameras.length) {
-      // New camera
-      cameras.push(data);
+    if (cameraWritePending) return;
+    const data = collectFormData(form);
+    const next = cameras.slice();
+    const isDraft = draftCamera !== null;
+    if (isDraft) {
+      next.push(data);
     } else {
-      cameras[index] = {
+      next[index] = {
         ...cameras[index],
         ...data,
         detection: { ...(cameras[index].detection || {}), ...data.detection },
       };
     }
 
+    cameraWritePending = true;
+    const save = form.querySelector('.cam-edit-save-btn');
+    save.disabled = true;
+    let saved = false;
     try {
-      var result = await api('/api/cameras', { method: 'PUT', body: JSON.stringify({ cameras: cameras }) });
-      cameras = result.cameras || cameras;
-      renderGrid();
-      setMessage(index >= camerasBefore.length ? 'Camera added.' : 'Camera updated.');
+      const result = await api('/api/cameras', { method: 'PUT', body: JSON.stringify({ cameras: next }) });
+      cameras = result.cameras || next;
+      saved = true;
+      setMessage(isDraft ? 'Camera added.' : 'Camera updated.');
     } catch (err) {
       if (window.daygleAuth?.redirecting) return;
-      if (index >= camerasBefore.length) {
-        cameras.splice(0, cameras.length, ...camerasBefore);
-      } else {
-        cameras.splice(index, 1, editTargetBefore);
-      }
       setMessage(err.message, true);
+    } finally {
+      cameraWritePending = false;
+      save.disabled = false;
+      if (saved) closeAllEditForms();
+      else if (document.activeElement === document.body) save.focus();
     }
   });
 
@@ -692,7 +706,7 @@ function collectFormData(form) {
     night_start: getName('profile_night_start') || '19:00',
   };
   return {
-    id: getName('id') || ('camera-' + (cameras.length + 1)),
+    id: getName('id') || draftCamera?.id || cameras[cameraIndex]?.id,
     name: getName('name'),
     enabled: getVal('enabled') !== 'false',
     backend: backend,
@@ -809,7 +823,8 @@ function renderCameraRow(camera, index) {
   rowHtml += '<div class="cell-actions">' +
     '<button class="secondary activity-item-action activity-item-action-icon activity-item-action-power cam-toggle-btn' + (isEnabled ? ' is-enabled' : ' is-disabled') + '" data-index="' + index + '" type="button" title="' + (isEnabled ? 'Disable camera' : 'Enable camera') + '" aria-label="' + (isEnabled ? 'Disable ' : 'Enable ') + name + '">' + ICONS.power + '</button>' +
     '<button class="secondary activity-item-action activity-item-action-icon activity-item-action-delete cam-remove-btn" data-index="' + index + '" type="button" title="Remove camera" aria-label="Remove ' + name + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>' +
-    '<button class="secondary activity-item-action activity-item-action-icon activity-item-action-edit cam-edit-btn" data-index="' + index + '" type="button" title="Edit camera" aria-label="Edit ' + name + '">' + ICONS.edit + '</button>' +
+    '<button class="secondary activity-item-action activity-item-action-icon activity-item-action-edit cam-edit-btn" data-index="' + index + '" type="button" title="Edit camera" aria-label="Edit ' + name + '" aria-expanded="' + (index === openCameraEditIndex) + '"' +
+    (index === openCameraEditIndex ? ' aria-controls="edit-row-' + index + '"' : '') + '>' + ICONS.edit + '</button>' +
     '</div>';
   rowHtml += '</td>';
   rowHtml += '</tr>';
@@ -881,6 +896,7 @@ function bindCameraSortHeaders() {
         cameraSortState = { key, dir: 'asc' };
       }
       renderGrid();
+      gridEl.querySelector(`[data-sort-key="${key}"]`)?.focus();
     });
   });
 }
@@ -911,22 +927,23 @@ function updateFilterHint(filteredCount) {
   if (vals.backend === 'onvif') parts.push('using ONVIF');
   else if (vals.backend === 'rtsp') parts.push('using RTSP');
   if (!parts.length) {
-    messageEl.textContent = cameras.length ? ('Showing all ' + cameras.length + ' cameras.') : '';
+    filterHintEl.textContent = cameras.length ? ('Showing all ' + cameras.length + ' cameras.') : '';
     return;
   }
-  messageEl.textContent = 'Showing ' + filteredCount + ' of ' + cameras.length + ' cameras ' + parts.join(' and ') + '.';
+  filterHintEl.textContent = 'Showing ' + filteredCount + ' of ' + cameras.length + ' cameras ' + parts.join(' and ') + '.';
 }
 
 function renderGrid() {
   var filtered = applyFilter(cameras);
-  if (cameras.length === 0) {
+  const editRow = openCameraEditIndex === null ? null : document.getElementById(`edit-row-${openCameraEditIndex}`);
+  if (cameras.length === 0 && !draftCamera) {
     gridEl.innerHTML = '';
     emptyEl.hidden = false;
     updateFilterHint(0);
     return;
   }
   emptyEl.hidden = true;
-  if (filtered.length === 0) {
+  if (filtered.length === 0 && openCameraEditIndex === null) {
     gridEl.innerHTML = '<div class="camera-empty-state"><div class="camera-empty-icon" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div><h2>No Cameras Match These Filters</h2><p class="muted">Try clearing the search or selecting a different backend.</p></div>';
     updateFilterHint(0);
     return;
@@ -944,6 +961,8 @@ function renderGrid() {
       ? row + buildEditFormHtml(cam, realIndex)
       : row;
   }).join('');
+  const edited = draftCamera || cameras[openCameraEditIndex];
+  if (edited && !filtered.includes(edited)) rowsHtml += buildEditFormHtml(edited, openCameraEditIndex);
   var tableHtml = '<div class="cameras-table-wrap"><table class="cameras-table stack-table"><thead><tr>' +
     renderCameraSortHeader('Camera', 'camera') +
     renderCameraSortHeader('Connection', 'connection') +
@@ -955,37 +974,51 @@ function renderGrid() {
     '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
   gridEl.innerHTML = tableHtml;
   updateFilterHint(filtered.length);
-  if (openCameraEditIndex !== null) wireEditFormHandlers(openCameraEditIndex);
+  if (openCameraEditIndex !== null) {
+    const nextEditRow = document.getElementById(`edit-row-${openCameraEditIndex}`);
+    if (editRow && nextEditRow) nextEditRow.replaceWith(editRow);
+    else wireEditFormHandlers(openCameraEditIndex);
+  }
 
   gridEl.querySelectorAll('.cam-edit-btn').forEach(function(btn) {
+    btn.disabled = draftCamera !== null;
     btn.addEventListener('click', function() {
       var idx = Number(btn.dataset.index);
-      toggleEditForm(cameras[idx], idx);
+      toggleEditForm(idx);
     });
   });
   gridEl.querySelectorAll('.cam-toggle-btn').forEach(function(btn) {
+    btn.disabled = openCameraEditIndex !== null;
     btn.addEventListener('click', async function() {
       var idx = Number(btn.dataset.index);
-      if (!cameras[idx]) return;
-      var camerasBefore = cameras.slice();
-      var newEnabled = cameras[idx].enabled !== false ? false : true;
+      if (cameraWritePending || openCameraEditIndex !== null || !cameras[idx]) return;
+      var newEnabled = cameras[idx].enabled === false;
       var next = cameras.map(function(c, i) {
         if (i !== idx) return c;
         return { ...c, enabled: newEnabled };
       });
+      cameraWritePending = true;
+      btn.disabled = true;
       try {
         var result = await api('/api/cameras', { method: 'PUT', body: JSON.stringify({ cameras: next }) });
         cameras = result.cameras || next;
         renderGrid();
+        if (document.activeElement === document.body) {
+          gridEl.querySelector(`.cam-toggle-btn[data-index="${idx}"]`)?.focus();
+        }
         setMessage(newEnabled ? 'Camera enabled.' : 'Camera disabled.');
       } catch (err) {
-        cameras.splice(0, cameras.length, ...camerasBefore);
         if (window.daygleAuth?.redirecting) return;
         setMessage(err.message, true);
+      } finally {
+        cameraWritePending = false;
+        btn.disabled = false;
+        if (document.activeElement === document.body) btn.focus();
       }
     });
   });
   gridEl.querySelectorAll('.cam-remove-btn').forEach(function(btn) {
+    btn.disabled = openCameraEditIndex !== null;
     btn.addEventListener('click', function() { openDeleteModal(Number(btn.dataset.index)); });
   });
   bindCameraSortHeaders();
@@ -995,50 +1028,56 @@ function renderGrid() {
 
 // ─── Delete modal ─────────────────────────────────────────────────────────────
 
-function openModal(el) {
-  el.hidden = false;
-  document.body.classList.add('modal-open');
-  el.focus?.();
-}
-
-function closeModal(el) {
-  el.hidden = true;
-  document.body.classList.remove('modal-open');
-}
-
 function openDeleteModal(index) {
+  if (cameraWritePending || openCameraEditIndex !== null) return;
   pendingDeleteIndex = index;
   var camera = cameras[index];
   var name = camera?.name || camera?.id || ('Camera ' + (index + 1));
+  deleteModalError.textContent = '';
   document.getElementById('deleteModalBody').textContent = 'Remove "' + name + '" from your configuration? Existing recordings are kept.';
-  openModal(deleteModal);
+  deleteModal.showModal();
+  document.body.classList.add('modal-open');
 }
 
-document.getElementById('deleteConfirmBtn').addEventListener('click', async function() {
-  if (pendingDeleteIndex === null) return;
+const deleteConfirmBtn = document.getElementById('deleteConfirmBtn');
+deleteConfirmBtn.addEventListener('click', async function() {
+  if (cameraWritePending || pendingDeleteIndex === null) return;
   var originalIndex = pendingDeleteIndex;
   var camerasBefore = cameras.slice();
   var payloadCameras = camerasBefore.slice(0, originalIndex).concat(camerasBefore.slice(originalIndex + 1));
+  cameraWritePending = true;
+  deleteConfirmBtn.disabled = true;
   try {
     var result = await api('/api/cameras', { method: 'PUT', body: JSON.stringify({ cameras: payloadCameras }) });
     cameras = result.cameras || payloadCameras;
+    deleteModal.close();
     renderGrid();
+    document.getElementById('addCameraBtn')?.focus();
     setMessage('Camera removed.');
   } catch (err) {
     if (window.daygleAuth?.redirecting) return;
-    setMessage(err.message, true);
+    deleteModalError.textContent = err.message;
+  } finally {
+    cameraWritePending = false;
+    deleteConfirmBtn.disabled = false;
   }
-  closeModal(deleteModal);
-  pendingDeleteIndex = null;
 });
 
 // ─── Add camera ───────────────────────────────────────────────────────────────
 
-function addNewCamera() {
-  var newCam = { id: ('camera-' + (cameras.length + 1)), name: ('Camera ' + (cameras.length + 1)), enabled: true, backend: 'onvif', port: 554, path: '', recording: { continuous: false }, detection: {}, ptz: { enabled: false, protocol: 'onvif', http_port: 80, port: 6060, address: 1, speed: 5, step_duration: 0.4 } };
-  cameras.push(newCam);
+function addNewCamera(event) {
+  if (cameraWritePending || openCameraEditIndex !== null) {
+    gridEl.querySelector('.camera-edit-row [role="tab"][aria-selected="true"]')?.focus();
+    return;
+  }
+  const usedIds = new Set(cameras.map((camera) => camera.id));
+  let number = cameras.length + 1;
+  while (usedIds.has(`camera-${number}`)) number += 1;
+  draftCamera = { id: `camera-${number}`, name: `Camera ${number}`, enabled: true, backend: 'onvif', port: 554, path: '', recording: { continuous: false }, detection: {}, ptz: { enabled: false, protocol: 'onvif', http_port: 80, port: 6060, address: 1, speed: 5, step_duration: 0.4 } };
+  draftTrigger = event.currentTarget;
+  openCameraEditIndex = cameras.length;
   renderGrid();
-  toggleEditForm(newCam, cameras.length - 1);
+  gridEl.querySelector('.camera-edit-row [role="tab"][aria-selected="true"]')?.focus();
 }
 
 // ─── Detected resolution ─────────────────────────────────────────────────────
@@ -1065,27 +1104,29 @@ async function fetchCameraResolutions() {
   }));
 
   // Don't clobber an open inline edit form while the user is editing.
-  if (document.querySelector('.camera-edit-row')) return;
+  if (openCameraEditIndex !== null || deleteModal.open || gridEl.contains(document.activeElement)) return;
 
   renderGrid();
 }
 
-document.getElementById('addCameraBtn').addEventListener('click', addNewCamera);
-document.getElementById('addCameraEmptyBtn').addEventListener('click', addNewCamera);
+addCameraButtons.forEach((button) => button.addEventListener('click', addNewCamera));
 
 // ─── Delete modal close ───────────────────────────────────────────────────────
 
-document.getElementById('deleteModalCloseBtn').addEventListener('click', function() { closeModal(deleteModal); });
-document.getElementById('deleteCancelBtn').addEventListener('click', function() { closeModal(deleteModal); });
-
-deleteModal.addEventListener('click', function(e) { if (e.target === deleteModal) closeModal(deleteModal); });
+function cancelDelete() {
+  if (!cameraWritePending) deleteModal.close();
+}
+document.getElementById('deleteModalCloseBtn').addEventListener('click', cancelDelete);
+document.getElementById('deleteCancelBtn').addEventListener('click', cancelDelete);
+deleteModal.addEventListener('click', (event) => { if (event.target === deleteModal) cancelDelete(); });
+deleteModal.addEventListener('cancel', (event) => { if (cameraWritePending) event.preventDefault(); });
+deleteModal.addEventListener('close', () => {
+  document.body.classList.remove('modal-open');
+  pendingDeleteIndex = null;
+});
 
 document.addEventListener('keydown', function(e) {
-  if (e.key === 'Escape') {
-    var openEdits = gridEl.querySelector('.camera-edit-row');
-    if (openEdits) { closeAllEditForms(); return; }
-    if (!deleteModal.hidden) closeModal(deleteModal);
-  }
+  if (e.key === 'Escape' && !e.defaultPrevented && !deleteModal.open) closeAllEditForms();
 });
 
 // ─── Filter handlers ──────────────────────────────────────────────────────────
@@ -1111,6 +1152,7 @@ async function loadCameras() {
   var settings = await api('/api/config');
   cameras = settings.cameras || (settings.camera ? [settings.camera] : []);
   cameraProfilePresets = settings.profile_presets || [];
+  addCameraButtons.forEach((button) => { button.disabled = false; });
   // Clear stale entries so removed cameras don't linger.
   Object.keys(cameraResolutions).forEach(function(key) { delete cameraResolutions[key]; });
   Object.keys(cameraFps).forEach(function(key) { delete cameraFps[key]; });
@@ -1126,7 +1168,7 @@ async function updateHealthStats() {
       cameraHealth[cameraId] = data.cameras[cameraId];
     });
     // Keep an open inline editor intact during the periodic health refresh.
-    if (!document.querySelector('.camera-edit-row')) renderGrid();
+    if (openCameraEditIndex === null && !deleteModal.open && !gridEl.contains(document.activeElement)) renderGrid();
   } catch (_err) {
     // silently ignore
   }

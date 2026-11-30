@@ -31,7 +31,7 @@
           <p class="settings-section-subtitle">Review connection details, stream profiles, and runtime status. Search or filter your cameras, click a column header to sort, toggle them on or off, or click Edit to expand camera settings inline.</p>
         </div>
         <div class="button-row cameras-toolbar-actions">
-          <button id="addCameraBtn" type="button">
+          <button id="addCameraBtn" type="button" disabled>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             Add Camera
           </button>
@@ -40,10 +40,10 @@
 
       <form id="camerasFilterForm" class="form-grid cameras-filter-grid" onsubmit="return false;">
         <label>
-          <span>Search <span class="info-tip" data-tip="Type to filter by camera name or ID. Default: show all" title="Type to filter by camera name or ID. Default: show all" tabindex="0" aria-label="Help: Type to filter by camera name or ID. Default: show all"></span></span>
+          <span>Search <span class="info-tip" role="img" data-tip="Type to filter by camera name or ID. Default: show all" title="Type to filter by camera name or ID. Default: show all" tabindex="0" aria-label="Help: Type to filter by camera name or ID. Default: show all"></span></span>
           <input id="cameraFilter" placeholder="Filter by name or ID" aria-label="Filter cameras" /></label>
         <label>
-          <span>Backend <span class="info-tip" data-tip="Limit by connection type. Default: every backend" title="Limit by connection type. Default: every backend" tabindex="0" aria-label="Help: Limit by connection type. Default: every backend"></span></span>
+          <span>Backend <span class="info-tip" role="img" data-tip="Limit by connection type. Default: every backend" title="Limit by connection type. Default: every backend" tabindex="0" aria-label="Help: Limit by connection type. Default: every backend"></span></span>
           <select id="cameraBackendFilter" aria-label="Filter by backend">
             <option value="">All Backends</option>
             <option value="onvif">ONVIF / RTSP Automatic</option>
@@ -57,7 +57,8 @@
         </label>
       </form>
 
-      <p id="cameraMessage" class="muted cameras-list-status" aria-live="polite"></p>
+      <p id="cameraFilterHint" class="muted cameras-list-status"></p>
+      <p id="cameraMessage" class="muted cameras-list-status"></p>
 
       <p class="cameras-scroll-hint" hidden>Scroll the table sideways to see connection, video, status and PTZ.</p>
       <div id="cameraGrid"></div>
@@ -67,29 +68,30 @@
         </div>
         <h2>No Cameras Yet</h2>
         <p class="muted">Add your first camera to start monitoring.</p>
-        <button id="addCameraEmptyBtn" type="button">Add Camera</button>
+        <button id="addCameraEmptyBtn" type="button" disabled>Add Camera</button>
       </div>
     </section>
   </main>
 
   <!-- Delete confirmation modal -->
-  <div id="deleteModal" class="modal-backdrop" hidden aria-modal="true" role="dialog">
+  <dialog id="deleteModal" class="camera-remove-dialog" aria-labelledby="deleteModalTitle" aria-describedby="deleteModalBody">
     <div class="modal-panel modal-panel-sm">
       <div class="modal-header">
-        <h2>Remove Camera?</h2>
+        <h2 id="deleteModalTitle">Remove Camera?</h2>
         <button class="modal-close" id="deleteModalCloseBtn" type="button" aria-label="Close">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="modal-body">
         <p class="muted" id="deleteModalBody">This will remove the camera from your configuration. Existing recordings are not deleted.</p>
+        <p class="error" id="deleteModalError" role="alert"></p>
       </div>
       <div class="modal-footer">
-        <button class="secondary" id="deleteCancelBtn" type="button">Cancel</button>
+        <button class="secondary" id="deleteCancelBtn" type="button" autofocus>Cancel</button>
         <button class="btn-danger" id="deleteConfirmBtn" type="button">Remove Camera</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <style>
     .camera-edit-panel .camera-edit-form {

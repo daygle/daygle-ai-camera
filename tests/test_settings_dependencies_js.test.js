@@ -45,7 +45,7 @@ test('face detection mode has a single Moving & Still choice', () => {
 
 test('PTZ Motion Detection lives on the PTZ tab with an explanation', () => {
   const source = read('cameras.js');
-  const ptzPanel = source.slice(source.indexOf('data-panel="ptz"'), source.indexOf('ptzAutoTrackSectionHtml(camera, index) +'));
+  const ptzPanel = source.slice(source.indexOf("editPanel('ptz')"), source.indexOf('ptzAutoTrackSectionHtml(camera, index) +'));
   assert.match(ptzPanel, /name="ptz_motion_detection"/);
   assert.match(ptzPanel, /PTZ Motion Detection <span class="info-tip"/);
 });

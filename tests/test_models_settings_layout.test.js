@@ -41,9 +41,9 @@ test('the master toggle is named for what it controls', () => {
   assert.doesNotMatch(html, /<span>AI Enabled/);
 });
 
-test('the face model is dimmed, not disabled, while face detection is off', () => {
+test('the face model uses the shared inactive-field explanation while face detection is off', () => {
   assert.match(html, /<label id="faceModelField">/);
-  assert.match(source, /field\.classList\.toggle\('is-inactive', toggle\.value !== 'true'\)/);
+  assert.match(source, /setFieldInactive\(field, toggle\.value !== 'true', 'Used when Face Detection is enabled\.'\)/);
   assert.match(source, /elements\['face_enabled'\]\?\.addEventListener\('change', syncFaceModelField\)/);
   // A disabled select would drop face_model_path out of the saved FormData.
   assert.doesNotMatch(source, /faceModelSelect[^\n]*\.disabled = /);
