@@ -389,5 +389,73 @@ test('labels sharing a corner do not cover each other', () => {
     { label: 'cat', box: { x: 0.43, y: 0.22, width: 0.1, height: 0.15 } },
     { label: 'person', box: { x: 0.43, y: 0.2, width: 0.18, height: 0.6 } },
   ], 800, 450);
-  assert.deepEqual(order.map((d) => d.label), ['person', 'cat']);
+  assert.deepEqual(Array.from(order, (entry) => entry.detection.label), ['person', 'cat']);
+  // Each entry carries the box normalized once, for the draw loop to reuse.
+  assert.equal(order[0].box.width, 0.18);
+});
+
+
+test('labelOrder drops detections whose box cannot be normalized', () => {
+  const order = sandbox.labelOrder([
+    { label: 'cat', box: { x: 0.1, y: 0.1, width: 0, height: 0.2 } },
+    { label: 'dog', box: { x: 'junk', y: 0.1, width: 0.2, height: 0.2 } },
+    { label: 'person', box: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } },
+  ], 800, 450);
+  assert.deepEqual(Array.from(order, (entry) => entry.detection.label), ['person']);
+});
+
+
+test('standalone draw falls back to the canvas size before the reference size', () => {
+  const canvas = { clientWidth: 400, clientHeight: 200 };
+  const ref = { clientWidth: 800, clientHeight: 450 };
+  const dims = sandbox._readElementDims(canvas, ref);
+  assert.equal(dims.cssWidth, 400);
+  assert.equal(dims.cssHeight, 200);
+  assert.equal(sandbox._readElementDims({ clientWidth: 0, clientHeight: 0 }, ref).cssWidth, 800);
+});
+
+
+function recordingContext() {
+  const calls = [];
+  const ctx = {
+    calls,
+    setTransform() {},
+    strokeRect(...args) { calls.push(['strokeRect', ...args]); },
+    fillRect(...args) { calls.push(['fillRect', ...args]); },
+    fillText(...args) { calls.push(['fillText', ...args]); },
+    measureText: (text) => ({ width: String(text).length * 6 }),
+  };
+  return ctx;
+}
+
+
+test('label pills stay on the canvas for a box at the right edge', () => {
+  const ctx = recordingContext();
+  const canvas = { clientWidth: 400, clientHeight: 300, width: 400, height: 300, getContext: () => ctx };
+  const ref = { clientWidth: 400, clientHeight: 300, naturalWidth: 400, naturalHeight: 300 };
+  sandbox.drawDetectionBoxesOnCanvas(canvas, [{
+    label: 'person', confidence: 0.9, motion_state: 'moving', track_id: 7,
+    box: { x: 0.95, y: 0.5, width: 0.05, height: 0.3 },
+  }], ref);
+  const fills = ctx.calls.filter((call) => call[0] === 'fillRect');
+  assert.equal(fills.length, 3);
+  const [, firstX] = fills[0];
+  const [, lastX, , lastWidth] = fills[fills.length - 1];
+  assert.ok(firstX >= 0);
+  assert.ok(lastX + lastWidth <= 400, `pill group ends at ${lastX + lastWidth}`);
+  // The box itself is still drawn where the object is.
+  const stroke = ctx.calls.find((call) => call[0] === 'strokeRect');
+  assert.equal(stroke[1], 380);
+});
+
+
+test('label pills start at the box when there is room', () => {
+  const ctx = recordingContext();
+  const canvas = { clientWidth: 400, clientHeight: 300, width: 400, height: 300, getContext: () => ctx };
+  const ref = { clientWidth: 400, clientHeight: 300, naturalWidth: 400, naturalHeight: 300 };
+  sandbox.drawDetectionBoxesOnCanvas(canvas, [{
+    label: 'person', confidence: 0.9, box: { x: 0.25, y: 0.5, width: 0.2, height: 0.3 },
+  }], ref);
+  const fill = ctx.calls.find((call) => call[0] === 'fillRect');
+  assert.equal(fill[1], 100);
 });

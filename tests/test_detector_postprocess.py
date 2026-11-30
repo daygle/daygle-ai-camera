@@ -1127,3 +1127,63 @@ def test_nms_drops_a_small_part_poking_out_of_a_side():
     assert sorted(non_max_suppression(beside, np.array([0.85, 0.8]), np.array([0, 0]), 0.45)) == [0, 1]
     child = np.array([[345, 88, 490, 360], [430, 230, 520, 360]], dtype=np.float32)
     assert sorted(non_max_suppression(child, np.array([0.85, 0.8]), np.array([0, 0]), 0.45)) == [0, 1]
+
+
+def test_grid_postprocess_drops_non_finite_rows_that_pass_confidence():
+    """The finite check now runs after thresholding; a confident row with a
+    NaN coordinate must still be rejected and a clean row kept."""
+    det = _detector(nms_free=False)
+    out = _grid_output(320, 320, 100, 200, 0, 0.9, extra=(100, 300, 50, 50, 2, 0.8))
+    out[0, 2, 1] = np.nan  # second (confident) candidate has a NaN width
+    out[0, 10, 5] = np.inf  # a non-confident row with junk stays irrelevant
+    result = det._postprocess(out, SCALE, PAD_X, PAD_Y, OW, OH, 0.45)
+    assert [d['label'] for d in result] == ['person']
+
+
+def test_grid_postprocess_ignores_nan_scores():
+    det = _detector(nms_free=False)
+    out = _grid_output(320, 320, 100, 200, 0, 0.9)
+    out[0, 4:, 1] = np.nan
+    out[0, 0:4, 1] = (100, 300, 50, 50)
+    result = det._postprocess(out, SCALE, PAD_X, PAD_Y, OW, OH, 0.45)
+    assert len(result) == 1
+
+
+def test_factory_setting_helpers_fall_back_on_malformed_values():
+    from app.detector import _float_setting, _optional_int_setting
+
+    assert _float_setting({'confidence': None}, 'confidence', 0.45) == 0.45
+    assert _float_setting({'confidence': ''}, 'confidence', 0.45) == 0.45
+    assert _float_setting({'confidence': 'junk'}, 'confidence', 0.45) == 0.45
+    assert _float_setting({'confidence': '0.3'}, 'confidence', 0.45) == 0.3
+    assert _float_setting({}, 'confidence', 0.5) == 0.5
+    assert _optional_int_setting({'n': '4'}, 'n') == 4
+    assert _optional_int_setting({'n': 'x'}, 'n') is None
+    assert _optional_int_setting({}, 'n') is None
+
+
+def test_create_detector_tolerates_null_thresholds():
+    from app.detector import create_detector
+
+    det = create_detector({
+        'model_path': '/does-not-exist.onnx',
+        'confidence': None,
+        'iou_threshold': None,
+    })
+    assert det.confidence == 0.45
+    assert det.iou_threshold == 0.45
+    assert not det.available
+
+
+def test_create_face_detector_reads_face_enabled_like_other_bool_settings(tmp_path):
+    from app.detector import create_face_detector
+
+    model = tmp_path / 'face.onnx'
+    model.write_bytes(b'not a real model')
+    base = {'face_model_path': str(model), 'face_confidence': 'junk', 'confidence': 0.3}
+    assert create_face_detector({**base, 'face_enabled': 'off'}) is None
+    for enabled in (True, 'true', 'on', 'enabled'):
+        det = create_face_detector({**base, 'face_enabled': enabled})
+        assert det is not None
+        # A malformed face threshold falls back to the global confidence.
+        assert det.confidence == 0.3
