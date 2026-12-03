@@ -57,7 +57,8 @@ def _seen(label: str, x: float) -> dict:
     return {'label': label, 'confidence': 0.8, 'box': {'x': x, 'y': 0.5, 'width': 0.1, 'height': 0.1}}
 
 
-def _drive(tmp_path, monkeypatch, positions, *, rule_label='cat', record=True, live=None, rules=None, setup=None):
+def _drive(tmp_path, monkeypatch, positions, *, rule_label='cat', record=True, live=None, rules=None, setup=None,
+           frame_has_motion=True):
     """Run one cycle per entry of ``positions``: the cat's box x, None when it
     is out of view, or a list of ``_seen`` detections. Returns per-cycle
     results and the AI-routed alerts."""
@@ -88,7 +89,7 @@ def _drive(tmp_path, monkeypatch, positions, *, rule_label='cat', record=True, l
             box = seen['box']
             mask[int(box['y'] * MASK_H):int((box['y'] + box['height']) * MASK_H) + 1,
                  int(box['x'] * MASK_W):int((box['x'] + box['width']) * MASK_W) + 1] = True
-        return True, 0.5, mask, 0.02
+        return frame_has_motion, 0.5 if frame_has_motion else 0.0, mask, 0.02 if frame_has_motion else 0.001
 
     monkeypatch.setattr(lm, 'detect_frame_motion', cat_motion)
     routed: list[tuple[int, list[dict]]] = []
@@ -381,3 +382,23 @@ def test_a_persons_head_read_as_a_cat_never_shows_or_alerts(tmp_path, monkeypatc
     )
     assert all(result['cats'] == [] for result in results)
     assert [[alert['label'] for alert in alerts] for _event, alerts in routed] == [['person']]
+
+
+def test_cat_below_frame_motion_gate_restores_detection_rate_during_confirmation(tmp_path, monkeypatch):
+    from app.adaptive_cadence import AdaptiveCadenceTracker
+
+    now = 0.0
+    cadence = AdaptiveCadenceTracker(now=lambda: now)
+    cadence.note_cycle('cam-garden', had_motion=True)
+    now = 8.0
+    assert cadence.effective_interval('cam-garden', 0.5) > 0.5
+
+    _, _, results, routed = _drive(
+        tmp_path, monkeypatch, [0.2], frame_has_motion=False,
+        live={'always_run_object_detection': True, 'detection_confirm_frames': 2, 'detection_confirm_window': 3},
+        setup=lambda lm: monkeypatch.setattr(lm, 'get_adaptive_cadence', lambda: cadence),
+    )
+
+    assert cadence.effective_interval('cam-garden', 0.5) == 0.5
+    assert results[0]['event_id'] is None
+    assert not routed

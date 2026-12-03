@@ -215,3 +215,25 @@ def test_clearing_a_camera_drops_its_quiet_streak(tracker: AdaptiveCadenceTracke
 
     tracker.clear_camera('front')
     assert tracker.effective_interval('front', 0.5) == 0.5
+
+
+def test_tracked_motion_below_frame_gate_restores_camera_cadence(
+    tracker: AdaptiveCadenceTracker,
+    clock: Clock,
+) -> None:
+    for camera in ('front', 'driveway'):
+        tracker.note_cycle(camera, had_motion=True)
+    clock.advance(8.0)
+    for camera in ('front', 'driveway'):
+        tracker.note_cycle(camera, had_motion=False)
+    assert tracker.effective_interval('front', 0.5) > 0.5
+
+    tracker.note_object_motion('front')
+    clock.advance(0.5)
+    tracker.note_cycle('front', had_motion=False)
+    assert tracker.effective_interval('front', 0.5) == 0.5
+    assert tracker.effective_interval('driveway', 0.5) > 0.5
+
+    clock.advance(8.0)
+    tracker.note_cycle('front', had_motion=False)
+    assert tracker.effective_interval('front', 0.5) > 0.5

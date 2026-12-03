@@ -1119,11 +1119,10 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     _motion_started = time.perf_counter()
     frame_has_motion, frame_motion_confidence, diff_mask, raw_motion_fraction = detect_frame_motion(camera_id, image, pixel_threshold=_pixel_threshold, gate_fraction=_gate_fraction, scale_fraction=_scale_fraction, background_alpha=_background_alpha, algorithm=_algorithm, denoise=_denoise, shadow_suppression=_shadow_suppression, frame_size=(_frame_w, _frame_h))
     _cycle_timer.add(STAGE_MOTION, (time.perf_counter() - _motion_started) * 1000.0)
-    # Feed the adaptive-cadence tracker (Item 16). This is the only place that
-    # knows whether the scene is still, so it is the only place that can keep
-    # the per-camera quiet streak honest. Recorded on EVERY cycle, not just
-    # the motion ones - the absence of motion is the signal.
-    get_adaptive_cadence().note_cycle(camera_id, had_motion=bool(frame_has_motion))
+    # Record every analyzed motion frame. Object motion can also end a quiet
+    # streak later in this cycle, even when it changes too few pixels here.
+    cadence = get_adaptive_cadence()
+    cadence.note_cycle(camera_id, had_motion=bool(frame_has_motion))
     # Keep a diagnostic signal separate from the alert-gated confidence. The
     # latter is intentionally zero below the motion gate; the former lets the
     # live bar show real sub-gate pixel changes without making them alertable.
@@ -1663,6 +1662,11 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     _telemetry_rejected[REJECT_CAMERA_SCOPE] = max(
         0, _camera_scope_input - len(object_detections),
     )
+    # A small object can move without tripping the frame-wide motion gate.
+    # Keep checking at the configured cadence while following it, including
+    # while its next sighting is still waiting for confirmation.
+    if not frame_has_motion and any(det.get('motion_state') == 'moving' for det in object_detections):
+        cadence.note_object_motion(camera_id)
     # Temporal confirmation gate: require an object label to persist across
     # several detection cycles before it can raise an alert or a recording.
     # Defaults to 1 for minimum first-alert latency; set to 2 with a 3-frame
