@@ -349,6 +349,43 @@ function trackHoldWindow(localSpacing) {
   return Math.min(TRACK_MAX_HOLD_CAP_SECONDS, Math.max(1, localSpacing * 3));
 }
 
+// Playback tracks are immutable once loaded. Index the observations once so
+// filling a gap for one object does not depend on what else was detected.
+const _playbackTracksWithBridges = new WeakMap();
+
+function bridgeTrackedPlaybackGaps(track) {
+  const cached = _playbackTracksWithBridges.get(track);
+  if (cached) return cached;
+
+  const lastSeen = new Map();
+  const bridged = track.slice();
+  for (let index = 0; index < track.length; index++) {
+    const sample = track[index];
+    for (const det of sample.detections || []) {
+      if (!Number.isInteger(det?.track_id) || det.track_id <= 0 || !det.box) continue;
+      const key = JSON.stringify([det.track_id, String(det.label || '').toLowerCase()]);
+      const previous = lastSeen.get(key);
+      lastSeen.set(key, { index, det });
+      if (!previous || index - previous.index < 2) continue;
+
+      const start = track[previous.index].t;
+      const spacing = Math.max(track[previous.index + 1].t - start, sample.t - track[index - 1].t);
+      const window = Math.min(TRACK_BRIDGE_CAP_SECONDS, Math.max(1.2, spacing * 3));
+      if (sample.t - start > window || sample.t <= start) continue;
+
+      for (let gap = previous.index + 1; gap < index; gap++) {
+        const missed = bridged[gap];
+        const [projected] = projectDetections(
+          [previous.det], [det], start, sample.t, missed.t, 0,
+        );
+        bridged[gap] = { ...missed, detections: (missed.detections || []).concat(projected) };
+      }
+    }
+  }
+  _playbackTracksWithBridges.set(track, bridged);
+  return bridged;
+}
+
 // Returns the detections for a baked detection track at playback time `t`
 // (seconds), linearly interpolating box positions between the two surrounding
 // samples so the overlay follows objects smoothly. `track` is the array
@@ -357,6 +394,7 @@ function trackHoldWindow(localSpacing) {
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for playback pages (app/recordings/timeline/live)
 function sampleTrackAtTime(track, t) {
   if (!Array.isArray(track) || !track.length) return [];
+  track = bridgeTrackedPlaybackGaps(track);
   const time = Number.isFinite(t) ? t : 0;
   const last = track[track.length - 1];
   // A truncated track (decode stopped before the end of the clip) must not
@@ -442,12 +480,16 @@ function sampleTrackAtTime(track, t) {
       },
     }];
   });
-  // A box the next sample does not continue (a fast car seen on a single
-  // check, then gone) still describes the frames up to that next check: hold
-  // it there, briefly. Dropping it the instant its sample passed drew it on
-  // no frame at all (recording 24085).
+  // Briefly keep an unmatched box up to the next check. If the preceding
+  // sample saw the same object, keep it moving along its last observed path.
   if (time - prev.t > Math.min(span, TRACK_LONE_HOLD_SECONDS)) return interpolated;
-  return interpolated.concat((prev.detections || []).filter((det) => !matchedPrev.has(det)));
+  const unmatched = (prev.detections || []).filter((det) => !matchedPrev.has(det));
+  const earlier = prev === track[lo] ? track[lo - 1] : null;
+  const predicted = earlier && prev.t - earlier.t <= TRACK_BRIDGE_CAP_SECONDS
+    ? projectDetections(earlier.detections || [], prev.detections || [], earlier.t, prev.t, time, prev.t - earlier.t)
+      .filter((_det, index) => !matchedPrev.has(prev.detections[index]))
+    : unmatched;
+  return interpolated.concat(predicted);
 }
 
 // Dimensions are read once per frame by resizeOverlayCanvas and reused by

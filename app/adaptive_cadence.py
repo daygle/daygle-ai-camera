@@ -106,7 +106,7 @@ class AdaptiveCadenceTracker:
         self._lock = threading.Lock()
         # camera_id -> monotonic ts of the last sample that ran inference
         self._last_sample: dict[str, float] = {}
-        # camera_id -> monotonic ts of the last cycle that saw motion
+        # camera_id -> monotonic ts of the last frame-wide or tracked-object motion
         self._last_motion: dict[str, float] = {}
 
     # ── reset ───────────────────────────────────────────────────────────
@@ -138,6 +138,11 @@ class AdaptiveCadenceTracker:
             self._last_sample[camera_id] = moment
             if had_motion:
                 self._last_motion[camera_id] = moment
+
+    def note_object_motion(self, camera_id: str) -> None:
+        """End a quiet streak when a tracked object moves below the frame-wide gate."""
+        with self._lock:
+            self._last_motion[camera_id] = self._now()
 
     # ── decision ────────────────────────────────────────────────────────
 

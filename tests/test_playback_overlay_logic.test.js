@@ -459,3 +459,41 @@ test('label pills start at the box when there is room', () => {
   const fill = ctx.calls.find((call) => call[0] === 'fillRect');
   assert.equal(fill[1], 100);
 });
+
+
+test('playback bridges a tracked cat missing from samples that still contain another object', () => {
+  const cat = (x) => ({ label: 'cat', track_id: 42, box: box(x) });
+  const car = { label: 'car', track_id: 43, box: box(0.6) };
+  const samples = [
+    { t: 0, detections: [cat(0.1), car] },
+    { t: 0.5, detections: [car] },
+    { t: 1, detections: [car] },
+    { t: 1.5, detections: [cat(0.25), car] },
+    { t: 2, detections: [car] },
+  ];
+
+  for (const time of [0.5, 0.75, 1, 1.25]) {
+    const rows = sandbox.sampleTrackAtTime(samples, time);
+    assert.equal(rows.length, 2);
+    assert.ok(Math.abs(rows.find((row) => row.track_id === 42).box.x - (0.1 + time * 0.1)) < 1e-9);
+  }
+  const departing = sandbox.sampleTrackAtTime(samples, 1.75).find((row) => row.track_id === 42);
+  assert.ok(Math.abs(departing.box.x - 0.275) < 1e-9);
+  assert.equal(sandbox.sampleTrackAtTime(samples, 2).some((row) => row.track_id === 42), false);
+  assert.deepEqual(samples[1].detections, [car]);
+});
+
+
+test('playback does not fill long gaps or bridge between different track IDs amid other detections', () => {
+  const cat = (id) => ({ label: 'cat', track_id: id, box: box(0.1) });
+  const car = { label: 'car', track_id: 43, box: box(0.6) };
+  for (const [returnTime, id] of [[1.5, 44], [5, 42]]) {
+    const samples = [
+      { t: 0, detections: [cat(42), car] },
+      { t: 0.5, detections: [car] },
+      { t: returnTime - 0.5, detections: [car] },
+      { t: returnTime, detections: [cat(id), car] },
+    ];
+    assert.equal(sandbox.sampleTrackAtTime(samples, 0.75).some((row) => row.label === 'cat'), false);
+  }
+});
