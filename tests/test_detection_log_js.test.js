@@ -15,9 +15,11 @@ const source = readFileSync(path.resolve(here, '../web/detection_log.js'), 'utf8
 
 function load() {
   const context = vm.createContext({
+    window: { addEventListener() {} },
     escapeHtml: (value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
     titleCase: (value) => String(value).replace(/\b\w/g, (c) => c.toUpperCase()),
   });
+  vm.runInContext(readFileSync(path.resolve(here, '../web/utils.js'), 'utf8'), context);
   vm.runInContext(source, context);
   return context;
 }
@@ -151,4 +153,14 @@ test('display-only boxes are drawn on playback but are not kept detections', () 
   const log = load();
   assert.deepEqual({ ...log.detectionLogSummary(track) }, { checks: 1, kept: 0, dropped: 1 });
   assert.equal(log.detectionLogRows(track)[0].kept.length, 0);
+});
+
+test('motion log entries prefer the changed-pixel share over the capped score', () => {
+  const log = load();
+  const motion = { label: 'motion', confidence: 1 };
+  const render = (detection) => log.detectionLogHtml([{ t: 2.9, detections: [detection] }]);
+  assert.match(render({ ...motion, motion_fraction: 0.032 }), /Motion · 3.2% of zone pixels changed/);
+  assert.match(render({ ...motion, motion_fraction: 0 }), /Motion · 0.0% of zone pixels changed/);
+  assert.match(render({ ...motion, motion_fraction: 0.0005 }), /Motion · &lt;0.1% of zone pixels changed/);
+  assert.match(render(motion), /Motion · 100% score/);
 });

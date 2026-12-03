@@ -1034,3 +1034,78 @@ def test_live_snapshot_rejects_an_unusable_width(tmp_path, monkeypatch, width):
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_live_motion_reseeds_only_when_ingest_process_changes(tmp_path, monkeypatch):
+    import numpy as np
+
+    _load_app(tmp_path, monkeypatch)
+    import app.live_monitor as lm
+    from app import state
+
+    cam = {'id': 'motion-reconnect'}
+    now = time.time()
+    outcomes = []
+    real_detect = lm.detect_frame_motion
+
+    def detect(*args, **kwargs):
+        result = real_detect(*args, **kwargs)
+        outcomes.append((result[0], result[3]))
+        return result
+
+    monkeypatch.setattr(lm, 'detect_frame_motion', detect)
+
+    def process(image, started_at):
+        lm.process_live_stream_alerts(
+            image, {'timestamp': now, 'ingest_started_at': started_at, 'width': 320, 'height': 240},
+            cam, enforce_interval=False,
+        )
+
+    first = np.full((240, 320, 3), 45, dtype=np.uint8)
+    reconnected = np.full_like(first, 160)
+    process(first, now - 2)
+    state._motion_confirm_streaks[cam['id']] = {'driveway': 1}
+    process(reconnected, now - 1)
+    assert outcomes == [(False, 0.0), (False, 0.0)]
+    assert not state._motion_confirm_streaks.get(cam['id'])
+
+    moving = reconnected.copy()
+    moving[30:150, 50:180] = 230
+    process(moving, now - 1)
+    assert outcomes[-1][0]
+
+
+def test_ingest_startup_suppresses_only_near_full_frame_motion(tmp_path, monkeypatch):
+    import numpy as np
+
+    _load_app(tmp_path, monkeypatch)
+    import app.live_monitor as lm
+
+    now = time.time()
+    measured = []
+    real_zone_detections = lm.zone_motion_detections
+
+    def zone_detections(settings, confidence, *, diff_mask, **kwargs):
+        if 'levels' in kwargs:
+            measured.append((confidence, diff_mask is not None))
+        return real_zone_detections(settings, confidence, diff_mask=diff_mask, **kwargs)
+
+    monkeypatch.setattr(lm, 'zone_motion_detections', zone_detections)
+    full_mask = np.ones((240, 320), dtype=bool)
+    local_mask = np.zeros_like(full_mask)
+    local_mask[:, :40] = True
+    motions = iter([
+        (False, 0.0, None, 0.0),
+        (True, 1.0, full_mask, 1.0),
+        (True, 1.0, local_mask, 0.125),
+        (True, 1.0, full_mask, 1.0),
+    ])
+    monkeypatch.setattr(lm, 'detect_frame_motion', lambda *args, **kwargs: next(motions))
+    cam = {'id': 'motion-startup'}
+    for offset in (5, 4, 3, 1):
+        lm.process_live_stream_alerts(
+            b'frame', {'timestamp': now - offset, 'ingest_started_at': now - 8, 'width': 320, 'height': 240},
+            cam, enforce_interval=False,
+        )
+
+    assert measured == [(0.0, False), (0.0, False), (1.0, True), (1.0, True)]

@@ -108,6 +108,7 @@ const WEB_SHARED_GLOBALS = {
   LOG_PAGE_SIZE: 'readonly',
   matchesFaceFilter: 'readonly',
   motionConfidenceFor: 'readonly',
+  formatMotionFraction: 'readonly',
   motionFractionFor: 'readonly',
   motionFractionOf: 'readonly',
   motionPill: 'readonly',

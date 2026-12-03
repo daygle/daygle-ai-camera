@@ -617,3 +617,25 @@ def test_camera_motion_hold_is_capped_after_a_long_gap(monkeypatch):
     assert ds.update_camera_motion(cam, 0.6)['active'] is True
     clock[0] += ds._CAMERA_MOTION_MAX_HOLD_SECONDS + 0.1
     assert ds.update_camera_motion(cam, 0.0).get('ended') is True
+
+
+def test_near_full_frame_lighting_pulse_does_not_trigger_motion():
+    base = np.full((240, 320, 3), 65, dtype=np.uint8)
+    base[:, 160:] = 110
+    base[70:170, 60:260] = 140
+    flash = base + 55
+    moving = base.copy()
+    moving[30:210, 10:225] = 215
+
+    for engine in ('mog2', 'diff'):
+        cam = f'motion-luminance-pulse-{engine}'
+        ds.clear_frame_motion_state(cam)
+        for _ in range(5):
+            ds.detect_frame_motion(cam, base, algorithm=engine, shadow_suppression='off')
+        for frame in (flash, base):
+            has_motion, score, _, fraction = ds.detect_frame_motion(cam, frame, algorithm=engine, shadow_suppression='off')
+            assert (has_motion, score, fraction) == (False, 0.0, 0.0)
+
+        has_motion, _, _, fraction = ds.detect_frame_motion(cam, moving, algorithm=engine, shadow_suppression='off')
+        assert has_motion
+        assert fraction > 0.5

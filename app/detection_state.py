@@ -889,6 +889,25 @@ def _resolve_shadow_suppression(value: Any, thumbnail: Any) -> bool:
     return normalize_bool_setting(value, True)
 
 
+def _is_global_luminance_shift(previous: Any, current: Any) -> bool:
+    """Identify a near-uniform brightness jump that preserves scene detail."""
+    import cv2
+    import numpy as np
+
+    if previous is None or previous.shape != current.shape:
+        return False
+    if current.ndim == 3:
+        previous = cv2.cvtColor(previous, cv2.COLOR_BGR2GRAY)
+        current = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
+    # A plain field turning into another plain field could be a close
+    # subject filling the lens. Require scene detail to remain visible.
+    if previous.std() < 8 or current.std() < 8:
+        return False
+    delta = current.astype(np.float32) - previous
+    offset = float(np.median(delta))
+    return abs(offset) >= 8 and float(np.mean(np.abs(delta - offset) <= 6)) >= 0.95
+
+
 def _detect_frame_motion_mog2(
     camera_id: str,
     image: Any,
@@ -909,15 +928,11 @@ def _detect_frame_motion_mog2(
 
     Key behaviours shared with the diff engine:
 
-    - **Freeze-on-motion.** The mask is computed with ``learningRate=0`` (no
-      model update); the model only learns the frame when the change is below
-      the gate. A subject that stops moving is therefore NOT absorbed into the
-      background within seconds -- the reported "motion recording stops after
-      the first second" failure the diff engine's freeze also guards against.
-    - **Scene-reset guard.** A change of >=50% of the frame (exposure jump,
-      reconnect, IR cut) rebuilds the model against the new scene and reports no
-      motion, so a camera-wide transition cannot become a persistent 100%
-      recording.
+    - **Background adaptation.** The model learns each frame gradually so a
+      stopped subject can become part of the background.
+    - **Scene-reset guard.** A nearly full-frame brightness jump that preserves
+      scene detail is suppressed immediately. Other large changes must persist
+      before the model is rebuilt, allowing a close passing object to trigger.
     - **Fail-closed.** Handled by the caller's ``except`` wrapper.
 
     Improvements over the diff engine: multi-modal backgrounds (swaying
@@ -964,6 +979,9 @@ def _detect_frame_motion_mog2(
     with frame_motion_lock(camera_id):
         subtractor = _state._frame_motion_mog2.get(camera_id)
         meta = _state._frame_motion_mog2_meta.get(camera_id)
+        previous_frame = _state._frame_motion_last_frame.get(camera_id)
+        _state._frame_motion_last_frame[camera_id] = resized
+        _state._frame_motion_shadow_mask.pop(camera_id, None)
         if subtractor is None or meta != signature:
             # First frame for this camera, or a tuning/size change: (re)build the
             # model and report no motion for this seed frame (the same
@@ -990,6 +1008,12 @@ def _detect_frame_motion_mog2(
         if denoise:
             mask = _denoise_mask(mask)
         changed_fraction = float(np.mean(mask))
+        if changed_fraction >= 0.95 and _is_global_luminance_shift(previous_frame, resized):
+            _state._frame_motion_mog2[camera_id] = _new_subtractor()
+            _state._frame_motion_scene_streak.pop(camera_id, None)
+            _state._frame_motion_error_cameras.discard(camera_id)
+            logger.debug('Motion scene reset for camera %s after a uniform luminance shift', camera_id)
+            return (False, 0.0, None, 0.0)
         # The shadow test also matches a dark subject over a lighter background
         # (a dark-blue car on grey concrete), so suppression can erase a car
         # that is plainly moving. Keep the shadow-inclusive mask beside the
@@ -1247,6 +1271,12 @@ def _detect_frame_motion_diff(camera_id: str, image: Any, *, pixel_threshold: fl
             changed_fraction = float(np.mean(diff_mask))
             _state._frame_motion_last_frame[camera_id] = current
             _state._frame_motion_last_gray[camera_id] = full_gray
+            if changed_fraction >= 0.95 and _is_global_luminance_shift(previous_frame, current):
+                _state._frame_motion_prev[camera_id] = current
+                _state._frame_motion_scene_streak.pop(camera_id, None)
+                _state._frame_motion_error_cameras.discard(camera_id)
+                logger.debug('Motion scene reset for camera %s after a uniform luminance shift', camera_id)
+                return (False, 0.0, None, 0.0)
             # A large fraction changing at once is AMBIGUOUS: a camera-wide light
             # change (exposure jump / reconnect) OR a large object sweeping close
             # past the camera (a passing car). The former persists; the latter is

@@ -256,6 +256,7 @@ class RecordingService:
         # Maps each camera's decoded detection frames onto the clip clock (see
         # app.frame_capture_clock); latest_frame_jpeg reads it.
         self._frame_clock = FrameCaptureClock()
+        self._ingest_started_at: dict[str, float] = {}
         self._missing_ffmpeg_warnings: set[str] = set()
         # Final audio muxes are serialized because each operation creates a
         # second copy of a clip on the recordings filesystem. Concurrent
@@ -700,6 +701,7 @@ class RecordingService:
             worker = self._prebuffer_workers.pop(camera_key, None)
             if worker:
                 self._stop_worker(worker, join_timeout=self.PREBUFFER_WORKER_JOIN_TIMEOUT_SECONDS)
+        self._ingest_started_at.pop(camera_key, None)
         with self._continuous_lock:
             worker = self._continuous_workers.pop(camera_key, None)
             if worker:
@@ -1704,6 +1706,7 @@ class RecordingService:
             # Publish this iteration's log so the stale-log sweep cannot unlink
             # it while this worker is alive (see _prune_stale_ingest_logs).
             worker_state['ingest_log'] = str(stderr_path)
+            self._ingest_started_at[camera_key] = time.time()
             try:
                 process = subprocess.Popen(
                     command, stdout=subprocess.DEVNULL, stderr=stderr_file,
@@ -2050,8 +2053,12 @@ class RecordingService:
         Used to distinguish a warming-up ingest (file absent) from a stale or
         failed one (file present but old), so callers can avoid penalising cold
         starts the same way as genuine camera failures."""
-        path = self.frames_dir / self._camera_key(camera_id) / 'latest.jpg'
-        return path.exists()
+        camera_key = self._camera_key(camera_id)
+        path = self.frames_dir / camera_key / 'latest.jpg'
+        try:
+            return path.stat().st_mtime >= self._ingest_started_at.get(camera_key, 0.0)
+        except OSError:
+            return False
 
     def latest_frame_jpeg(self, camera_id: str, *, max_age_seconds: float = 30.0) -> tuple[bytes, float] | None:
         """Most recent decoded frame the ingest wrote for this camera, as
@@ -2062,7 +2069,19 @@ class RecordingService:
         Never decreases per camera. Returns
         None when no fresh frame is available (ingest warming up, camera
         offline, or ffmpeg unavailable)."""
-        path = self.frames_dir / self._camera_key(camera_id) / 'latest.jpg'
+        sample = self._read_latest_frame_jpeg(camera_id, max_age_seconds)
+        return sample[:2] if sample is not None else None
+
+    def latest_detection_frame_jpeg(self, camera_id: str) -> tuple[bytes, float, float | None] | None:
+        """Read a detection frame with the start time of the process that wrote it."""
+        return self._read_latest_frame_jpeg(camera_id, 30.0, require_current_ingest=True)
+
+    def _read_latest_frame_jpeg(
+        self, camera_id: str, max_age_seconds: float, *, require_current_ingest: bool = False,
+    ) -> tuple[bytes, float, float | None] | None:
+        camera_key = self._camera_key(camera_id)
+        started_at = self._ingest_started_at.get(camera_key)
+        path = self.frames_dir / camera_key / 'latest.jpg'
         # Open once and use fstat so the mtime and bytes come from the same
         # inode - eliminates the TOCTOU race between a separate stat() and
         # read_bytes() when ffmpeg atomically renames a new frame into place.
@@ -2098,7 +2117,14 @@ class RecordingService:
             os.close(fd)
         if not data:
             return None
-        return data, self._frame_clock.stamp(self._camera_key(camera_id), mtime)
+        if require_current_ingest and (
+            started_at != self._ingest_started_at.get(camera_key)
+            or (started_at is not None and mtime < started_at)
+        ):
+            # FFmpeg leaves the previous process's latest.jpg in place while
+            # reconnecting. Only the new process's frames seed its motion model.
+            return None
+        return data, self._frame_clock.stamp(camera_key, mtime), started_at
 
     def audio_segments_after(self, camera_id: str, after_ts: float) -> list[tuple[Path, float]]:
         """Audio WAV segments written strictly after ``after_ts``, oldest first,
