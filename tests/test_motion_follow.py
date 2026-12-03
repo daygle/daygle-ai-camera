@@ -13,9 +13,11 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from app import motion_follow
-from app.zone_detection import zone_motion_follow_detections
+from app.detection_state import clear_frame_motion_state, detect_frame_motion, motion_localization_mask
+from app.zone_detection import localize_playback_motion, zone_motion_detections, zone_motion_follow_detections
 from tests.support import _load_app, _m
 
 ZONE = {'id': 'street', 'name': 'Street', 'enabled': True, 'monitor_motion': True,
@@ -42,6 +44,40 @@ def test_follow_box_tracks_the_blob_under_the_trigger():
         assert len(result) == 1 and result[0]['motion_follow'] is True
         boxes.append(result[0]['box']['x'])
     assert boxes == sorted(boxes) and boxes[0] < 0.1 < boxes[1] < 0.5 < boxes[2]
+
+
+@pytest.mark.parametrize('algorithm', ['mog2', 'diff'])
+def test_playback_motion_follows_subject_instead_of_headlight_spill(algorithm):
+    camera = f'motion-spill-{algorithm}'
+    clear_frame_motion_state(camera)
+    zone = {**ZONE, 'object_rules': [{'label': 'motion', 'min_confidence': 0.0}]}
+    settings = {'detection': {'zones': [zone]}}
+    y, x = np.indices((240, 320))
+    background = np.broadcast_to((45 + 6 * (x % 7 < 3))[..., None], (240, 320, 3)).astype(np.uint8)
+    detect_frame_motion(camera, background, algorithm=algorithm)
+    for subject_x in (240, 200, 160):
+        # A broad, smooth headlight beam lights up the road's existing texture
+        # far from the small subject, and dominates the raw changed-pixel box.
+        light = 1 + 1.6 * np.exp(-((x - 50) / 46) ** 2 - ((y - 162) / 29) ** 2)
+        frame = (background * light[..., None]).astype(np.uint8)
+        frame[70:86, subject_x:subject_x + 24] = 210
+        _, confidence, mask, _ = detect_frame_motion(camera, frame, algorithm=algorithm)
+        levels = []
+        raw = zone_motion_detections(settings, confidence, diff_mask=mask, levels=levels)
+        if not raw:
+            # Once MOG2 learns the steady beam, the small subject still
+            # qualifies for the playback-only follow window.
+            raw = zone_motion_follow_detections(settings, mask, levels, {'street'}, min_trigger_ratio=0.25)
+        elif subject_x == 240:
+            assert raw[0]['box']['x'] < 0.2
+        detail = motion_localization_mask(camera, mask)
+        [playback] = localize_playback_motion(settings, raw, detail)
+        box = playback['box']
+        assert box['x'] == pytest.approx(subject_x / 320, abs=0.02)
+        assert box['width'] == pytest.approx(24 / 320, abs=0.02)
+        assert playback['motion_fraction'] == raw[0]['motion_fraction']
+        assert localize_playback_motion(settings, raw, np.zeros_like(mask)) == raw
+    clear_frame_motion_state(camera)
 
 
 def test_follow_skips_quiet_unfollowed_and_over_trigger_zones():
