@@ -685,3 +685,27 @@ def test_prebuffer_worker_backs_off_and_throttles_on_dead_link(tmp_path, monkeyp
     prebuffer_warnings = [w for w in warnings if w.startswith('Prebuffer ingest for')]
     assert len(prebuffer_warnings) == 1, f'expected a single throttled WARNING, got {prebuffer_warnings}'
     assert 'reconnecting (attempt 1)' in prebuffer_warnings[0]
+
+
+def test_detection_frames_skip_the_previous_ingest_process(tmp_path):
+    from app.recordings import RecordingService
+
+    service = RecordingService({'storage': {'recordings_dir': str(tmp_path / 'rec')}, 'recording': {}})
+    key = service._camera_key('cam')
+    jpeg = service.frames_dir / key / 'latest.jpg'
+    jpeg.parent.mkdir(parents=True)
+    jpeg.write_bytes(b'previous frame')
+    started_at = time.time()
+    os.utime(jpeg, (started_at - 1, started_at - 1))
+    service._ingest_started_at[key] = started_at
+
+    assert service.latest_detection_frame_jpeg('cam') is None
+    assert not service.ingest_has_produced_frame('cam')
+    assert service.latest_frame_jpeg('cam')[0] == b'previous frame'
+
+    jpeg.write_bytes(b'new frame')
+    os.utime(jpeg, (started_at + 0.1, started_at + 0.1))
+    data, _, frame_ingest = service.latest_detection_frame_jpeg('cam')
+    assert data == b'new frame'
+    assert frame_ingest == started_at
+    assert service.ingest_has_produced_frame('cam')

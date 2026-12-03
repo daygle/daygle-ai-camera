@@ -82,12 +82,26 @@ function detectionPassDetails(detection) {
   return parts;
 }
 
+function _logIsMotion(detection) {
+  return detection?.motion_event === true || String(detection?.label || '').trim().toLowerCase() === 'motion';
+}
+
+function _logDetectionName(detection) {
+  const confidence = Math.round(Number(detection?.confidence || 0) * 100);
+  if (_logIsMotion(detection)) {
+    const fraction = detection?.motion_fraction;
+    return Number.isFinite(fraction)
+      ? `Motion · ${formatMotionFraction(fraction)} of zone pixels changed`
+      : `Motion · ${confidence}% score`;
+  }
+  return `${_logTitle(detection?.label)} ${confidence}%`;
+}
+
 // How a kept detection was classified, in words: "moving (mask) · #125 · seen 2x".
 function describeKeptDetection(detection) {
   const parts = [];
-  if (detection?.motion_event === true || String(detection?.label || '').toLowerCase() === 'motion') {
-    parts.push('motion');
-  } else if (detection?.motion_state) {
+  if (_logIsMotion(detection)) return '';
+  if (detection?.motion_state) {
     const basis = detection.motion_basis ? String(detection.motion_basis).replace(/_/g, ' ') : '';
     const displacement = Number.isFinite(Number(detection.track_displacement)) && detection.track_displacement !== undefined
       ? ` ${Number(detection.track_displacement).toFixed(3)}`
@@ -181,8 +195,7 @@ function _ptzEntryHtml(ptz) {
 }
 
 function _logEntryHtml(detection, droppedEntry) {
-  const confidence = Math.round(Number(detection?.confidence || 0) * 100);
-  const name = `${_logTitle(detection?.label)} ${confidence}%`;
+  const name = _logDetectionName(detection);
   const detail = droppedEntry ? describeDroppedDetection(detection) : describeKeptDetection(detection);
   const status = droppedEntry ? 'Dropped' : 'Kept';
   return `<li class="detection-log-entry ${droppedEntry ? 'is-dropped' : 'is-kept'}">`
@@ -234,7 +247,7 @@ function droppedDetectionsAtTime(track, t) {
 // "Car 77% · #176 · Dropped": the tracker id ties the box to its Detection
 // Log rows (and to the same object's kept box, when it has one).
 function droppedBoxLabel(detection) {
-  const parts = [`${_logTitle(detection?.label)} ${Math.round(Number(detection?.confidence || 0) * 100)}%`];
+  const parts = [_logDetectionName(detection)];
   if (Number.isInteger(detection?.track_id) && detection.track_id > 0) parts.push(`#${detection.track_id}`);
   parts.push('Dropped');
   return parts.join(' · ');

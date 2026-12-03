@@ -27,6 +27,7 @@ from app.camera_instance import read_ingest_frame
 from app.config_facades import effective_ai_config, effective_email_alert_settings, effective_face_recognition_config, effective_live_config
 from app.live_snapshot import build_event_thumbnail
 from app.detection_state import (
+    clear_frame_motion_state,
     confirm_motion_detections,
     confirm_object_detections,
     detect_frame_motion,
@@ -639,6 +640,7 @@ def _prune_frame_motion_state() -> None:
         tracked_ids = (
             set(_state._frame_motion_prev)
             | set(_state._frame_motion_last_frame)
+            | set(_state._frame_motion_ingest_window)
             | set(_state._frame_motion_last_gray)
             | set(_state._frame_motion_mog2)
             | set(_state._frame_motion_mog2_meta)
@@ -650,6 +652,7 @@ def _prune_frame_motion_state() -> None:
         for cid in stale:
             _state._frame_motion_prev.pop(cid, None)
             _state._frame_motion_last_frame.pop(cid, None)
+            _state._frame_motion_ingest_window.pop(cid, None)
             _state._frame_motion_last_gray.pop(cid, None)
             _state._frame_motion_mog2.pop(cid, None)
             _state._frame_motion_mog2_meta.pop(cid, None)
@@ -1061,6 +1064,16 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         frame_capture_ts = 0.0
     if not now - 300 <= frame_capture_ts <= now + 1:
         frame_capture_ts = now
+    ingest_started_at = frame.get('ingest_started_at')
+    ingest_window = _state._frame_motion_ingest_window.get(camera_id)
+    if ingest_started_at is not None and (ingest_window is None or ingest_window[0] != ingest_started_at):
+        clear_frame_motion_state(camera_id)
+        ingest_window = (ingest_started_at, frame_capture_ts)
+        _state._frame_motion_ingest_window[camera_id] = ingest_window
+        with _state._motion_confirm_lock:
+            _state._motion_confirm_streaks.pop(camera_id, None)
+        forget_motion_follow(camera_id)
+        _state.motion_object_arbiter.clear_camera(camera_id)
     _pixel_threshold = float(live_settings.get('motion_pixel_threshold', _state._MOTION_PIXEL_THRESHOLD))
     _gate_fraction = float(live_settings.get('motion_gate_fraction', _state._MOTION_GATE_FRACTION))
     _scale_fraction = float(live_settings.get('motion_scale_fraction', _state._MOTION_SCALE_FRACTION))
@@ -1225,9 +1238,20 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         # bail below so those per-zone rules actually fire.
         if force_scan:
             diff_mask = None
+    # Decoding can briefly start on a damaged reference frame. Suppress
+    # nearly full-frame masks during the first three seconds of analysis,
+    # while preserving pixel diagnostics and smaller zone-local movement.
+    ingest_settling = (
+        ingest_started_at is not None
+        and ingest_window is not None
+        and 0 <= frame_capture_ts - ingest_window[1] < 3.0
+        and raw_motion_fraction >= 0.95
+    )
+    zone_diff_mask = None if ingest_settling else diff_mask
+    zone_motion_confidence = 0.0 if ingest_settling else frame_motion_confidence
     # Per-zone motion rules score independently of the frame-wide gate.
     _motion_levels: list[dict[str, Any]] = []
-    motion_detections = zone_motion_detections(settings, frame_motion_confidence, diff_mask=diff_mask, scale_fraction=_scale_fraction, frame_size=(_frame_w, _frame_h), levels=_motion_levels)
+    motion_detections = zone_motion_detections(settings, zone_motion_confidence, diff_mask=zone_diff_mask, scale_fraction=_scale_fraction, frame_size=(_frame_w, _frame_h), levels=_motion_levels)
     # Require the same motion zone to be active in consecutive analyzed frames
     # (each zone's "Must last: N checks", two by default) before allowing it
     # to create an event or recording. The raw motion telemetry and
@@ -1252,7 +1276,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         )
         _fired_now = {str(d.get('zone_id') or d.get('zone_name') or '').strip() for d in motion_detections}
         follow_motion_detections = zone_motion_follow_detections(
-            settings, diff_mask, _motion_levels,
+            settings, zone_diff_mask, _motion_levels,
             motion_following_zones(camera_id, frame_capture_ts) - _fired_now,
             min_trigger_ratio=MOTION_FOLLOW_MIN_TRIGGER_RATIO,
             min_fraction=MOTION_QUIET_FRACTION,
@@ -1263,7 +1287,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # at each zone's own trigger may continue it (continue_active_recording
     # below); it never creates an event or starts a clip.
     shadow_motion_detections: list[dict[str, Any]] = []
-    if diff_mask is not None and not camera_motion['active'] and active_recording_id(camera_id) is not None:
+    if zone_diff_mask is not None and not camera_motion['active'] and active_recording_id(camera_id) is not None:
         _shadow_mask = shadow_inclusive_motion_mask(camera_id)
         if _shadow_mask is not None:
             shadow_motion_detections = zone_motion_detections(settings, frame_motion_confidence, diff_mask=_shadow_mask, scale_fraction=_scale_fraction, frame_size=(_frame_w, _frame_h))

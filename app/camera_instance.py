@@ -27,10 +27,19 @@ def read_ingest_frame(camera_id: str) -> tuple[Any, dict[str, Any]] | None:
     Returns ``(bgr_image, frame_dict)`` or ``None`` when no fresh frame is
     available yet (ingest warming up or camera offline).
     """
-    sample = _state.recording_service.latest_frame_jpeg(camera_id)
-    if sample is None:
-        return None
-    jpeg_bytes, captured_ts = sample
+    service = _state.recording_service
+    read_detection_frame = getattr(service, 'latest_detection_frame_jpeg', None)
+    if callable(read_detection_frame):
+        sample = read_detection_frame(camera_id)
+        if sample is None:
+            return None
+        jpeg_bytes, captured_ts, ingest_started_at = sample
+    else:
+        sample = service.latest_frame_jpeg(camera_id)
+        if sample is None:
+            return None
+        jpeg_bytes, captured_ts = sample
+        ingest_started_at = None
     import cv2
     import numpy as np
     image = cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -42,6 +51,7 @@ def read_ingest_frame(camera_id: str) -> tuple[Any, dict[str, Any]] | None:
         'timestamp': captured_ts,
         'width': int(width),
         'height': int(height),
+        'ingest_started_at': ingest_started_at,
     }
     return (image, frame)
 

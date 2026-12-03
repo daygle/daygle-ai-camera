@@ -196,6 +196,8 @@ _frame_motion_prev: dict = {}
 # moving subjects that occupy too few pixels to clear the adaptive-background
 # gate on any single sample (especially when the ingest repeats a frame).
 _frame_motion_last_frame: dict = {}
+# Per camera: (FFmpeg process start, first analyzed frame capture time).
+_frame_motion_ingest_window: dict[str, tuple[float, float]] = {}
 # Full-resolution grayscale predecessor used to recover thin/high-frequency
 # movement (tree leaves, wires, distant limbs) lost by thumbnail resizing.
 _frame_motion_last_gray: dict = {}
