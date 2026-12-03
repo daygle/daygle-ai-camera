@@ -32,6 +32,7 @@ from app.detection_state import (
     confirm_object_detections,
     detect_frame_motion,
     frame_motion_lock,
+    motion_localization_mask,
     shadow_inclusive_motion_mask,
     update_camera_motion,
     record_live_detection_history,
@@ -154,6 +155,7 @@ from app.zone_detection import (
     detection_matches_zone,
     filter_detections_for_camera,
     filter_motion_detections_by_objects,
+    localize_playback_motion,
     motion_zone_confirm_cycles,
     camera_watches_label,
     normalize_detection_boxes_for_frame,
@@ -1960,6 +1962,10 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         for motion in motion_detections + follow_motion_detections
         if str(motion.get('zone_id') or motion.get('zone_name') or '').strip() not in _attributed_zones
     ]
+    if motion_history_detections and zone_diff_mask is not None:
+        motion_history_detections = localize_playback_motion(
+            settings, motion_history_detections, motion_localization_mask(camera_id, zone_diff_mask),
+        )
     # A watched object the still/moving filter dropped (a cat sitting down
     # under Moving Only) rides along display-only, so clip playback keeps
     # drawing it like the live view does (see record_live_detection_history).

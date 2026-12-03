@@ -637,6 +637,27 @@ def zone_motion_follow_detections(
     return result
 
 
+def localize_playback_motion(
+    settings: dict[str, Any],
+    detections: list[dict[str, Any]],
+    detail_mask: Any,
+) -> list[dict[str, Any]]:
+    """Prefer scene-detail changes when drawing a motion zone on playback."""
+    if detail_mask is None:
+        return detections
+    zones = {
+        str(zone.get('id') or zone.get('name') or id(zone)): zone
+        for zone in (settings.get('detection') or {}).get('zones', [])
+        if zone.get('enabled', True) and zone.get('monitor_motion', True)
+    }
+    result = []
+    for detection in detections:
+        zone = zones.get(detection.get('zone_id'))
+        box = _zone_motion_pixel_box(detail_mask, zone) if zone is not None else None
+        result.append({**detection, 'box': box} if box is not None else detection)
+    return result
+
+
 def motion_zone_confirm_cycles(settings: dict[str, Any]) -> dict[str, int]:
     """Each enabled motion zone's "Must last: N checks", keyed the same way
     ``zone_motion_detections`` keys its detections."""

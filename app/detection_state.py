@@ -869,6 +869,39 @@ def _denoise_mask(mask: Any) -> Any:
     return m.astype(bool)
 
 
+def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
+    """Find changed scene detail for playback boxes within the raw motion mask."""
+    import numpy as np
+
+    with frame_motion_lock(camera_id):
+        current = _state._frame_motion_last_frame.get(camera_id)
+        if current is None or current.shape[:2] != diff_mask.shape:
+            return None
+        try:
+            if current.ndim == 3:
+                model = _state._frame_motion_mog2.get(camera_id)
+                background = model.getBackgroundImage() if model is not None else None
+            else:
+                background = _state._frame_motion_prev.get(camera_id)
+        except cv2.error:
+            return None
+    if background is None or background.shape != current.shape:
+        return None
+    if current.ndim == 3:
+        current = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
+        background = cv2.cvtColor(background, cv2.COLOR_BGR2GRAY)
+    current = current.astype(np.float32, copy=False)
+    background = background.astype(np.float32, copy=False)
+    neighborhood = cv2.GaussianBlur(current, (0, 0), 3)
+    background_neighborhood = cv2.GaussianBlur(background, (0, 0), 3)
+    # Headlights raise local brightness and can amplify existing road texture.
+    # Compare the detail around each pixel after allowing for that local gain.
+    # The offset makes the gain stable in near-black areas.
+    gain = np.maximum(1.0, (neighborhood + 8.0) / (background_neighborhood + 8.0))
+    detail_change = (current - neighborhood) - (background - background_neighborhood) * gain
+    return _denoise_mask(diff_mask & (np.abs(detail_change) > 14.0))
+
+
 def _resolve_shadow_suppression(value: Any, thumbnail: Any) -> bool:
     """Resolve the tri-state shadow setting to a concrete on/off for one frame.
 
