@@ -10,12 +10,39 @@ VERSION="${DAYGLE_CLOUDFLARED_VERSION:-2026.12.0}"
 # old cloudflared in place forever. A matching install is left untouched, and
 # DAYGLE_CLOUDFLARED_FORCE_UPDATE=1 still forces a reinstall. A missing or
 # unreadable version string falls through to (re)install.
+# True when $1 is a strictly newer release than $2 (both ``year.month.patch``).
+# Plain bash rather than ``sort -V`` so the check does not depend on GNU sort.
+version_is_newer() {
+  local IFS=.
+  local -a installed=($1) pinned=($2)
+  local index
+  for index in 0 1 2; do
+    if ((10#${installed[index]:-0} > 10#${pinned[index]:-0})); then
+      return 0
+    fi
+    if ((10#${installed[index]:-0} < 10#${pinned[index]:-0})); then
+      return 1
+    fi
+  done
+  return 1
+}
+
 CURRENT_VERSION=""
 if [[ -x "${INSTALL_PATH}" ]]; then
   CURRENT_VERSION="$("${INSTALL_PATH}" --version 2>/dev/null | grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+' | head -n1 || true)"
 fi
 if [[ "${CURRENT_VERSION}" == "${VERSION}" && "${DAYGLE_CLOUDFLARED_FORCE_UPDATE:-0}" != "1" ]]; then
   echo "cloudflared ${VERSION} already installed at ${INSTALL_PATH}; leaving it unchanged."
+  exit 0
+fi
+# Settings -> Cloudflare Tunnel -> Connector Version can install a release ahead
+# of the pin above. An application update runs this script again with the
+# pinned version, and reinstalling it would silently downgrade the connector
+# that an admin just moved forward, so a newer install is left alone. Force is
+# the explicit way back to the pinned release.
+if [[ -n "${CURRENT_VERSION}" && "${DAYGLE_CLOUDFLARED_FORCE_UPDATE:-0}" != "1" ]] \
+    && version_is_newer "${CURRENT_VERSION}" "${VERSION}"; then
+  echo "cloudflared ${CURRENT_VERSION} at ${INSTALL_PATH} is newer than the pinned ${VERSION}; leaving it unchanged."
   exit 0
 fi
 

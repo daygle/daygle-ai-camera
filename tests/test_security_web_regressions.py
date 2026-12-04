@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -174,6 +175,171 @@ class UpdateScriptOriginGuardTests(TestCase):
         updater_text = (Path(REPO_DIR) / 'scripts' / 'update.sh').read_text()
         self.assertIn('bash "${REPO_DIR}/scripts/install_cloudflared.sh"', installer_text)
         self.assertIn('bash "${APP_DIR}/scripts/install_cloudflared.sh"', updater_text)
+
+
+# cloudflared pin ---------------------------------------------------------
+
+# The pinned cloudflared release is spread over four lines of the installer:
+# the default version, one SHA-256 per architecture, and the guard that decides
+# whether the built-in digests may be trusted for the version being installed.
+# A bump that misses one of them either installs an unverified binary (guard
+# still naming the old tag, so its digests are used for the new one) or fails
+# every install with a checksum mismatch (digest updated, guard not), so each
+# line is pinned here as well.
+_VERSION_DEFAULT_RE = re.compile(
+    r'^VERSION="\$\{DAYGLE_CLOUDFLARED_VERSION:-(?P<version>[^}"]+)\}"[ \t]*$',
+    re.MULTILINE,
+)
+_ARCH_BLOCK_RE = re.compile(
+    r'^[ \t]*(?P<arms>[A-Za-z0-9_|]+)\)[ \t]*\n'
+    r'[ \t]*ASSET="(?P<asset>[^"]+)"[ \t]*\n'
+    r'[ \t]*DEFAULT_SHA256="(?P<sha256>[0-9a-f]{64})"',
+    re.MULTILINE,
+)
+_VERSION_GUARD_RE = re.compile(
+    r'^if \[\[ "\$\{VERSION\}" == "(?P<version>[^"]+)" \]\]; then[ \t]*$',
+    re.MULTILINE,
+)
+
+
+class InstallCloudflaredPinTests(TestCase):
+    """scripts/install_cloudflared.sh pins one release in four places."""
+
+    # The release an install or update is allowed to provision. Changing this
+    # requires changing all four lines in the script in the same commit; that
+    # is the point of the test.
+    APPROVED_VERSION = '2026.12.0'
+    APPROVED_ASSETS = {
+        'amd64': ('cloudflared-linux-amd64', '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef'),
+        'arm64': ('cloudflared-linux-arm64', '113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373'),
+    }
+
+    def _script_text(self) -> str:
+        script = Path(REPO_DIR) / 'scripts' / 'install_cloudflared.sh'
+        # Normalise CRLF so a Windows checkout parses exactly like CI's.
+        return script.read_text(encoding='utf-8').replace('\r\n', '\n')
+
+    def test_default_version_is_the_approved_release(self):
+        versions = [
+            match.group('version')
+            for match in _VERSION_DEFAULT_RE.finditer(self._script_text())
+        ]
+        self.assertEqual(len(versions), 1, 'expected exactly one VERSION default in install_cloudflared.sh')
+        self.assertEqual(versions[0], self.APPROVED_VERSION)
+
+    def test_both_architectures_pin_the_approved_digests(self):
+        found: dict[str, tuple[str, str]] = {}
+        for match in _ARCH_BLOCK_RE.finditer(self._script_text()):
+            arms = match.group('arms').split('|')
+            keys = [arch for arch in self.APPROVED_ASSETS if arch in arms]
+            self.assertEqual(len(keys), 1, f'unrecognised architecture case arm: {match.group("arms")}')
+            arch = keys[0]
+            self.assertNotIn(arch, found, f'{arch} is pinned more than once in install_cloudflared.sh')
+            found[arch] = (match.group('asset'), match.group('sha256'))
+        self.assertEqual(
+            sorted(found), sorted(self.APPROVED_ASSETS),
+            'install_cloudflared.sh must pin exactly the supported architectures',
+        )
+        for arch, expected in self.APPROVED_ASSETS.items():
+            self.assertEqual(found[arch], expected, f'{arch} asset or SHA-256 does not match the approved release')
+        # Two different binaries, so a copy-paste of one digest into both arms
+        # must not pass: it would fail verification on one architecture.
+        self.assertNotEqual(found['amd64'][1], found['arm64'][1])
+
+    def test_version_equality_guard_matches_the_default_version(self):
+        """The guard decides whether the built-in digests apply to VERSION.
+
+        It must name the same release as the default, or a bumped VERSION with
+        a stale guard falls through to "DAYGLE_CLOUDFLARED_SHA256 is required"
+        and every install fails.
+        """
+        text = self._script_text()
+        default = _VERSION_DEFAULT_RE.search(text)
+        self.assertIsNotNone(default, 'could not find the VERSION default in install_cloudflared.sh')
+        guards = [match.group('version') for match in _VERSION_GUARD_RE.finditer(text)]
+        self.assertEqual(len(guards), 1, 'expected exactly one version-equality guard in install_cloudflared.sh')
+        self.assertEqual(
+            guards[0], default.group('version'),
+            'the guard that decides whether the built-in digests apply must compare against the default VERSION',
+        )
+
+
+class InstallCloudflaredNoDowngradeTests(TestCase):
+    """An install ahead of the pin survives the next application update.
+
+    Settings -> Cloudflare Tunnel -> Connector Version installs the newest
+    published release, which can be newer than the version pinned in the
+    script. An application update then runs this script with the pinned
+    version; replacing the binary would silently undo the admin's update.
+    """
+
+    def _fake_install(self, directory: Path, version: str) -> Path:
+        install = directory / 'cloudflared'
+        install.write_text(
+            f'#!/bin/sh\necho "cloudflared version {version} (built 2099-01-01-00:00 UTC)"\n',
+            encoding='utf-8',
+        )
+        install.chmod(0o755)
+        return install
+
+    def _run_installer(self, install: Path, *, stub_download: bool = False):
+        env = {
+            key: value for key, value in os.environ.items()
+            if key not in (
+                'DAYGLE_CLOUDFLARED_VERSION',
+                'DAYGLE_CLOUDFLARED_SHA256',
+                'DAYGLE_CLOUDFLARED_FORCE_UPDATE',
+            )
+        }
+        env['DAYGLE_CLOUDFLARED_PATH'] = str(install)
+        if stub_download:
+            # Fail the download decisively instead of reaching GitHub, so the
+            # upgrade path is exercised offline.
+            stub_dir = install.parent / 'stub-bin'
+            stub_dir.mkdir(exist_ok=True)
+            for name in ('wget', 'curl'):
+                stub = stub_dir / name
+                stub.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+                stub.chmod(0o755)
+            env['PATH'] = f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+        return subprocess.run(
+            [BASH, Path(REPO_DIR) / 'scripts' / 'install_cloudflared.sh'],
+            capture_output=True, text=True, check=False, env=env,
+        )
+
+    def test_a_newer_installed_release_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install = self._fake_install(Path(tmp), '2099.1.0')
+            before = install.read_bytes()
+            result = self._run_installer(install)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('newer than the pinned', result.stdout)
+            # Untouched: no download, no replacement.
+            self.assertEqual(install.read_bytes(), before)
+
+    def test_the_pinned_release_is_still_a_no_op(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install = self._fake_install(Path(tmp), InstallCloudflaredPinTests.APPROVED_VERSION)
+            before = install.read_bytes()
+            result = self._run_installer(install)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('already installed', result.stdout)
+            self.assertEqual(install.read_bytes(), before)
+
+    def test_an_older_release_still_gets_the_download_path(self):
+        """The guard must not swallow the normal upgrade case.
+
+        The fake ``curl``/``wget`` fail, so a zero exit here would mean the
+        script wrongly treated an older binary as current.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            install = self._fake_install(Path(tmp), '2026.10.3')
+            before = install.read_bytes()
+            result = self._run_installer(install, stub_download=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn('newer than the pinned', result.stdout)
+            self.assertIn('Installing cloudflared', result.stdout)
+            self.assertEqual(install.read_bytes(), before)
 
 
 # H2 ---------------------------------------------------------------------

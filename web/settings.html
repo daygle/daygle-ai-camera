@@ -533,6 +533,27 @@
         <button id="stopCloudflareTunnelBtn" class="secondary" type="button" disabled>Stop Tunnel</button>
         <button id="restartCloudflareTunnelBtn" class="secondary" type="button" disabled>Restart Tunnel</button>
       </div>
+      <div class="settings-section-header" style="margin-top:1.25rem">
+        <div>
+          <h3 style="margin:0;font-size:1rem">Connector Version</h3>
+          <p class="settings-section-subtitle">Update the <code>cloudflared</code> connector itself to the newest published release, without updating Daygle.</p>
+        </div>
+      </div>
+      <div id="cloudflareConnectorStatus" class="status-panel cloudflare-tunnel-status" aria-live="polite">
+        <div class="cloudflare-tunnel-status-main">
+          <span class="cloudflare-tunnel-status-dot" aria-hidden="true"></span>
+          <div>
+            <strong id="cloudflareConnectorState">Checking Connector…</strong>
+            <span id="cloudflareConnectorDetail">Reading the installed connector version.</span>
+          </div>
+        </div>
+        <span id="cloudflareConnectorVersion" class="cloudflare-token-summary">Version: Checking…</span>
+      </div>
+      <div class="button-row">
+        <button id="checkCloudflareConnectorBtn" class="btn-info" type="button">Check Connector Updates</button>
+        <button id="updateCloudflareConnectorBtn" class="btn-warning" type="button" style="display:none">Update Connector</button>
+      </div>
+      <pre id="cloudflareConnectorOutput" class="update-output" style="display:none"></pre>
     </section>
 
     <section class="card" id="networkAccessSection">

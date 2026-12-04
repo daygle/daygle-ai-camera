@@ -542,6 +542,132 @@ def test_cloudflare_tunnel_loopback_omitted_field_keeps_lan_default(tmp_path, mo
         thread.join(timeout=5)
 
 
+def test_cloudflare_connector_update_is_admin_only(tmp_path, monkeypatch):
+    """Reading or moving the connector binary is an admin action."""
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        csrf = _login(client)
+
+        status, _headers, connector = client.request("/api/settings/system/cloudflare-tunnel/connector")
+        assert status == 200
+        for key in (
+            "binary", "installed_version", "latest_version", "update_available",
+            "can_update", "unavailable_reason", "install_path", "update",
+        ):
+            assert key in connector, key
+
+        client.request(
+            "/api/users",
+            method="POST",
+            json_body={"username": "viewer", "password": "Viewer123!", "role": "viewer"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        viewer = LocalClient(base_url)
+        _login(viewer, "viewer", "Viewer123!")
+        assert viewer.request("/api/settings/system/cloudflare-tunnel/connector")[0] == 403
+        assert viewer.request(
+            "/api/settings/system/cloudflare-tunnel/connector/check", method="POST"
+        )[0] == 403
+        assert viewer.request(
+            "/api/settings/system/cloudflare-tunnel/connector/update", method="POST"
+        )[0] == 403
+
+        anonymous = LocalClient(base_url)
+        assert anonymous.request("/api/settings/system/cloudflare-tunnel/connector")[0] == 401
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_cloudflare_connector_update_runs_the_installer_with_the_checked_digest(tmp_path, monkeypatch):
+    """The apply endpoint shells out with the version and digest the server
+    looked up, never with anything from the request."""
+    from types import SimpleNamespace
+
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+
+    # Imported only after ``_load_app``: the harness wipes and re-imports the
+    # app modules, so a module imported earlier is not the one serving requests
+    # and patching it would leave the real updater in place (which would call
+    # GitHub for real).
+    import app.api.settings_system_router as settings_router
+    from app.cloudflared_updater import CloudflaredUpdater
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        csrf = _login(client)
+
+        digest = "c" * 64
+        release = {
+            "tag_name": "2026.12.0",
+            "assets": [{"name": "cloudflared-linux-amd64", "digest": f"sha256:{digest}"}],
+        }
+        commands = []
+
+        class _Process:
+            def __init__(self):
+                self.stdout = iter(["cloudflared installed at /tmp/cloudflared."])
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                pass
+
+        def fake_popen(command, **kwargs):
+            commands.append(list(command))
+            return _Process()
+
+        fake = CloudflaredUpdater(
+            which=lambda name: None,
+            run=lambda *a, **k: SimpleNamespace(stdout="cloudflared version 2026.11.1 (built today)", stderr=""),
+            popen=fake_popen,
+            fetch=lambda url: release,
+            is_root=lambda: False,
+            container=lambda: False,
+            machine=lambda: "x86_64",
+            system=lambda: "Linux",
+        )
+        monkeypatch.setattr(settings_router, "get_cloudflared_updater", lambda *args, **kwargs: fake)
+
+        status, _headers, checked = client.request(
+            "/api/settings/system/cloudflare-tunnel/connector/check",
+            method="POST",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200
+        assert checked["latest_version"] == "2026.12.0"
+        assert checked["update_available"] is True
+
+        status, _headers, started = client.request(
+            "/api/settings/system/cloudflare-tunnel/connector/update",
+            method="POST",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200
+        assert started["update"]["running"] is True
+
+        deadline = time.time() + 10
+        while True:
+            status, _headers, state = client.request("/api/settings/system/cloudflare-tunnel/connector")
+            assert status == 200
+            if not state["update"]["running"] or time.time() > deadline:
+                break
+            time.sleep(0.02)
+        assert state["update"]["ok"] is True, state["update"]
+        assert commands, "the installer was never run"
+        assert "DAYGLE_CLOUDFLARED_VERSION=2026.12.0" in commands[0]
+        assert f"DAYGLE_CLOUDFLARED_SHA256={digest}" in commands[0]
+        assert commands[0][-1].endswith("install_cloudflared.sh")
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_network_settings_card_persists_and_merges(tmp_path, monkeypatch):
     """The LAN & Proxy Access card saves both fields and partial saves merge."""
     app, _database_path = _load_app(tmp_path, monkeypatch)

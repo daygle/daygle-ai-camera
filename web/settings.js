@@ -732,6 +732,129 @@ document.getElementById('startCloudflareTunnelBtn')?.addEventListener('click', g
 document.getElementById('stopCloudflareTunnelBtn')?.addEventListener('click', guard(() => tunnelAction('stop')));
 document.getElementById('restartCloudflareTunnelBtn')?.addEventListener('click', guard(() => tunnelAction('restart')));
 
+// Connector (the cloudflared binary) updates. The server does the release
+// lookup and keeps the version and checksum; this only drives the card.
+const CONNECTOR_POLL_INTERVAL_MS = 2000;
+const CONNECTOR_POLL_TIMEOUT_MS = 10 * 60 * 1000;
+
+function renderCloudflareConnector(status) {
+  const statusEl = document.getElementById('cloudflareConnectorStatus');
+  const stateEl = document.getElementById('cloudflareConnectorState');
+  const detailEl = document.getElementById('cloudflareConnectorDetail');
+  const versionEl = document.getElementById('cloudflareConnectorVersion');
+  const checkBtn = document.getElementById('checkCloudflareConnectorBtn');
+  const updateBtn = document.getElementById('updateCloudflareConnectorBtn');
+  const outputEl = document.getElementById('cloudflareConnectorOutput');
+  if (!statusEl || !stateEl || !detailEl || !versionEl) return;
+
+  const installed = String(status?.installed_version || '').trim();
+  const latest = String(status?.latest_version || '').trim();
+  const update = status?.update || {};
+  const busy = Boolean(update.running);
+  const reason = String(status?.unavailable_reason || '').trim();
+  let state;
+  let detail;
+  let tone = 'status-ok';
+
+  if (busy) {
+    state = 'Updating Connector…';
+    detail = `Installing cloudflared ${latest || update.version || ''}; this can take a minute.`.replace('  ', ' ');
+    tone = 'status-warning';
+  } else if (update.finished_at && update.ok) {
+    state = 'Connector Updated';
+    detail = `Cloudflared ${update.version || latest} is installed.${update.restarted_tunnel ? ' The tunnel was restarted to use it.' : ''}${update.warning ? ` ${update.warning}` : ''}`;
+    tone = update.warning ? 'status-warning' : 'status-ok';
+  } else if (update.finished_at && update.ok === false) {
+    state = 'Connector Update Failed';
+    detail = String(update.error || 'See the output below.');
+    tone = 'status-error';
+  } else if (status?.error && !latest) {
+    state = 'Connector Check Failed';
+    detail = String(status.error);
+    tone = 'status-error';
+  } else if (status?.update_available) {
+    state = 'Connector Update Available';
+    detail = `Installed ${installed || 'unknown'} \u2192 ${latest}.`;
+    tone = 'status-warning';
+  } else if (status?.update_available === false) {
+    state = 'Connector Up To Date';
+    detail = `Cloudflared ${installed || latest} is the newest release.`;
+  } else {
+    state = 'Connector Version Unknown';
+    detail = 'Use Check Connector Updates to compare with the newest release.';
+    tone = 'status-warning';
+  }
+
+  statusEl.className = `status-panel cloudflare-tunnel-status ${tone}`;
+  stateEl.textContent = state;
+  detailEl.textContent = detail;
+  versionEl.textContent = installed
+    ? `Version: ${installed}${latest && latest !== installed ? ` (latest ${latest})` : ''}`
+    : 'Version: unknown';
+  if (checkBtn) checkBtn.disabled = busy;
+  if (updateBtn) {
+    updateBtn.disabled = busy || Boolean(status?.can_update) === false;
+    updateBtn.style.display = status?.update_available ? '' : 'none';
+  }
+  if (outputEl) {
+    const log = Array.isArray(update.log) ? update.log : [];
+    // Show the installer's tail while it runs and on failure; hide it on a
+    // clean success so the card does not keep a wall of download progress.
+    const visible = busy || (update.finished_at && update.ok === false);
+    outputEl.textContent = visible ? log.slice(-20).join('\n') : '';
+    outputEl.style.display = outputEl.textContent ? '' : 'none';
+  }
+  if (reason && !busy) {
+    detailEl.textContent = `${detail} ${reason}`.trim();
+  }
+}
+
+async function refreshCloudflareConnector() {
+  const status = await api('/api/settings/system/cloudflare-tunnel/connector');
+  renderCloudflareConnector(status);
+  return status;
+}
+
+document.getElementById('checkCloudflareConnectorBtn')?.addEventListener('click', guard(async () => {
+  const checkBtn = document.getElementById('checkCloudflareConnectorBtn');
+  if (checkBtn) checkBtn.disabled = true;
+  try {
+    const status = await api('/api/settings/system/cloudflare-tunnel/connector/check', { method: 'POST' });
+    renderCloudflareConnector(status);
+  } finally {
+    if (checkBtn) checkBtn.disabled = false;
+  }
+}));
+
+document.getElementById('updateCloudflareConnectorBtn')?.addEventListener('click', guard(async () => {
+  if (!window.confirm('Update the Cloudflare connector now? The tunnel restarts when the update finishes, so the site is briefly unreachable through it.')) return;
+  const status = await api('/api/settings/system/cloudflare-tunnel/connector/update', { method: 'POST' });
+  renderCloudflareConnector(status);
+  const deadline = Date.now() + CONNECTOR_POLL_TIMEOUT_MS;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, CONNECTOR_POLL_INTERVAL_MS));
+    const next = await refreshCloudflareConnector();
+    if (!next?.update?.running || Date.now() > deadline) {
+      if (next?.update?.finished_at && next.update.ok) {
+        await refreshCloudflareTunnel().catch(() => {});
+        setMessage('Cloudflare connector updated.');
+      }
+      return;
+    }
+  }
+}));
+
+try {
+  refreshCloudflareConnector().catch((error) => {
+    if (window.daygleAuth?.redirecting) return;
+    renderCloudflareConnector({ error: error?.message || 'Could not read the connector version.' });
+  });
+} catch {
+  // The tunnel card above already surfaces a read failure; never let this
+  // optional section break the rest of the settings page.
+}
+
+
 function bindForm(name, label, endpointName = name, payloadBuilder = null, renderer = null) {
   forms[name].addEventListener('submit', guard(async (event) => {
     event.preventDefault();

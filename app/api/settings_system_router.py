@@ -19,6 +19,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.auth import utc_now
 from app.cloudflare_tunnel import MAX_TUNNEL_TOKEN_LENGTH, CloudflareTunnelSecretStore, resolve_cloudflare_tunnel_settings
+from app.cloudflared_updater import get_cloudflared_updater
 from app.auth_gates import require_admin
 from app.camera_lifecycle import apply_storage_and_recording_settings
 from app.config_facades import (
@@ -221,6 +222,10 @@ def _boolean_setting(payload: dict[str, Any], key: str, default: bool) -> bool:
     return value
 
 
+def _cloudflared_updater():
+    return get_cloudflared_updater(lambda: _state.config, lambda: _state.cloudflare_tunnel_manager)
+
+
 def _tunnel_status(db=None):
     """Tunnel manager status plus the effective ``tunnel_loopback_only`` value.
 
@@ -331,6 +336,54 @@ def restart_cloudflare_tunnel(request: Request):
     if manager is None:
         raise HTTPException(status_code=503, detail='Cloudflare Tunnel manager is not ready.')
     return manager.restart()
+
+
+@router.get('/api/settings/system/cloudflare-tunnel/connector')
+def get_cloudflared_connector_update(request: Request):
+    """Version and update state of the connector binary (no network call)."""
+    require_admin(request)
+    return _cloudflared_updater().status()
+
+
+@router.post('/api/settings/system/cloudflare-tunnel/connector/check')
+def check_cloudflared_connector_update(request: Request):
+    """Look up the newest published cloudflared release.
+
+    The version and digest are cached server-side; the browser never supplies
+    either, and neither is trusted from a release check that failed.
+    """
+    require_admin(request)
+    return _cloudflared_updater().check()
+
+
+@router.post('/api/settings/system/cloudflare-tunnel/connector/update')
+def update_cloudflared_connector(request: Request, db=Depends(get_database)):
+    """Install the newest release that the last check found.
+
+    Runs the pinned installer script so the download is verified against the
+    digest GitHub published; the connector is restarted afterwards when it was
+    running, because a live process keeps the binary it started with.
+    """
+    require_admin(request)
+    updater = _cloudflared_updater()
+    before = updater.status()
+    try:
+        result = updater.start_update()
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    write_audit_log(
+        request, db, 'update', 'settings.cloudflare_tunnel.binary',
+        details={
+            'from': before.get('installed_version'),
+            'to': before.get('latest_version'),
+            'install_path': before.get('install_path'),
+        },
+    )
+    return result
 
 
 @router.put('/api/settings/system/gpu')
