@@ -153,6 +153,8 @@ const WEB_SHARED_GLOBALS = {
   ICONS: 'readonly',
 
   // web/overlay.js - canvas overlay helpers (recordings/timeline playback).
+  overlayBoxColorsReady: 'readonly',
+  overlayColorForDetection: 'readonly',
   drawDetectionBoxesOnCanvas: 'readonly',
   filterObjectPriorityDetections: 'readonly',
   projectDetections: 'readonly',

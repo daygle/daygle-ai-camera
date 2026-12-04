@@ -898,15 +898,31 @@ function ruleToggleCell(attr, on, title, disabled) {
   return `<label class="toggle-control zone-rule-toggle" title="${escapeHtml(title)}"><input type="checkbox" ${attr}${on ? ' checked' : ''}${disabled ? ' disabled' : ''} /><span>${on ? 'On' : 'Off'}</span></label>`;
 }
 
-// Per-object-class card colours, assigned by position within a zone so
-// neighbouring cards stay visually distinct. Motion, Face and Line Crossing
-// already own emerald/blue/amber, which this list deliberately avoids.
-const OBJECT_CARD_COLOURS = ['orange', 'pink', 'lime', 'indigo', 'red', 'yellow', 'fuchsia', 'cyan', 'green'];
+let zoneGroupBoxColors = {};
+
+function applyZoneCardColors(container) {
+  container?.querySelectorAll('[data-zone-card-label]').forEach((card) => {
+    const label = card.dataset.zoneCardLabel;
+    // Group rules use their own colour. Individual detections use the shared
+    // palette where the server has already resolved group inheritance.
+    const groupColor = zoneGroupBoxColors[label];
+    const color = /^#[0-9a-f]{6}$/i.test(groupColor || '') ? groupColor : overlayColorForDetection({ label });
+    card.style.setProperty('--zone-card-accent', color);
+  });
+}
+
+const zoneGroupBoxColorsReady = Promise.resolve(window.daygleAuthReady)
+  .then(() => api('/api/settings/objects'))
+  .then((settings) => { zoneGroupBoxColors = settings?.group_box_colors || {}; })
+  .catch(() => { /* the shared overlay palette still applies */ });
+
+Promise.all([overlayBoxColorsReady, zoneGroupBoxColorsReady]).then(() => {
+  // A slow settings response must preserve any input the operator is editing.
+  applyZoneCardColors(document.getElementById('objectDetectionRules'));
+});
 
 // Object-class cards for a zone's detection panel, rendered in the same card
-// shape as Motion/Face/Line Crossing (renderMotionCard etc.) and given their
-// own accent colour. Motion and face are excluded here - they get their own
-// dedicated cards below.
+// shape as Motion/Face/Line Crossing (renderMotionCard etc.).
 function renderObjectRules(zone, zoneIndex) {
   zone.object_rules = normalizeObjectRules(zone);
   const rules = zone.object_rules
@@ -918,17 +934,16 @@ function renderObjectRules(zone, zoneIndex) {
   if (!rules.length) {
     return '<p class="muted empty-message zone-object-empty">No object classes in this area yet. Add one from the picker above - or use Motion, Face or Line Crossing below.</p>';
   }
-  return rules.map(({ rule, ruleIndex }, order) => {
+  return rules.map(({ rule, ruleIndex }) => {
     const key = `${zoneIndex}:${ruleIndex}`;
     const label = escapeHtml(titleCase(rule.label));
     const lower = label.toLowerCase();
     const enabled = rule.enabled !== false;
-    const colour = OBJECT_CARD_COLOURS[order % OBJECT_CARD_COLOURS.length];
     const panelKey = `${zoneIndex}:${rule.id || ruleIndex}`;
     const limitsOpen = openObjectLimitPanels.has(panelKey);
     const limitCount = objectBoxLimitCount(rule);
     return `
-      <div class="zone-detect-card zone-card--${colour}${enabled ? ' is-enabled' : ''}" data-zone-object-for="${key}">
+      <div class="zone-detect-card zone-card--overlay${enabled ? ' is-enabled' : ''}" data-zone-card-label="${escapeHtml(rule.label)}" data-zone-object-for="${key}">
         <div class="zone-detect-card-name">
           <span class="zone-rule-icon" aria-hidden="true">🔍</span>
           <strong>${label}</strong>
@@ -1014,7 +1029,7 @@ function renderMotionCard(zone, zoneIndex) {
       </div>
     </div>` : '<p class="muted tripwire-hint tripwire-hint-off">Turn this on to trigger when this area of the footage moves.</p>';
   return `
-    <div class="zone-tripwire-card zone-card--emerald${enabled ? ' is-enabled' : ''}" data-zone-motion-for="${zoneIndex}">
+    <div class="zone-tripwire-card zone-card--overlay${enabled ? ' is-enabled' : ''}" data-zone-card-label="motion" data-zone-motion-for="${zoneIndex}">
       <div class="zone-tripwire-head">
         <div class="zone-tripwire-title"><span class="zone-rule-icon" aria-hidden="true">⟳</span><strong>Motion</strong><span class="muted zone-tripwire-sub">Trigger when this area moves</span></div>
         ${ruleToggleCell(`data-zone-motion-toggle="${zoneIndex}"`, enabled, 'Enable or disable motion detection in this area', false)}
@@ -1043,7 +1058,7 @@ function renderFaceCard(zone, zoneIndex) {
       </div>
     </div>` : '<p class="muted tripwire-hint tripwire-hint-off">Turn this on to detect and recognize faces in this area.</p>';
   return `
-    <div class="zone-tripwire-card zone-card--blue${enabled ? ' is-enabled' : ''}" data-zone-face-for="${zoneIndex}">
+    <div class="zone-tripwire-card zone-card--overlay${enabled ? ' is-enabled' : ''}" data-zone-card-label="face" data-zone-face-for="${zoneIndex}">
       <div class="zone-tripwire-head">
         <div class="zone-tripwire-title"><span class="zone-rule-icon" aria-hidden="true">👤</span><strong>Face</strong><span class="muted zone-tripwire-sub">Detect and recognize faces in this area</span></div>
         ${ruleToggleCell(`data-zone-face-toggle="${zoneIndex}"`, enabled, 'Enable or disable face detection in this area', false)}
@@ -1447,6 +1462,7 @@ function renderObjectDetectionRules() {
         ${renderAiTagsCard(zone, zoneIndex)}
       </div>`;
   }).join('');
+  applyZoneCardColors(container);
   bindObjectRuleControls();
 }
 

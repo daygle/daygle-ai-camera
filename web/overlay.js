@@ -663,4 +663,5 @@ function drawDetectionBoxesOnCanvas(canvas, detections, referenceEl) {
   }
 }
 
-loadOverlayBoxColors();
+// eslint-disable-next-line no-unused-vars -- Zones refreshes its card accents when the palette arrives
+const overlayBoxColorsReady = loadOverlayBoxColors();
