@@ -65,6 +65,37 @@ test('motion and object detections use distinct overlay colors', () => {
   assert.equal(sandbox.overlayColorForDetection({ label: 'person', confidence: 0.9 }), '#47d6ff');
 });
 
+test('Zones cards pick up the server overlay palette without replacing the cards', async () => {
+  const accents = {};
+  const cards = ['person', 'cat', 'animal', 'motion', 'face', 'car'].map((label) => ({
+    dataset: { zoneCardLabel: label },
+    style: { setProperty(property, value) {
+      assert.equal(property, '--zone-card-accent');
+      accents[label] = value;
+    } },
+  }));
+  const container = { querySelectorAll: () => cards };
+  const zoneSource = readFileSync(path.resolve(here, '../web/zones.js'), 'utf8');
+  const colorCode = zoneSource.slice(zoneSource.indexOf('let zoneGroupBoxColors'), zoneSource.indexOf('// Object-class cards'));
+  const requests = [];
+  const context = vm.createContext({
+    window: {},
+    document: { getElementById: () => container },
+    api(route) {
+      requests.push(route);
+      if (route === '/api/settings/objects') return { group_box_colors: { animal: '#e5ae31', car: 'invalid' } };
+      return { box_colors: { person: '#ff0055', cat: '#e5ae31', motion: '#00ee55', face: '#6688ff' } };
+    },
+  });
+  vm.runInContext(overlaySource, context);
+  await vm.runInContext(colorCode, context);
+  assert.deepEqual(accents, {
+    person: '#ff0055', cat: '#e5ae31', animal: '#e5ae31',
+    motion: '#00ee55', face: '#6688ff', car: '#47d6ff',
+  });
+  assert.deepEqual(requests.sort(), ['/api/overlay/box_colors', '/api/settings/objects']);
+});
+
 
 test('object priority removes overlapping playback motion but keeps unrelated motion', () => {
   const person = { label: 'person', confidence: 0.9, box: box(0.2) };

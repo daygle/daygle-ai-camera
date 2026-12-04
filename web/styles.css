@@ -1483,22 +1483,19 @@ input[type="file"] { padding: 10px; }
   background: var(--zone-card-bg, color-mix(in srgb, var(--accent) 8%, transparent));
 }
 /* Colour variants: one per accent, set on the card element. */
-.zone-card--emerald { --zone-card-accent:#34d399; --zone-card-border:rgba(52,211,153,.3); --zone-card-border-strong:rgba(52,211,153,.55); --zone-card-bg:rgba(52,211,153,.05); }
 .zone-card--sky { --zone-card-accent:#38bdf8; --zone-card-border:rgba(56,189,248,.3); --zone-card-border-strong:rgba(56,189,248,.55); --zone-card-bg:rgba(56,189,248,.05); }
-.zone-card--blue { --zone-card-accent:#60a5fa; --zone-card-border:rgba(96,165,250,.3); --zone-card-border-strong:rgba(96,165,250,.55); --zone-card-bg:rgba(96,165,250,.05); }
 .zone-card--teal { --zone-card-accent:#2dd4bf; --zone-card-border:rgba(45,212,191,.3); --zone-card-border-strong:rgba(45,212,191,.55); --zone-card-bg:rgba(45,212,191,.05); }
 .zone-card--violet { --zone-card-accent:#a78bfa; --zone-card-border:rgba(167,139,250,.3); --zone-card-border-strong:rgba(167,139,250,.55); --zone-card-bg:rgba(167,139,250,.05); }
 .zone-card--rose { --zone-card-accent:#fb7185; --zone-card-border:rgba(251,113,133,.3); --zone-card-border-strong:rgba(251,113,133,.55); --zone-card-bg:rgba(251,113,133,.05); }
 .zone-card--amber { --zone-card-accent:#fbbf24; --zone-card-border:rgba(251,191,36,.3); --zone-card-border-strong:rgba(251,191,36,.55); --zone-card-bg:rgba(251,191,36,.05); }
-.zone-card--orange { --zone-card-accent:#fb923c; --zone-card-border:rgba(251,146,60,.3); --zone-card-border-strong:rgba(251,146,60,.55); --zone-card-bg:rgba(251,146,60,.05); }
-.zone-card--pink { --zone-card-accent:#f472b6; --zone-card-border:rgba(244,114,182,.3); --zone-card-border-strong:rgba(244,114,182,.55); --zone-card-bg:rgba(244,114,182,.05); }
-.zone-card--lime { --zone-card-accent:#a3e635; --zone-card-border:rgba(163,230,53,.3); --zone-card-border-strong:rgba(163,230,53,.55); --zone-card-bg:rgba(163,230,53,.05); }
-.zone-card--indigo { --zone-card-accent:#818cf8; --zone-card-border:rgba(129,140,248,.3); --zone-card-border-strong:rgba(129,140,248,.55); --zone-card-bg:rgba(129,140,248,.05); }
-.zone-card--red { --zone-card-accent:#f87171; --zone-card-border:rgba(248,113,113,.3); --zone-card-border-strong:rgba(248,113,113,.55); --zone-card-bg:rgba(248,113,113,.05); }
-.zone-card--yellow { --zone-card-accent:#facc15; --zone-card-border:rgba(250,204,21,.3); --zone-card-border-strong:rgba(250,204,21,.55); --zone-card-bg:rgba(250,204,21,.05); }
-.zone-card--fuchsia { --zone-card-accent:#e879f9; --zone-card-border:rgba(232,121,249,.3); --zone-card-border-strong:rgba(232,121,249,.55); --zone-card-bg:rgba(232,121,249,.05); }
 .zone-card--cyan { --zone-card-accent:#22d3ee; --zone-card-border:rgba(34,211,238,.3); --zone-card-border-strong:rgba(34,211,238,.55); --zone-card-bg:rgba(34,211,238,.05); }
-.zone-card--green { --zone-card-accent:#4ade80; --zone-card-border:rgba(74,222,128,.3); --zone-card-border-strong:rgba(74,222,128,.55); --zone-card-bg:rgba(74,222,128,.05); }
+.zone-card--overlay {
+  --zone-card-accent: #47d6ff;
+  --zone-card-border: color-mix(in srgb, var(--zone-card-accent) 30%, transparent);
+  --zone-card-border-strong: color-mix(in srgb, var(--zone-card-accent) 55%, transparent);
+  --zone-card-bg: color-mix(in srgb, var(--zone-card-accent) 5%, transparent);
+}
+.zone-tripwire-card.zone-card--overlay { border-left-color: var(--zone-card-accent); }
 /* Object-class cards: a compact, scannable row - the object name on the left,
    then the Detect / Record toggles, minimum confidence, and Remove on the
    right. Fields wrap below the name on narrow screens. */
