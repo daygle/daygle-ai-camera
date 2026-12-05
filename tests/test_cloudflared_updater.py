@@ -211,6 +211,34 @@ class StatusTests(TestCase):
         with self.assertRaises(PermissionError):
             updater.start_update()
 
+    def test_a_failed_recheck_clears_the_release_it_could_not_verify(self):
+        """A version we can no longer confirm must not stay on the card.
+
+        Keeping the earlier success would leave the card advertising an update
+        and leave the update button able to install it from a stale digest.
+        """
+        failing = {'now': False}
+
+        def fetch(url):
+            if failing['now']:
+                raise OSError('network down')
+            return RELEASE_PAYLOAD
+
+        updater, _ = make_updater(fetch=fetch)
+        first = updater.check()
+        self.assertEqual(first['latest_version'], '2026.12.0')
+        self.assertTrue(first['update_available'])
+
+        failing['now'] = True
+        second = updater.check()
+        self.assertIsNone(second['latest_version'])
+        self.assertIsNone(second['update_available'])
+        self.assertIn('Could not check GitHub', second['error'])
+        self.assertFalse(second['can_update'])
+        # No version to install and no digest left to verify one against.
+        with self.assertRaises(PermissionError):
+            updater.start_update()
+
     def test_container_install_is_refused(self):
         updater, _ = make_updater(container=lambda: True)
         status = updater.check()

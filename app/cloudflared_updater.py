@@ -293,7 +293,11 @@ class CloudflaredUpdater:
         arch = self.arch()
         if arch is None:
             with self._lock:
-                self._release.update({'error': f'No cloudflared release is published for {self._machine()}.'})
+                self._release = {
+                    'latest_version': None,
+                    'sha256': None,
+                    'error': f'No cloudflared release is published for {self._machine()}.',
+                }
             return
         try:
             payload = self._fetch(RELEASES_URL)
@@ -302,8 +306,16 @@ class CloudflaredUpdater:
             release = parse_release(payload, arch)
         except Exception as exc:  # noqa: BLE001 - network, TLS, rate limit and odd payloads all mean "unknown"
             logger.warning('cloudflared release check failed (%s).', type(exc).__name__)
+            # Replace rather than update: a version and digest from an earlier
+            # successful check are no longer verified, so keeping them would
+            # leave the card advertising an update (and offer to install it)
+            # from a release this server can no longer confirm still exists.
             with self._lock:
-                self._release.update({'error': 'Could not check GitHub for a newer cloudflared.'})
+                self._release = {
+                    'latest_version': None,
+                    'sha256': None,
+                    'error': 'Could not check GitHub for a newer cloudflared.',
+                }
             return
         with self._lock:
             self._release = {**release, 'error': None}
