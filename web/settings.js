@@ -763,6 +763,10 @@ function renderCloudflareConnector(status) {
     state = 'Updating Connector…';
     detail = `Installing cloudflared ${latest || update.version || ''}; this can take a minute.`.replace('  ', ' ');
     tone = 'status-warning';
+  } else if (update.lost_contact) {
+    state = 'Connector Status Unknown';
+    detail = `${String(update.error || 'Lost contact with Daygle while the connector was updating.')} The update may still be running; use Check Connector Updates to see where it got to.`;
+    tone = 'status-warning';
   } else if (update.finished_at && update.ok) {
     state = 'Connector Updated';
     detail = `Cloudflared ${update.version || latest} is installed.${update.restarted_tunnel ? ' The tunnel was restarted to use it.' : ''}${update.warning ? ` ${update.warning}` : ''}`;
@@ -830,6 +834,23 @@ function connectorFailureMessage(prefix, error) {
   return detail ? `${prefix}: ${detail}.` : `${prefix}; the server sent no reason.`;
 }
 
+function showConnectorLostContact(error, message = null) {
+  if (window.daygleAuth?.redirecting) return;
+  // A poll that fails, or that gives up, says nothing about the update itself:
+  // it may have finished, or still be running. Do not call it failed; report
+  // that the page lost track, keep the known version, and point at a re-check.
+  const previous = lastConnectorStatus || {};
+  renderCloudflareConnector({
+    ...previous,
+    update: {
+      ...(previous.update || {}),
+      lost_contact: true,
+      running: false,
+      error: message || connectorFailureMessage('Lost contact with Daygle while the connector was updating', error),
+    },
+  });
+}
+
 function showConnectorUpdateFailure(error) {
   if (window.daygleAuth?.redirecting) return;
   // Reuse the last known status so the installed version stays on the card,
@@ -882,12 +903,24 @@ document.getElementById('updateCloudflareConnectorBtn')?.addEventListener('click
   const deadline = Date.now() + CONNECTOR_POLL_TIMEOUT_MS;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, CONNECTOR_POLL_INTERVAL_MS));
-    const next = await refreshCloudflareConnector();
-    if (!next?.update?.running || Date.now() > deadline) {
+    let next;
+    try {
+      next = await refreshCloudflareConnector();
+    } catch (error) {
+      showConnectorLostContact(error);
+      return;
+    }
+    if (!next?.update?.running) {
       if (next?.update?.finished_at && next.update.ok) {
         await refreshCloudflareTunnel().catch(() => {});
         setMessage('Cloudflare connector updated.');
       }
+      return;
+    }
+    if (Date.now() > deadline) {
+      // Still running when the polling window closes: the card must not sit on
+      // "Updating Connector…" forever, and the update may well have finished.
+      showConnectorLostContact(null, `Stopped waiting for the update after ${CONNECTOR_POLL_TIMEOUT_MS / 60000} minutes.`);
       return;
     }
   }
