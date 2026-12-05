@@ -822,6 +822,32 @@ async function refreshCloudflareConnector() {
   return showConnectorStatus(await api('/api/settings/system/cloudflare-tunnel/connector'));
 }
 
+// A refused or dropped request never returns a status, so the handler has to
+// render the failure itself; otherwise the card keeps its previous text and
+// the click looks like it did nothing.
+function connectorFailureMessage(prefix, error) {
+  const detail = String(error?.message || '').trim().replace(/[.!?]+$/, '');
+  return detail ? `${prefix}: ${detail}.` : `${prefix}; the server sent no reason.`;
+}
+
+function showConnectorUpdateFailure(error) {
+  if (window.daygleAuth?.redirecting) return;
+  // Reuse the last known status so the installed version stays on the card,
+  // and report through the update-failure branch: the release is known here,
+  // it is the request that never reached the server.
+  const previous = lastConnectorStatus || {};
+  renderCloudflareConnector({
+    ...previous,
+    update: {
+      ...(previous.update || {}),
+      running: false,
+      finished_at: Date.now() / 1000,
+      ok: false,
+      error: connectorFailureMessage('The update did not start', error),
+    },
+  });
+}
+
 document.getElementById('checkCloudflareConnectorBtn')?.addEventListener('click', guard(async () => {
   const checkBtn = document.getElementById('checkCloudflareConnectorBtn');
   if (checkBtn) checkBtn.disabled = true;
@@ -834,14 +860,11 @@ document.getElementById('checkCloudflareConnectorBtn')?.addEventListener('click'
     // of leaving it on "Version Unknown" as if nothing had been tried. The
     // last known version is kept, and the stale release is dropped so the
     // update button is not offered for one this check could not confirm.
-    const detail = String(error?.message || '').trim().replace(/[.!?]+$/, '');
     renderCloudflareConnector({
       ...(lastConnectorStatus || {}),
       latest_version: null,
       update_available: null,
-      error: detail
-        ? `The check did not run: ${detail}.`
-        : 'The check did not run; the server sent no reason.',
+      error: connectorFailureMessage('The check did not run', error),
     });
   } finally {
     if (checkBtn) checkBtn.disabled = false;
@@ -850,7 +873,12 @@ document.getElementById('checkCloudflareConnectorBtn')?.addEventListener('click'
 
 document.getElementById('updateCloudflareConnectorBtn')?.addEventListener('click', guard(async () => {
   if (!window.confirm('Update the Cloudflare connector now? The tunnel restarts when the update finishes, so the site is briefly unreachable through it.')) return;
-  showConnectorStatus(await api('/api/settings/system/cloudflare-tunnel/connector/update', { method: 'POST' }));
+  try {
+    showConnectorStatus(await api('/api/settings/system/cloudflare-tunnel/connector/update', { method: 'POST' }));
+  } catch (error) {
+    showConnectorUpdateFailure(error);
+    return;
+  }
   const deadline = Date.now() + CONNECTOR_POLL_TIMEOUT_MS;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, CONNECTOR_POLL_INTERVAL_MS));
