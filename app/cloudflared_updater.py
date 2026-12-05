@@ -210,6 +210,20 @@ class CloudflaredUpdater:
             return None
         return parse_version(f'{result.stdout or ""}\n{result.stderr or ""}')
 
+    def _system_binary_problem(self) -> str | None:
+        """Why the binary on ``PATH`` cannot be replaced, or ``None`` when it can.
+
+        Returns the message instead of raising it: the text is written here
+        rather than taken from an exception, so it is safe to put in the status
+        payload the browser receives.
+        """
+        if self._is_root() or self._which('sudo'):
+            return None
+        system = self._which(DEFAULT_CLOUDFLARED_BINARY)
+        if not system:
+            return None
+        return f'{system} is not writable by Daygle. Run the service as root or grant it passwordless sudo.'
+
     def _install_target(self) -> tuple[Path, bool]:
         """Return (install path, needs sudo) for a path this server can write.
 
@@ -220,11 +234,9 @@ class CloudflaredUpdater:
             return SYSTEM_BINARY, False
         if self._which('sudo'):
             return SYSTEM_BINARY, True
-        system = self._which(DEFAULT_CLOUDFLARED_BINARY)
-        if system:
-            raise PermissionError(
-                f'{system} is not writable by Daygle. Run the service as root or grant it passwordless sudo.'
-            )
+        problem = self._system_binary_problem()
+        if problem:
+            raise PermissionError(problem)
         return Path(sys.prefix) / 'bin' / DEFAULT_CLOUDFLARED_BINARY, False
 
     def unavailable_reason(self) -> str | None:
@@ -244,11 +256,9 @@ class CloudflaredUpdater:
             error = self._release['error']
         if not latest or not sha256:
             return error or 'Check for updates first.'
-        try:
-            self._install_target()
-        except PermissionError as exc:
-            return str(exc)
-        return None
+        # Computed, not caught: an exception's message must never be echoed to
+        # the browser (this string is served in the status payload).
+        return self._system_binary_problem()
 
     # -- status ------------------------------------------------------------
 
@@ -399,7 +409,8 @@ class CloudflaredUpdater:
                     error = f'The installer exited with status {returncode}; see the output below.'
         except Exception as exc:  # noqa: BLE001 - reported to the page, never raised on the worker thread
             logger.warning('cloudflared update could not run: %s', exc)
-            error = f'The update could not run ({type(exc).__name__}). See the application log.'
+            # Nothing from the exception reaches the page; the log has the detail.
+            error = 'The update could not run. See the application log.'
         warning = None
         restarted = None
         if ok:

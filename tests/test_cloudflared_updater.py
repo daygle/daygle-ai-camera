@@ -10,6 +10,7 @@ running connector (a live process keeps the binary it started with).
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -271,8 +272,16 @@ class StatusTests(TestCase):
         status = updater.check()
         self.assertFalse(status['can_update'])
         self.assertIn('not writable', status['unavailable_reason'])
-        with self.assertRaises(PermissionError):
+        # The reason is written for the card, never taken from an exception:
+        # nothing exception-shaped may appear in the payload the page receives.
+        serialized = json.dumps(status)
+        self.assertNotIn('PermissionError', serialized)
+        self.assertNotIn('Traceback', serialized)
+        self.assertNotIn('raise ', serialized)
+        with self.assertRaises(PermissionError) as caught:
             updater.start_update()
+        # One authored message, whether read from the card or raised to the route.
+        self.assertEqual(str(caught.exception), status['unavailable_reason'])
 
 
 class UpdateTests(TestCase):
