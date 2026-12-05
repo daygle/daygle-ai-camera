@@ -119,6 +119,29 @@ test('an expired polling window reports lost contact instead of polling forever'
   assert.match(body, /error: message \|\| connectorFailureMessage/, 'an explicit message wins over a request error');
 });
 
+test('a failed first read reports unknown status, not a failed check', () => {
+  // The page-load read has its own failure path; it must not run through the
+  // "Connector Check Failed" branch, because no check was ever requested.
+  assert.match(
+    settingsJs,
+    /read_failed: true,\n\s+error: connectorFailureMessage\('Could not read the connector version', error\),/,
+    'the first read must render its own failure with the server reason',
+  );
+
+  const render = functionBody('renderCloudflareConnector');
+  const readBranch = render.indexOf('status?.read_failed');
+  assert.notEqual(readBranch, -1, 'the card needs a read-failure branch');
+  assert.ok(
+    readBranch < render.indexOf('status?.error && !latest'),
+    'it must win over the check-failed branch',
+  );
+  const slice = render.slice(readBranch, readBranch + 600);
+  assert.match(slice, /Connector Status Unknown/, 'a read failure is an unknown state, not a check result');
+  assert.match(slice, /Check Connector Updates/, 'it must tell the operator to re-check');
+  assert.doesNotMatch(slice, /Connector Check Failed/, 'no check ran, so nothing can have failed');
+  assert.match(slice, /status\.error/, 'the read error itself must be shown');
+});
+
 test('the lost-contact render keeps the version and asks for a re-check', () => {
   const body = functionBody('showConnectorLostContact');
   assert.match(body, /const previous = lastConnectorStatus \|\| \{\};/);

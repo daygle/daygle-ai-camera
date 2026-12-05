@@ -763,6 +763,12 @@ function renderCloudflareConnector(status) {
     state = 'Updating Connector…';
     detail = `Installing cloudflared ${latest || update.version || ''}; this can take a minute.`.replace('  ', ' ');
     tone = 'status-warning';
+  } else if (status?.read_failed) {
+    // The first read never answered, so nothing was checked: say the state is
+    // unknown and point at the button that will actually ask.
+    state = 'Connector Status Unknown';
+    detail = `${String(status.error || 'Could not read the connector version.')} Use Check Connector Updates to try again.`;
+    tone = 'status-warning';
   } else if (update.lost_contact) {
     state = 'Connector Status Unknown';
     detail = `${String(update.error || 'Lost contact with Daygle while the connector was updating.')} The update may still be running; use Check Connector Updates to see where it got to.`;
@@ -929,7 +935,10 @@ document.getElementById('updateCloudflareConnectorBtn')?.addEventListener('click
 try {
   refreshCloudflareConnector().catch((error) => {
     if (window.daygleAuth?.redirecting) return;
-    renderCloudflareConnector({ error: error?.message || 'Could not read the connector version.' });
+    renderCloudflareConnector({
+      read_failed: true,
+      error: connectorFailureMessage('Could not read the connector version', error),
+    });
   });
 } catch {
   // The tunnel card above already surfaces a read failure; never let this
