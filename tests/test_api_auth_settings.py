@@ -668,6 +668,86 @@ def test_cloudflare_connector_update_runs_the_installer_with_the_checked_digest(
         thread.join(timeout=5)
 
 
+def test_connector_drops_a_release_it_can_no_longer_verify(tmp_path, monkeypatch):
+    """After a failed re-check the API must not keep offering the old release.
+
+    It must report no latest version and refuse the update, instead of letting
+    the card install from a digest the server can no longer confirm.
+    """
+    from types import SimpleNamespace
+
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        csrf = _login(client)
+
+        import app.api.settings_system_router as settings_router
+        from app.cloudflared_updater import CloudflaredUpdater
+
+        failing = {"now": False}
+        release = {
+            "tag_name": "2026.12.0",
+            "assets": [{"name": "cloudflared-linux-amd64", "digest": "sha256:" + "e" * 64}],
+        }
+
+        def fetch(url):
+            if failing["now"]:
+                raise OSError("network down")
+            return release
+
+        fake = CloudflaredUpdater(
+            which=lambda name: None,
+            run=lambda *a, **k: SimpleNamespace(stdout="cloudflared version 2026.11.1 (built today)", stderr=""),
+            popen=lambda *a, **k: None,
+            fetch=fetch,
+            is_root=lambda: False,
+            container=lambda: False,
+            machine=lambda: "x86_64",
+            system=lambda: "Linux",
+        )
+        monkeypatch.setattr(settings_router, "get_cloudflared_updater", lambda *args, **kwargs: fake)
+
+        status, _headers, checked = client.request(
+            "/api/settings/system/cloudflare-tunnel/connector/check",
+            method="POST",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200
+        assert checked["latest_version"] == "2026.12.0"
+        assert checked["update_available"] is True
+
+        failing["now"] = True
+        status, _headers, failed = client.request(
+            "/api/settings/system/cloudflare-tunnel/connector/check",
+            method="POST",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200
+        assert failed["latest_version"] is None
+        assert failed["update_available"] is None
+        assert "Could not check GitHub" in failed["error"]
+
+        # The stored status the page polls must not resurrect the old release.
+        status, _headers, after = client.request("/api/settings/system/cloudflare-tunnel/connector")
+        assert status == 200
+        assert after["latest_version"] is None
+        assert after["update_available"] is None
+        assert after["can_update"] is False
+
+        status, _headers, refused = client.request(
+            "/api/settings/system/cloudflare-tunnel/connector/update",
+            method="POST",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 403
+        assert "Could not check GitHub" in refused["detail"]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_network_settings_card_persists_and_merges(tmp_path, monkeypatch):
     """The LAN & Proxy Access card saves both fields and partial saves merge."""
     app, _database_path = _load_app(tmp_path, monkeypatch)
