@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -607,12 +608,17 @@ def test_cloudflare_connector_update_runs_the_installer_with_the_checked_digest(
             "assets": [{"name": "cloudflared-linux-amd64", "digest": f"sha256:{digest}"}],
         }
         commands = []
+        # The fake installer finishes in microseconds, while the worker thread
+        # that runs it races the response that reports it as started. Hold it
+        # open so the start state is observed deterministically on any machine.
+        released = threading.Event()
 
         class _Process:
             def __init__(self):
                 self.stdout = iter(["cloudflared installed at /tmp/cloudflared."])
 
             def wait(self, timeout=None):
+                released.wait(timeout)
                 return 0
 
             def kill(self):
@@ -649,7 +655,14 @@ def test_cloudflare_connector_update_runs_the_installer_with_the_checked_digest(
             headers={"X-CSRF-Token": csrf},
         )
         assert status == 200
-        assert started["update"]["running"] is True
+        assert started["update"]["running"] is True, started["update"]
+
+        # While the installer is still open the status must say so, not present
+        # the update as already finished.
+        status, _headers, held = client.request("/api/settings/system/cloudflare-tunnel/connector")
+        assert status == 200
+        assert held["update"]["running"] is True, held["update"]
+        released.set()
 
         deadline = time.time() + 10
         while True:
@@ -664,6 +677,7 @@ def test_cloudflare_connector_update_runs_the_installer_with_the_checked_digest(
         assert f"DAYGLE_CLOUDFLARED_SHA256={digest}" in commands[0]
         assert commands[0][-1].endswith("install_cloudflared.sh")
     finally:
+        released.set()
         server.should_exit = True
         thread.join(timeout=5)
 
