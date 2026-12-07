@@ -1,7 +1,7 @@
 fastapi>=0.165.0,<1.0
 uvicorn[standard]>=0.55.0,<1.0
 PyYAML>=6.0.4,<7.0
-bcrypt>=5.0.0,<6.0  # 5.0+ raises ValueError for passwords > 72 bytes (guard in auth.py)
+bcrypt>=5.1.0,<6.0  # 5.0+ raises ValueError for passwords > 72 bytes (guard in auth.py)
 # numpy 2.3 raised its minimum to Python 3.11 (now the project floor) and 2.5
 # to Python 3.12. The ceiling below 2.3 is held for now as a deliberate
 # no-runtime-change freeze on the detection stack; bumping it requires
