@@ -7,8 +7,8 @@
 #
 # Used by scripts/install_test_deps.sh and the web-auth job in
 # .github/workflows/python-app.yml, so a local run and CI resolve the same set.
-fastapi>=0.165.1,<1.0
-uvicorn>=0.55.0,<1.0
+fastapi>=0.165.2,<1.0
+uvicorn>=0.56.0,<1.0
 PyYAML>=6.0.4,<7.0
 bcrypt>=5.1.0,<6.0
 python-multipart>=0.0.34,<1.0
@@ -22,6 +22,6 @@ tzdata>=2026.6
 # ``requirements-test.txt`` is installed without ``requirements.txt``, so
 # without this pin ``fastapi.testclient`` raises at import time and every
 # suite that collects it fails before running a single test.
-httpx2>=2.18.0,<3.0
+httpx2>=2.18.1,<3.0
 pytest
 pytest-cov
