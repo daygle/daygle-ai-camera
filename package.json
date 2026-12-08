@@ -11,12 +11,12 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",
-    "globals": "^17.14.0"
+    "globals": "^17.15.0"
   },
   "engines": {
     "node": ">=22"
   },
   "overrides": {
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.11"
   }
 }
