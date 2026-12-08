@@ -74,6 +74,14 @@ def _export_kwargs(nms_free: bool, precision: str = 'fp32', device: str = 'auto'
     are usable on the exported model (the Ultralytics default opset often
     lands below 13 and skips some CPU-friendly fusions).
 
+    ``max_det=300`` is always set: it caps the YOLO26 end-to-end head at the
+    ``[1, 300, 6]`` output ``_postprocess_nms_free`` decodes. Ultralytics
+    8.4.230 raised the unset export default from 300 to 1000, which would
+    emit ``[1, 1000, 6]`` -- outside the ``< 1000`` bound
+    ``OnnxYoloDetector._shape_looks_nms_free`` uses to recognise an NMS-free
+    head, so the output would be misread as a grid head. Grid-head (nms=None)
+    exports ignore it (byte-identical either way).
+
     ``precision='fp16'`` emits ``quantize=16`` (Ultralytics 8.4.172+ replaced
     the deprecated ``half=True`` with it) when ``device`` is ``'cuda'``
     OR ``'auto'`` (the default) AND ``onnxruntime-gpu`` is registered on the
@@ -91,7 +99,9 @@ def _export_kwargs(nms_free: bool, precision: str = 'fp32', device: str = 'auto'
     # nms=False = end-to-end/NMS-free head (YOLO26); nms=None = standard
     # export with runtime NMS (YOLOv8/11). Replaces the deprecated end2end
     # kwarg (Ultralytics >=8.4.172).
-    parts = ["format='onnx'", f"nms={'False' if nms_free else 'None'}", 'opset=13']
+    # max_det=300 pins the YOLO26 end-to-end output at [1, 300, 6]; see the
+    # docstring (Ultralytics 8.4.230 changed the unset default to 1000).
+    parts = ["format='onnx'", f"nms={'False' if nms_free else 'None'}", 'opset=13', 'max_det=300']
     # Delegate the precision rule to its single source of truth in
     # ``app.quantization.precision_export_kwargs``: fp16 emits ``quantize=16``
     # when ``device`` is 'cuda' OR 'auto' (the default) AND onnxruntime-gpu

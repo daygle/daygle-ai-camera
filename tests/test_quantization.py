@@ -179,6 +179,32 @@ def test_export_kwargs_fp16_auto_gpu_emits_quantize_16(monkeypatch):
     assert 'quantize=16' in kwargs
 
 
+@pytest.mark.parametrize('nms_free', [True, False])
+def test_export_kwargs_pins_max_det_300(monkeypatch, nms_free):
+    """Every export pins ``max_det=300``. Ultralytics 8.4.230 raised the
+    unset export default to 1000, which turns a YOLO26 end-to-end export into
+    ``[1, 1000, 6]``; ``_shape_looks_nms_free`` only accepts fewer than 1000
+    rows, so that output would be decoded as a grid head. 300 keeps the export
+    byte-identical to Ultralytics <=8.4.226."""
+    import app.model_management as mm
+    quantization = importlib.import_module('app.quantization')  # live module -- see fp16_auto_gpu test
+
+    monkeypatch.setattr(mm, '_onnxslim_available', lambda: False)
+    monkeypatch.setattr(quantization, 'onnxruntime_gpu_available', lambda: False)
+    parts = [part.strip() for part in mm._export_kwargs(nms_free=nms_free).split(',')]
+    assert 'max_det=300' in parts
+
+
+def test_nms_free_shape_bound_rejects_ultralytics_1000_default():
+    """Guards the reason for ``max_det=300``: the 300-row YOLO26 output is
+    recognised as NMS-free, the 1000-row one Ultralytics 8.4.230 would emit by
+    default is not."""
+    from app.detector import OnnxYoloDetector
+
+    assert OnnxYoloDetector._shape_looks_nms_free((1, 300, 6)) is True
+    assert OnnxYoloDetector._shape_looks_nms_free((1, 1000, 6)) is False
+
+
 def test_export_kwargs_fp16_auto_no_gpu_omits_quantize_16(monkeypatch):
     """On a CPU-only host under the default ``device=auto``, fp16 stays a
     silent no-op (no ``quantize=16``) so the export succeeds as FP32."""

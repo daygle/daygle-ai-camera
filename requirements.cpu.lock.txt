@@ -1873,9 +1873,9 @@ tzdata==2026.6 \
     # via
     #   -r requirements.txt
     #   python-dateutil
-ultralytics==8.4.226 \
-    --hash=sha256:3007feb964ff755c7bcd76584d4595be6badaa9245498d9f24128bf15bce5f31 \
-    --hash=sha256:6c8b13679c534dd533836644277025ed6899a5d3410eedfe883c9cf5a614fb23
+ultralytics==8.4.230 \
+    --hash=sha256:bfa988cbfa13abad061680f6b5e03608873c07140e325f6909850d5bff97a26c \
+    --hash=sha256:e5d7606d632cdef5066711eedfed56fd31916341c8f484966e74d42d69251706
     # via -r requirements.txt
 ultralytics-platform==0.1.142 \
     --hash=sha256:29eb0ba35bb7de3acd6dc7097910f918f4cfba46bffc6a8a593e543ba0b35d04 \
