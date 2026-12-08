@@ -96,6 +96,16 @@ onnxscript>=0.7.2,<1.0
 # fixed random input. The fp16 (quantize=16) path needs a CUDA host and was
 # not A/B-checked. The Pascal-sensitive pins (onnxruntime <1.21, the
 # nvidia-*-cu12 wheels) are untouched.
+# Bumped to 8.4.226 on 2026-12-07 by Dependabot (#654) without a review note;
+# reviewed retroactively on 2026-12-08: Requires-Dist/Requires-Python are
+# unchanged from 8.4.220, max_det still defaults to 300, and the exporter.py
+# diff only touches IMX/QNN/ExecuTorch/OpenVINO/TF SavedModel. A/B export with
+# this repo's exact kwargs (format='onnx', opset=13, simplify=False, imgsz=640;
+# yolo11n nms=None and yolo26n nms=False, with and without max_det=300) under
+# 8.4.220 vs 8.4.226 on torch 2.15.0+cpu / numpy 2.2.6 / onnx 1.23.2 gives
+# byte-identical graphs (date/version metadata stripped), equal initializer
+# hashes (175 and 204 tensors) and bit-identical ORT 1.20.1 CPU output on a
+# fixed random input, so no code change was needed for it.
 # Bumped to 8.4.230 on 2026-12-08 after reviewing the 8.4.226 -> 8.4.230 wheel
 # source diff (Songdo datasets, OBB/pose/segment val, MNN/QNN/OpenVINO
 # backends, NMS-scope FP16 handling, retina_masks default True for predict -
