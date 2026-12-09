@@ -25,11 +25,13 @@ function roleLabel(value) {
   return normalized === 'admin' ? 'Administrator' : 'Viewer';
 }
 
+// Uses the shared formatDate() helper so the cell follows the signed-in
+// user's date_format / time_format preference like every other timestamp.
 function formatLastLogin(value) {
   if (!value) return 'Never';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Unknown';
-  return date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return formatDate(value);
 }
 
 function userDisplayName(user) {
