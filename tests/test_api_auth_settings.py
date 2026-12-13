@@ -1297,17 +1297,17 @@ def test_admin_can_download_full_backup_from_api(tmp_path, monkeypatch):
     import zipfile
 
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     server, thread, base_url = _server(app)
     client = LocalClient(base_url)
     try:
         _setup_admin(client)
         _login(client)
 
-        clip = main.storage.recordings_dir / 'clip.mp4'
+        clip = state.storage.recordings_dir / 'clip.mp4'
         clip.parent.mkdir(parents=True, exist_ok=True)
         clip.write_bytes(b'video-bytes')
-        main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
+        state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
 
         status, _headers, body = client.request(
             '/api/settings/system/database/backup/full', timeout=30,

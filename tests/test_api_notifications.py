@@ -672,7 +672,8 @@ def test_object_detection_with_email_rule_delivers_email(tmp_path, monkeypatch, 
     This locks in the end-to-end alerting goal: object detected in footage -> email sent.
     """
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
     import app.alert_dispatch as _ad
 
@@ -684,13 +685,13 @@ def test_object_detection_with_email_rule_delivers_email(tmp_path, monkeypatch, 
         def detect_image(self, _bytes, confidence=None):
             return [{'label': label, 'confidence': 0.9, 'box': {'x': 0.2, 'y': 0.2, 'width': 0.2, 'height': 0.2}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so the notification rules are what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
 
     sent = _email_alert_capture(_m().state, monkeypatch)
     settings = _zone_camera_settings_with_email(label)
@@ -710,7 +711,8 @@ def test_object_detection_with_email_rule_delivers_one_envelope_per_recipient(tm
     each other's email addresses.
     """
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
     import app.alert_dispatch as _ad
 
@@ -722,13 +724,13 @@ def test_object_detection_with_email_rule_delivers_one_envelope_per_recipient(tm
         def detect_image(self, _bytes, confidence=None):
             return [{'label': 'cat', 'confidence': 0.9, 'box': {'x': 0.2, 'y': 0.2, 'width': 0.2, 'height': 0.2}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so the notification rules are what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
 
     sent = _email_alert_capture(_m().state, monkeypatch)
     settings = _zone_camera_settings_with_email('cat')
@@ -779,7 +781,6 @@ def test_sound_rule_normalization_keeps_email_recipients_and_active_window(tmp_p
 
 def test_sound_detection_with_email_rule_delivers_to_rule_recipients(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
     import app.sound_monitor as _sm
     import app.alert_dispatch as _ad
     # ``_on_sound_detected`` reads cameras from the canonical
@@ -806,7 +807,7 @@ def test_sound_detection_with_email_rule_delivers_to_rule_recipients(tmp_path, m
     }
     # Patch the canonical store directly (Option C retarget, matches
     # ``test_detection_backoff_keeps_prebuffer_warm`` at line ~409).
-    monkeypatch.setattr(main._state, 'cameras_config', [camera])
+    monkeypatch.setattr(_m().state, 'cameras_config', [camera])
 
     _sm._on_sound_detected('sound-cam', 'cat_meow', 'Cat meow alert', 0.92, {'backend': 'test'})
     _ad.wait_for_pending_alert_notifications()
@@ -824,6 +825,8 @@ def test_object_detection_without_global_email_enabled_sends_nothing(tmp_path, m
     the operator has not finished SMTP setup."""
     _load_app(tmp_path, monkeypatch)
     import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
     import app.alert_dispatch as _ad
 
@@ -835,19 +838,19 @@ def test_object_detection_without_global_email_enabled_sends_nothing(tmp_path, m
         def detect_image(self, _bytes, confidence=None):
             return [{'label': 'cat', 'confidence': 0.9, 'box': {'x': 0.2, 'y': 0.2, 'width': 0.2, 'height': 0.2}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so the notification rules are what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
 
     # Global email left disabled; only the per-rule flag is on.
-    main.database.set_setting(
+    state.database.set_setting(
         'alert_email',
         {'enabled': False, 'host': '', 'from_address': '', 'port': 587, 'use_tls': True, 'use_ssl': False},
-        main.utc_now(),
+        utils.utc_now(),
     )
     delivered: list[object] = []
     monkeypatch.setattr(main.EmailAlertService, '_deliver', lambda self, message: delivered.append(message))

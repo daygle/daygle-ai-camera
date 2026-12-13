@@ -28,6 +28,7 @@ def test_detection_backoff_keeps_prebuffer_warm(tmp_path, monkeypatch):
     # triggering subject.
     _load_app(tmp_path, monkeypatch)
     import app.main as main
+    state = _m().state
     mods = _m()
 
     camera = {
@@ -36,7 +37,7 @@ def test_detection_backoff_keeps_prebuffer_warm(tmp_path, monkeypatch):
         'backend': 'rtsp',
         'stream_url': 'rtsp://example/front',
     }
-    monkeypatch.setattr(main._state, 'cameras_config', [camera])
+    monkeypatch.setattr(state, 'cameras_config', [camera])
 
     primed: list[str] = []
     monkeypatch.setattr(
@@ -63,8 +64,8 @@ def test_detection_backoff_keeps_prebuffer_warm(tmp_path, monkeypatch):
     monkeypatch.setattr(main.threading, 'Thread', _track_thread)
 
     # Put the camera into detection backoff.
-    with main._state._live_backoff_lock:
-        main._state.live_detection_retry_after['front-yard'] = time.time() + 300
+    with state._live_backoff_lock:
+        state.live_detection_retry_after['front-yard'] = time.time() + 300
 
     mods.live_monitor.run_live_alert_monitor_once({'background_detection_enabled': True, 'detection_interval_seconds': 0.5})
 

@@ -20,6 +20,7 @@ from pathlib import Path
 from tests.support import (
     add_event,
     _load_app,
+    _m,
     LocalClient,
     _login,
     _server,
@@ -31,7 +32,7 @@ from tests.support import (
 def test_list_snapshots_returns_only_framed_events(tmp_path, monkeypatch):
     """/api/snapshots lists events with a saved frame and skips frameless ones."""
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -39,8 +40,8 @@ def test_list_snapshots_returns_only_framed_events(tmp_path, monkeypatch):
         _setup_admin(admin)
         _login(admin)
         now = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
-        framed_id = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
+        framed_id = add_event(state.database,
             created_at=now,
             source='motion',
             snapshot_path=snapshot_path,
@@ -48,11 +49,11 @@ def test_list_snapshots_returns_only_framed_events(tmp_path, monkeypatch):
             alert_triggered=True,
             metadata={'camera_id': 'front', 'camera_name': 'Front Door'},
         )
-        main.database.add_alert(
+        state.database.add_alert(
             now, 'Front Door / person', framed_id, 'person', 0.9, 'person matched',
         )
         # Sound events are frameless and must NOT appear in the library.
-        add_event(main.database,
+        add_event(state.database,
             created_at=now, source='sound', snapshot_path=None, detections=[],
         )
 
@@ -79,23 +80,23 @@ def test_list_snapshots_returns_only_framed_events(tmp_path, monkeypatch):
 def test_list_snapshots_since_filter(tmp_path, monkeypatch):
     """The `since` bound narrows the library to recent frames."""
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
     try:
         _setup_admin(admin)
         _login(admin)
-        old = add_event(main.database,
+        old = add_event(state.database,
             created_at='2026-06-01T00:00:00+00:00',
             source='motion',
-            snapshot_path=main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'old.png'),
+            snapshot_path=state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'old.png'),
             detections=[],
         )
-        recent = add_event(main.database,
+        recent = add_event(state.database,
             created_at='2026-06-10T00:00:00+00:00',
             source='motion',
-            snapshot_path=main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'recent.png'),
+            snapshot_path=state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'recent.png'),
             detections=[],
         )
 
@@ -120,7 +121,7 @@ def test_delete_snapshot_removes_image_keeps_event(tmp_path, monkeypatch):
     """DELETE /api/snapshots/{id} removes the file and clears the path columns
     while leaving the event row and any linked recording intact."""
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -128,17 +129,17 @@ def test_delete_snapshot_removes_image_keeps_event(tmp_path, monkeypatch):
         _setup_admin(admin)
         csrf = _login(admin)
         now = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'del.png')
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'del.png')
         snapshot_file = Path(snapshot_path)
         assert snapshot_file.exists()
-        event_id = add_event(main.database,
+        event_id = add_event(state.database,
             created_at=now,
             source='motion',
             snapshot_path=snapshot_path,
             detections=[{'label': 'person', 'confidence': 0.9, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.5, 'height': 0.5}}],
             metadata={'camera_id': 'front'},
         )
-        recording_id = main.database.add_recording(
+        recording_id = state.database.add_recording(
             event_id=event_id,
             camera_id='front',
             started_at=now,
@@ -183,7 +184,7 @@ def test_delete_snapshot_removes_image_keeps_event(tmp_path, monkeypatch):
 def test_delete_snapshot_gates_and_404s(tmp_path, monkeypatch):
     """Non-admins get 403; missing events and frameless events get 404."""
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -199,11 +200,11 @@ def test_delete_snapshot_gates_and_404s(tmp_path, monkeypatch):
         assert status == 200
 
         now = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'gate.png')
-        event_id = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'gate.png')
+        event_id = add_event(state.database,
             created_at=now, source='motion', snapshot_path=snapshot_path, detections=[],
         )
-        frameless_id = add_event(main.database,
+        frameless_id = add_event(state.database,
             created_at=now, source='sound', snapshot_path=None, detections=[],
         )
 
@@ -259,7 +260,7 @@ def test_list_snapshots_applies_recording_scoping(tmp_path, monkeypatch):
     """A viewer must not see a snapshot whose linked recording belongs to
     another user - /api/snapshots reuses the events router's scoping rule."""
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -275,13 +276,13 @@ def test_list_snapshots_applies_recording_scoping(tmp_path, monkeypatch):
         assert status == 200
 
         now = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'scope.png')
-        event_id = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'scope.png')
+        event_id = add_event(state.database,
             created_at=now, source='motion', snapshot_path=snapshot_path,
             detections=[{'label': 'person', 'confidence': 0.9, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.5, 'height': 0.5}}],
             metadata={'camera_id': 'front'},
         )
-        recording_id = main.database.add_recording(
+        recording_id = state.database.add_recording(
             event_id=event_id, camera_id='front',
             started_at=now, ended_at=now, duration_seconds=1.0,
             file_path=str(tmp_path / 'rec.mp4'), thumbnail_path=None,
@@ -311,23 +312,24 @@ def test_list_snapshots_applies_recording_scoping(tmp_path, monkeypatch):
 def test_retention_purge_deletes_event_when_recording_media_is_removed(tmp_path, monkeypatch):
     """Retention removes an event and its snapshot when its only recording is purged."""
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
     try:
         _setup_admin(admin)
         csrf = _login(admin)
-        old_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'expired.png')
-        recent_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'current.png')
-        old_id = add_event(main.database,
+        old_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'expired.png')
+        recent_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'current.png')
+        old_id = add_event(state.database,
             created_at='2000-01-01T00:00:00+00:00', source='motion',
             snapshot_path=old_path, detections=[],
         )
         old_recording_path = tmp_path / 'data' / 'recordings' / 'expired.mp4'
         old_recording_path.parent.mkdir(parents=True, exist_ok=True)
         old_recording_path.write_bytes(b'old media')
-        main.database.add_recording(
+        state.database.add_recording(
             event_id=old_id, camera_id='front',
             started_at='2000-01-01T00:00:00+00:00',
             ended_at='2000-01-01T00:00:30+00:00', duration_seconds=30,
@@ -335,10 +337,10 @@ def test_retention_purge_deletes_event_when_recording_media_is_removed(tmp_path,
             created_at='2000-01-01T00:00:00+00:00', trigger_type='motion',
             trigger_label=None,
         )
-        recent_id = add_event(main.database,
-            created_at=main.utc_now(), source='motion', snapshot_path=recent_path, detections=[],
+        recent_id = add_event(state.database,
+            created_at=utils.utc_now(), source='motion', snapshot_path=recent_path, detections=[],
         )
-        old_sound_id = add_event(main.database,
+        old_sound_id = add_event(state.database,
             created_at='2000-01-01T00:00:00+00:00', source='sound',
             snapshot_path=None, detections=[],
         )
@@ -352,9 +354,9 @@ def test_retention_purge_deletes_event_when_recording_media_is_removed(tmp_path,
         assert not Path(old_path).exists()
         assert not old_recording_path.exists()
         assert Path(recent_path).exists()
-        assert main.database.get_event(old_id) is None
-        assert main.database.get_event(old_sound_id) is None
-        assert main.database.get_event(recent_id)['has_snapshot'] is True
+        assert state.database.get_event(old_id) is None
+        assert state.database.get_event(old_sound_id) is None
+        assert state.database.get_event(recent_id)['has_snapshot'] is True
     finally:
         server.should_exit = True
         thread.join(timeout=5)
@@ -391,7 +393,7 @@ def test_snapshot_image_thumb_variant_downscales(tmp_path, monkeypatch):
     np = pytest.importorskip('numpy')
 
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -403,8 +405,8 @@ def test_snapshot_image_thumb_variant_downscales(tmp_path, monkeypatch):
         frame = np.random.default_rng(0).integers(0, 255, size=(720, 1280, 3), dtype=np.uint8)
         ok, encoded = cv2.imencode('.jpg', frame)
         assert ok
-        snapshot_path = main.storage.save_image_snapshot(encoded.tobytes(), 'wide.jpg')
-        event_id = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(encoded.tobytes(), 'wide.jpg')
+        event_id = add_event(state.database,
             created_at=datetime.now(timezone.utc).isoformat(),
             source='motion',
             snapshot_path=snapshot_path,
@@ -443,7 +445,7 @@ def test_snapshot_thumb_serves_the_capture_time_thumbnail_when_stored(tmp_path, 
     np = pytest.importorskip('numpy')
 
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -453,13 +455,13 @@ def test_snapshot_thumb_serves_the_capture_time_thumbnail_when_stored(tmp_path, 
         frame = np.random.default_rng(1).integers(0, 255, size=(720, 1280, 3), dtype=np.uint8)
         ok, encoded = cv2.imencode('.jpg', frame)
         assert ok
-        snapshot_path = main.storage.save_image_snapshot(encoded.tobytes(), 'wide.jpg')
+        snapshot_path = state.storage.save_image_snapshot(encoded.tobytes(), 'wide.jpg')
         # Not a renderable frame (and not UTF-8, so the test client hands the
         # bytes back untouched): any re-render would come back different, so
         # byte equality proves the stored file was served as-is.
         thumb_bytes = b'\xff\xd8\xff\xe0capture-time-thumbnail\xff\xd9'
-        thumbnail_path = main.storage.save_image_snapshot(thumb_bytes, 'wide.thumb.jpg')
-        event_id = add_event(main.database,
+        thumbnail_path = state.storage.save_image_snapshot(thumb_bytes, 'wide.thumb.jpg')
+        event_id = add_event(state.database,
             created_at=datetime.now(timezone.utc).isoformat(),
             source='motion',
             snapshot_path=snapshot_path,

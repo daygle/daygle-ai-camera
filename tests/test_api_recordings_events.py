@@ -16,6 +16,7 @@ from tests.support import (
     add_event,
     list_recordings,
     _load_app,
+    _m,
     LocalClient,
     _login,
     _server,
@@ -140,7 +141,7 @@ def test_event_list_hydration_batches_related_rows(tmp_path):
 
 def test_cursor_list_api_contract_and_validation(tmp_path, monkeypatch):
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -148,13 +149,13 @@ def test_cursor_list_api_contract_and_validation(tmp_path, monkeypatch):
         _setup_admin(admin)
         _login(admin)
         for index in range(3):
-            event_id = add_event(main.database,
+            event_id = add_event(state.database,
                 created_at=f'2026-06-06T00:00:0{index}+00:00',
                 source='motion',
                 snapshot_path=f'snapshot-{index}.jpg',
                 detections=[],
             )
-            main.database.add_recording(
+            state.database.add_recording(
                 event_id=event_id,
                 camera_id='front',
                 started_at=f'2026-06-06T00:00:0{index}+00:00',
@@ -388,7 +389,7 @@ def test_recording_labels_api_filter_matches_any_recorded_label(tmp_path, monkey
     """Confirm /api/recordings?label=... matches any label persisted in recording_labels,
     not just the single trigger_label column."""
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.recording_extension as _re
 
     class FakeDetector:
@@ -398,21 +399,21 @@ def test_recording_labels_api_filter_matches_any_recorded_label(tmp_path, monkey
         def detect_image(self, _image_bytes, confidence=None):
             return []
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
     try:
         _setup_admin(admin)
         _login(admin)
         event_time = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
         # Footage-style event: detections include BOTH cat and person, but the
         # recording's trigger_label is 'cat' (first alert-triggered detection).
         detections = [
             {'label': 'cat', 'confidence': 0.9, 'alert_triggered': True, 'box': {'x': 0.0, 'y': 0.0, 'width': 0.5, 'height': 0.5}},
             {'label': 'person', 'confidence': 0.8, 'box': {'x': 0.2, 'y': 0.2, 'width': 0.5, 'height': 0.5}},
         ]
-        event_id = add_event(main.database,
+        event_id = add_event(state.database,
             created_at=event_time,
             source='motion',
             snapshot_path=snapshot_path,
@@ -453,7 +454,7 @@ def test_event_snapshot_endpoint_serves_annotated_image(tmp_path, monkeypatch):
     """GET /api/events/{id}/snapshot returns the saved frame as a JPEG (with
     detection boxes), and events advertise availability via has_snapshot."""
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
@@ -461,8 +462,8 @@ def test_event_snapshot_endpoint_serves_annotated_image(tmp_path, monkeypatch):
         _setup_admin(admin)
         _login(admin)
         event_time = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
-        event_id = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
+        event_id = add_event(state.database,
             created_at=event_time,
             source='motion',
             snapshot_path=snapshot_path,
@@ -483,7 +484,7 @@ def test_event_snapshot_endpoint_serves_annotated_image(tmp_path, monkeypatch):
         assert isinstance(body, (bytes, bytearray)) and len(body) > 0
 
         # A frameless (sound) event has no snapshot: has_snapshot False + 404.
-        sound_id = add_event(main.database,
+        sound_id = add_event(state.database,
             created_at=event_time, source='sound', snapshot_path=None, detections=[],
         )
         status, _, events2 = admin.request('/api/events')
@@ -540,7 +541,7 @@ def test_recording_labels_backfill_seeds_existing_recordings(tmp_path):
 
 def test_event_linked_recording_metadata_listing_stream_and_delete_permissions(tmp_path, monkeypatch):
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.recording_extension as _re
 
     class FakeDetector:
@@ -551,7 +552,7 @@ def test_event_linked_recording_metadata_listing_stream_and_delete_permissions(t
         def detect_image(self, _image_bytes, confidence=None):
             return [{'label': 'cat', 'confidence': 0.91, 'box': {'x': 0.0, 'y': 0.0, 'width': 1.0, 'height': 1.0}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
     try:
@@ -567,8 +568,8 @@ def test_event_linked_recording_metadata_listing_stream_and_delete_permissions(t
 
         detections = [{'label': 'cat', 'confidence': 0.91, 'alert_triggered': True, 'box': {'x': 0.0, 'y': 0.0, 'width': 1.0, 'height': 1.0}}]
         event_time = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
-        event_id = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
+        event_id = add_event(state.database,
             created_at=event_time,
             source='motion',
             snapshot_path=snapshot_path,
@@ -638,7 +639,7 @@ def test_event_linked_recording_metadata_listing_stream_and_delete_permissions(t
 
 def test_recording_retention_purge_deletes_metadata_and_files(tmp_path, monkeypatch):
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.recording_extension as _re
 
     class FakeDetector:
@@ -649,7 +650,7 @@ def test_recording_retention_purge_deletes_metadata_and_files(tmp_path, monkeypa
         def detect_image(self, _image_bytes, confidence=None):
             return [{'label': 'cat', 'confidence': 0.91, 'box': {'x': 0.0, 'y': 0.0, 'width': 1.0, 'height': 1.0}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
     try:
@@ -657,7 +658,7 @@ def test_recording_retention_purge_deletes_metadata_and_files(tmp_path, monkeypa
         admin_csrf = _login(admin)
         detections = [{'label': 'cat', 'confidence': 0.91, 'alert_triggered': True, 'box': {'x': 0.0, 'y': 0.0, 'width': 1.0, 'height': 1.0}}]
         event_time = datetime.now(timezone.utc).isoformat()
-        event_id = add_event(main.database,
+        event_id = add_event(state.database,
             created_at=event_time,
             source='motion',
             snapshot_path=None,
@@ -826,13 +827,13 @@ def test_build_track_from_live_history_slices_capture_window(tmp_path, monkeypat
     history - no clip decoding, no re-inference - with timestamps rebased onto
     the capture window."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.detection_state as _ds
     from collections import deque
 
     now = time.time()
     box = {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.4}
-    main._state.live_detection_history['camera-1'] = deque(
+    state.live_detection_history['camera-1'] = deque(
         [
             (now - 10.0, [{'label': 'person', 'confidence': 0.9, 'box': box}]),   # before window
             (now - 4.0, [{'label': 'person', 'confidence': 0.91, 'box': box}]),
@@ -858,7 +859,8 @@ def test_live_monitor_populates_detection_history(tmp_path, monkeypatch):
     """Every live monitor cycle must append its detections to the per-camera
     history that recording tracks are sliced from."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -869,13 +871,13 @@ def test_live_monitor_populates_detection_history(tmp_path, monkeypatch):
         def detect_image(self, _bytes, confidence=None):
             return [{'label': 'person', 'confidence': 0.9, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.4}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so the history-tracking logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
 
     settings = _zone_camera_settings([
         {'label': 'person', 'record_on_detect': True, 'alert_on_detect': True, 'min_confidence': 0.5, 'cooldown_seconds': 0},
@@ -883,7 +885,7 @@ def test_live_monitor_populates_detection_history(tmp_path, monkeypatch):
     before = time.time()
     _lm.process_live_stream_alerts(b'frame', {'width': 1280, 'height': 720}, settings, enforce_interval=False)
 
-    history = main._state.live_detection_history.get('camera-1')
+    history = state.live_detection_history.get('camera-1')
     assert history, 'monitor cycle must be recorded in the detection history'
     sample_ts, sample_detections = history[-1]
     assert sample_ts >= before
@@ -902,7 +904,8 @@ def test_recording_detail_track_backfill(tmp_path, monkeypatch, has_history_cove
     # FastAPI ``Depends`` default only resolves inside the request lifecycle,
     # so calling the handler directly leaves ``db`` as a raw Depends sentinel.
     app, _db_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.recording_extension as _rex
     from collections import deque
     server, thread, base_url = _server(app)
@@ -919,21 +922,21 @@ def test_recording_detail_track_backfill(tmp_path, monkeypatch, has_history_cove
         box = {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.4}
 
         if has_history_coverage:
-            main._state.live_detection_history['camera-1'] = deque(
+            state.live_detection_history['camera-1'] = deque(
                 [(started.timestamp() + 2.0, [{'label': 'person', 'confidence': 0.9, 'box': box}])],
                 maxlen=1200,
             )
 
-        event_id = add_event(main.database,
-            created_at=main.utc_now(), source='rtsp', snapshot_path=None,
+        event_id = add_event(state.database,
+            created_at=utils.utc_now(), source='rtsp', snapshot_path=None,
             detections=[{'label': 'person', 'confidence': 0.9, 'box': box}],
             alert_triggered=True, metadata={},
         )
-        recording_id = main.database.add_recording(
+        recording_id = state.database.add_recording(
             event_id=event_id, camera_id='camera-1',
             started_at=started.isoformat(), ended_at=ended.isoformat(), duration_seconds=8.0,
             file_path=str(clip), thumbnail_path=None, source='rtsp',
-            created_at=main.utc_now(), trigger_type='object', trigger_label='person',
+            created_at=utils.utc_now(), trigger_type='object', trigger_label='person',
         )
 
         status, _headers, detail = client.request(f'/api/recordings/{recording_id}')
@@ -996,7 +999,7 @@ def test_multi_object_recording_labels_and_trigger_type(tmp_path, monkeypatch):
     in recording_labels, returns them in list/detail/timeline API responses,
     and maintains the correct trigger_type after the 'object' type change."""
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.recording_extension as _re
 
     class FakeDetector:
@@ -1006,7 +1009,7 @@ def test_multi_object_recording_labels_and_trigger_type(tmp_path, monkeypatch):
         def detect_image(self, _image_bytes, confidence=None):
             return []
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
     try:
@@ -1020,8 +1023,8 @@ def test_multi_object_recording_labels_and_trigger_type(tmp_path, monkeypatch):
             {'label': 'dog', 'confidence': 0.45, 'alert_triggered': True, 'box': {'x': 0.3, 'y': 0.3, 'width': 0.25, 'height': 0.3}},
         ]
         event_time = datetime.now(timezone.utc).isoformat()
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
-        event_id = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
+        event_id = add_event(state.database,
             created_at=event_time,
             source='motion',
             snapshot_path=snapshot_path,
@@ -1087,7 +1090,7 @@ def test_multi_object_recording_labels_and_trigger_type(tmp_path, monkeypatch):
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_bytes(b'placeholder')
 
-        ext_recording_id = main.database.add_recording(
+        ext_recording_id = state.database.add_recording(
             event_id=None,
             camera_id='camera-1',
             started_at=(now - timedelta(seconds=5)).isoformat(),
@@ -1101,8 +1104,8 @@ def test_multi_object_recording_labels_and_trigger_type(tmp_path, monkeypatch):
             trigger_label='motion',
         )
 
-        with main._state.active_rtsp_recordings_lock:
-            main._state.active_rtsp_recordings['camera-1'] = {
+        with state.active_rtsp_recordings_lock:
+            state.active_rtsp_recordings['camera-1'] = {
                 'recording_id': ext_recording_id,
                 'start_capture_ts': (now - timedelta(seconds=5)).timestamp(),
                 'capture_deadline_ts': now.timestamp(),
@@ -1121,7 +1124,7 @@ def test_multi_object_recording_labels_and_trigger_type(tmp_path, monkeypatch):
         )
         assert extended_id == ext_recording_id
 
-        updated_ext = main.database.get_recording(ext_recording_id)
+        updated_ext = state.database.get_recording(ext_recording_id)
         assert updated_ext is not None
         assert 'bicycle' in updated_ext['labels']
         assert 'dog' in updated_ext['labels']
@@ -1131,8 +1134,8 @@ def test_multi_object_recording_labels_and_trigger_type(tmp_path, monkeypatch):
         assert round(ext_confidences.get('bicycle'), 2) == 0.85
         assert round(ext_confidences.get('dog'), 2) == 0.75
 
-        with main._state.active_rtsp_recordings_lock:
-            main._state.active_rtsp_recordings.pop('camera-1', None)
+        with state.active_rtsp_recordings_lock:
+            state.active_rtsp_recordings.pop('camera-1', None)
     finally:
         server.should_exit = True
         thread.join(timeout=5)
