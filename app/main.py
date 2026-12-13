@@ -129,7 +129,7 @@ def _startup() -> None:
     """Create and register all application singletons.
 
     Called from ``app_lifespan`` when the server starts, and explicitly from
-    ``tests/test_api.py::_load_app`` for tests that exercise internal logic
+    ``tests/support.py::_load_app`` for tests that exercise internal logic
     without starting an HTTP server. Idempotent: a second call is a no-op so
     test monkeypatches applied after the first call are preserved when the
     lifespan also calls this.

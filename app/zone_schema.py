@@ -1,83 +1,18 @@
-"""Zone / schema normalization helpers extracted from ``app/main.py`` (Phase-21).
+"""Zone and label schema normalisation.
 
-The 7 helpers shipped here (plus the ``_LABEL_ALIASES`` label-canonicalization
-dict used by the public ``normalize_label_list`` helper) cluster around the
-**monitoring-zone schema**: per-zone geometry (point / rectangle / bounds),
-per-zone object-detection rules (label + per-rule min_confidence +
-e-mail / push notification enablement), and the multi-zone
-orchestrator that bundles ``detection.zones`` back into the canonical shape.
+The helpers cover the monitoring-zone schema: per-zone geometry (points,
+rectangles, bounds), per-zone object rules (labels, per-rule confidence, size
+and aspect limits, detect window, alert schedules), label canonicalisation and
+matching (including umbrella label groups), and the orchestrator that rebuilds
+``detection.zones`` in canonical form.
 
-Like the prior-cluster extractions (``app/auth_gates.py`` Phase-16,
-``app/config_facades.py`` Phase-17, ``app/camera_config.py`` Phase-18,
-``app/recording_settings.py`` Phase-19, ``app/ai_settings.py`` Phase-20),
-these are extracted using the **hybrid-pattern template**:
+Public helpers: ``normalize_label_list``, ``canonical_label``,
+``label_matches``, ``detection_label_in_allowed``, ``normalize_zone_point``,
+``rectangle_zone_points``, ``zone_bounds``, ``zone_motion_trigger_fraction``,
+``normalize_zone_object_rules`` and ``normalize_monitoring_zones``.
 
-- Cluster functions reach ``main.<attr>`` at *call time* (NOT import
-  time) for their cross-module dependencies, so they continue to work
-  seamlessly when ``app/main.py`` is partially loaded during the
-  Pool A rebind loop.
-- The Pool A from-import rebinds live at the TOP of ``app/main.py``
-  (alphabetically sorted, in the existing rebind section) so that the
-  eager-evaluation order at module load has ``main.<name>`` wired
-  correctly before any sibling body references it as a bare name.
-
-Cluster membership:
-
-- ``_LABEL_ALIASES`` -- module-private dict (e.g. ``{'human': 'person'}``)
-  used exclusively by ``normalize_label_list``. Moved alongside the
-  helper to eliminate a cross-module Pool C reach; main.py's Pool A
-  rebind keeps main.py-internal usages (e.g.
-  ``filter_detections_for_camera_zones``) resolving via a bare-name.
-
-- ``normalize_label_list`` -- accepts a string (comma-separated), a
-  list, or other (returns ``[]``). Splits, lowercases + strips, applies
-  ``_LABEL_ALIASES`` for label canonicalization ("human" -> "person"),
-  deduplicates, returns the sorted-unique label list.
-
-- ``normalize_zone_object_rules`` -- per-zone object-detection rules
-  builder. Reads ``zone.object_rules`` (anything else yields no
-  rules). For each rule: parses min_confidence
-  (float [0,1]) + the optional object size /
-  shape limits (``min_box_area`` ... ``max_aspect_ratio``, checked by
-  ``detection_within_box_limits``), composes the canonical
-  shape with normalized en-/disable flags, the rule's detect window
-  (``active_start`` / ``active_end``, gating recording and alerts) and
-  ``alert_schedules`` (each carrying its e-mail / push flags and alert
-  window).
-
-- ``normalize_zone_point`` -- single zone-coordinate sanitizer.
-  Coerces ``{'x': fx, 'y': fy}`` into ``{'x': round(fx,4), 'y': round(fy,4)}``
-  clamped to [0.0, 1.0]. Returns ``None`` on non-dict input or
-  TypeError/ValueError.
-
-- ``rectangle_zone_points`` -- trivial helper; produces 4-corner points
-  for the rectangle case from a (x, y, width, height) tuple.
-
-- ``zone_bounds`` -- inverse: bounding rect (left, top, right, bottom)
-  from a list of points with a 0.01 minimum width / height.
-
-- ``zone_motion_trigger_fraction`` -- the enabled motion rule's
-  "trigger when X% moves" share (default 0.02), or ``None`` without one.
-
-- ``normalize_monitoring_zones`` -- orchestrator. Walks the input zone
-  list (non-list returns ``[]``); for each zone sanitizes x/y/width/
-  height to [0.0, 1.0]; picks 3+ points from ``zone.points`` OR falls
-  back to ``rectangle_zone_points`` (a zone given only as
-  x/y/width/height); re-derives (x, y, width, height) via ``zone_bounds``;
-  rebuilds ``object_rules`` via ``normalize_zone_object_rules``; returns
-  the canonical normalized zone list with ``monitor_motion`` /
-  ``object_labels`` derived from ``object_rules`` (input values for those
-  two flags are ignored).
-
-Pool C reach sites (resolved via ``main.<attr>`` at call time):
-
-- ``main.normalize_bool_setting`` (called 4-6 times in
-  ``normalize_zone_object_rules``)
-- ``main.normalize_email_recipients`` (called once in
-  ``normalize_zone_object_rules``)
-- ``main.normalize_camera_id`` (called once in
-  ``normalize_monitoring_zones`` -- reached via Phase-18's
-  camera_config rebind)
+Settings coercion comes from :mod:`app.utils`, camera-id normalisation from
+:mod:`app.camera_id`. The module has no dependency on the FastAPI application.
 """
 
 from __future__ import annotations
@@ -100,8 +35,7 @@ _normalize_hhmm = normalize_hhmm
 
 # Module-private label canonicalization: maps alternative spellings of the
 # same detection label to a single canonical form. Used exclusively by
-# ``normalize_label_list`` below. main.py keeps a Pool A rebind so its
-# bare-name references still resolve to this dict after the Phase-21 splice.
+# ``normalize_label_list`` below.
 _LABEL_ALIASES: dict[str, str] = {
     'human': 'person',
     'people': 'person',

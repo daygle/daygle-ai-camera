@@ -1,99 +1,22 @@
-"""Settings payload validators extracted from ``app/main.py`` (Phase-22).
+"""Payload validators for the mutating settings endpoints.
 
-The 10 helpers shipped here cluster around settings-router payload
-validation -- the small, mostly-pure functions called by every mutating
-settings endpoint to coerce and bounds-check an inbound ``dict`` payload
-before the route writes it back to the database / record-store.
+Each validator coerces and bounds-checks a request body before the route
+writes it, and raises ``HTTPException(400)`` on bad input:
 
-Like the prior-cluster extractions (``app/auth_gates.py`` Phase-16,
-``app/config_facades.py`` Phase-17, ``app/camera_config.py`` Phase-18,
-``app/recording_settings.py`` Phase-19, ``app/ai_settings.py`` Phase-20,
-``app/zone_schema.py`` Phase-21), these are extracted using the
-**hybrid-pattern template**:
+- ``validate_alert_email_settings`` and
+  ``validate_push_notification_settings``,
+- ``validate_camera_settings`` (one camera) and
+  ``validate_cameras_settings`` (a list, with duplicate-id rejection),
+- ``validate_recording_settings``, ``validate_storage_settings``,
+  ``validate_auth_settings``, ``validate_system_settings`` and
+  ``validate_live_settings``.
 
-- Cluster functions reach ``main.<attr>`` at *call time* (NOT import
-  time) for their cross-module dependencies, so they continue to work
-  seamlessly when ``app/main.py`` is partially loaded during the
-  Pool A rebind loop.
-- The Pool A from-import rebinds live at the TOP of ``app/main.py``
-  (alphabetically sorted, in the existing rebind section) so that the
-  eager-evaluation order at module load has ``main.<name>`` wired
-  correctly before any sibling body references it as a bare name.
-- Intra-cluster references (``_int_field`` -> ``validate_camera_settings``
-  and siblings; ``validate_camera_settings`` -> ``validate_cameras_settings``)
-  resolve as bare names within the same module, no rebind needed.
+``validate_camera_stream_source`` rejects camera stream URLs outside the
+allowed schemes and hosts. ``_int_field`` and
+``_coerce_camera_motion_override`` are the shared coercion helpers.
 
-Cluster membership:
-
-- ``_int_field`` -- the small int-coercion + range-check helper used
-  by every other validator (~4 call sites per validator that uses
-  it). Raises ``fastapi.HTTPException(400, ...)`` for non-numeric
-  input or out-of-range values.
-
-- ``validate_alert_email_settings`` -- the alert-email settings
-  payload validator (SMTP host/port/TLS/SSL/from_address/etc.).
-  Raises ``HTTPException(400)`` for bad port, missing host when
-  enabled, invalid from-address, and TLS/SSL mutual-exclusion.
-
-- ``validate_push_notification_settings`` -- the ntfy-style push
-  payload validator (server_url / topic / priority / etc.).
-  Raises ``HTTPException(400)`` for unknown priority and missing
-  topic when enabled. Default ``server_url`` to ntfy.sh and
-  ``priority`` to ``default`` when missing.
-
-- ``validate_camera_settings`` -- the heaviest cluster member
-  (per-camera full settings validator: backend / dims / FPS / flip /
-  detection / recording / PTZ / per-camera motion overrides). Reaches
-  the most Pool C sites (~7 main.<attr> reach surfaces).
-
-- ``validate_cameras_settings`` -- the multi-camera list-validator
-  that delegates each row to ``validate_camera_settings`` and enforces
-  duplicate-id rejection.
-
-- ``validate_recording_settings`` -- recording format + pre/post-event
-  buffer + max-clip + chunk-duration + retention validator.
-
-- ``validate_storage_settings`` -- storage data/snapshot/events/recordings
-  directory validator (preserves the on-disk DB path from
-  ``main.config['storage']['database']`` even when the override
-  attempts to change it).
-
-- ``validate_auth_settings`` -- session-timeout + max-login-attempts +
-  lockout-minutes + trusted-proxies validator.
-
-- ``validate_system_settings`` -- GPU-health thresholds (warn/critical
-  temperature) validator; critical must stay above warn.
-
-- ``validate_live_settings`` -- the second-heaviest cluster member
-  (per-camera live framerates + detection interval + motion-tuner
-  fields + periodic-scan interval).
-
-Pool C reach sites (resolved via ``main.<attr>`` at call time):
-
-- ``main.effective_email_alert_settings`` (validate_alert_email_settings)
-- ``main.effective_push_notification_settings`` (validate_push_notification_settings)
-- ``main.normalize_bool_setting`` (validate_push_notification_settings +
-  validate_camera_settings + validate_recording_settings +
-  validate_live_settings)
-- ``main.normalize_camera_id`` (validate_camera_settings) -- reaches
-  via Phase-18 camera_config rebind
-- ``main.camera_default_name`` (validate_camera_settings)
-- ``main.default_camera_detection_settings`` (validate_camera_settings)
-- ``main.build_stream_url`` (validate_camera_settings)
-- ``main.normalize_label_list`` (validate_camera_settings) -- reaches
-  via Phase-21 zone_schema rebind
-- ``main.normalize_monitoring_zones`` (validate_camera_settings) --
-  reaches via Phase-21 zone_schema rebind
-- ``main.normalize_camera_recording_settings`` (validate_camera_settings)
-- ``main.normalize_camera_ptz_settings`` (validate_camera_settings)
-- ``main.effective_recording_config`` (validate_recording_settings)
-- ``main.effective_storage_config`` (validate_storage_settings)
-- ``main.config`` (validate_storage_settings) -- for the
-  ``database`` path preservation
-- ``main.effective_auth_config`` (validate_auth_settings)
-- ``main.effective_live_config`` (validate_live_settings)
-- ``main.cameras_config`` (validate_cameras_settings) -- runtime
-  set at module-load via Phase-17 config_facades rebind
+Settings come from the ``effective_*`` facades in
+:mod:`app.config_facades` and the runtime snapshots in :mod:`app.state`.
 """
 
 from __future__ import annotations

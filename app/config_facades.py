@@ -70,10 +70,7 @@ DEFAULT_PUSH_NOTIFICATION_SETTINGS: dict[str, Any] = copy.deepcopy(DEFAULT_CONFI
 
 
 # Source of truth for the live-config defaults. Kept as a module
-# constant (not module-level on main.py) because it is purely a
-# default-set under the extract's responsibility; promoting it out of
-# the function body makes it greppable + trivially overridable in a
-# future Phase-17+ test.
+# constant so the defaults are greppable and testable in one place.
 DEFAULT_LIVE_CONFIG: dict[str, Any] = {
     'snapshot_refresh_ms': 500,
     'detection_status_refresh_ms': 2000,

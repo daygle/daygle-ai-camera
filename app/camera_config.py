@@ -1,40 +1,16 @@
-"""Camera-config helpers extracted from ``app/main.py`` (Phase-18).
+"""Camera settings: id normalisation, defaults, rename and redaction.
 
-The 4 helpers shipped here cluster around camera-id normalization,
-camera-settings orchestration with defaulting/migration, mid-stream
-camera-id renaming (with on-disk ingest-dir migration), and credential
-redaction in API responses.
-
-Like ``app/auth_gates.py`` (Phase-16) and ``app/config_facades.py``
-(Phase-17), these are extracted with the **hybrid-pattern template**:
-helpers reach ``main.<attr>`` for their cross-module dependencies at
-*call time* (not import time), so they continue to work seamlessly
-when ``app/main.py`` is partially loaded during the Pool A rebind loop.
-
-Cluster membership:
-
-- ``normalize_camera_id`` -- regex-based id normaliser used by
-  ``camera_router`` (camera list/update) and ``recordings_router``
-  (selected camera id).
+- ``normalize_camera_id`` -- regex-based id normaliser.
 - ``normalize_camera_settings`` -- full settings normaliser that layers
-  defaults, recursively normalises nested ``detection`` / ``recording``
-  / ``ptz`` sub-dicts.
-- ``_migrate_camera_id`` -- runtime helper used by ``update_cameras``
-  when an operator renames a camera's id; carries the in-memory live
-  detection/motion state plus the on-disk ingest dirs from old id to
-  new id under a single lock-protected sweep.
-- ``_redact_camera`` -- strips the ``password`` field from a camera
-  record before sending it over the wire, replacing it with a
-  ``has_password`` boolean for UI hints.
-- ``redact_camera_secrets`` -- stricter redaction for responses that
-  cross a role boundary to viewer accounts: ``_redact_camera`` plus
-  masking of credentials embedded in ``stream_url``.
-
-The Pool A rebinds in ``app/main.py`` (top-of-file, after the
-``from app.storage import Storage`` import) wire
-``main.<name> = camera_config.<name>`` so existing routers calling
-``main.normalize_camera_id(...)`` continue to resolve to these
-implementations with no source edits.
+  defaults and recursively normalises the nested ``detection`` /
+  ``recording`` / ``ptz`` sub-dicts.
+- ``_migrate_camera_id`` -- moves in-memory detection and motion state plus
+  the on-disk ingest directories when an operator renames a camera id.
+- ``_redact_camera`` -- strips ``password`` from a camera record and adds a
+  ``has_password`` hint.
+- ``redact_camera_secrets`` -- stricter redaction for responses that cross a
+  role boundary to viewer accounts: ``_redact_camera`` plus masking of
+  credentials embedded in ``stream_url``.
 """
 
 from __future__ import annotations

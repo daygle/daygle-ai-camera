@@ -19,6 +19,28 @@ from app.ollama_manager import DAYGLE_UNIT_MARKER, OllamaManager, validate_model
 from tests.support import LocalClient, _load_app, _login, _server, _setup_admin
 
 
+def _gnu_timeout_available() -> bool:
+    """True when ``timeout`` on PATH is GNU coreutils' version.
+
+    ``shutil.which('timeout')`` alone is not enough: Windows ships a
+    ``timeout.exe`` with different arguments (it rejects ``--kill-after``),
+    so the Linux-targeted install command cannot run there and the tests
+    below would fail on the tool rather than on the code under test.
+    """
+    if not shutil.which('timeout'):
+        return False
+    try:
+        result = subprocess.run(
+            ['timeout', '--version'], capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return 'GNU coreutils' in (result.stdout or '') + (result.stderr or '')
+
+
+GNU_TIMEOUT = _gnu_timeout_available()
+
+
 class FakeHttp:
     def __init__(self, reachable: bool = True) -> None:
         self.reachable = reachable
@@ -175,7 +197,7 @@ def test_install_runs_script_and_reports_failure(tmp_path, monkeypatch):
     ]]
 
 
-@pytest.mark.skipif(not shutil.which('timeout'), reason='requires the system timeout command')
+@pytest.mark.skipif(not GNU_TIMEOUT, reason='requires GNU coreutils timeout')
 @pytest.mark.parametrize('script', [
     'sleep 60 & wait',
     'exec > /dev/null 2>&1; sleep 60',
@@ -195,7 +217,7 @@ def test_install_timeout_stops_silent_processes(tmp_path, monkeypatch, script):
     assert 'Install timed out' in install['error']
 
 
-@pytest.mark.skipif(not shutil.which('timeout'), reason='requires the system timeout command')
+@pytest.mark.skipif(not GNU_TIMEOUT, reason='requires GNU coreutils timeout')
 def test_install_finishes_when_a_child_keeps_stdout_open(tmp_path, monkeypatch):
     _mock_systemd(monkeypatch)
     manager = _manager(tmp_path)

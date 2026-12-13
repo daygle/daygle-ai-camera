@@ -39,10 +39,10 @@ source provenance:
 - ``model_management.export_yolo_onnx`` rewrites the source file, so its
   mtime/size changes whenever a new export is produced.
 
-Pool-C reach sites (resolved at call time inside function bodies):
+Callers:
 
-- ``app.detector._run_inference`` -- ``quantize_int8`` is invoked once
-  during ``OnnxYoloDetector.__init__`` when ``precision='int8'``.
+- ``app.detector`` -- ``quantize_int8`` runs once when
+  ``OnnxYoloDetector`` loads a model with ``precision='int8'``.
 - ``app.model_management._export_kwargs`` -- imports
   ``precision_export_kwargs`` to compose the Ultralytics export kwargs
   string when ``precision`` is non-default.

@@ -1,22 +1,23 @@
-"""Database backup and recording-purge helpers extracted from ``app/main.py`` (Phase-J).
+"""Database backup, restore and retention purge helpers.
 
-Cluster membership:
-- ``DATABASE_RESTORE_REQUIRED_TABLES`` - set of table names required for a valid restore
-- ``DATABASE_RESTORE_LOCK`` - process-wide lock serialising database overwrites
-- ``backup_directory()`` - compute (and mkdir) the data/backups directory
-- ``safe_backup_timestamp()`` - UTC timestamp string for backup filenames
-- ``create_database_backup(prefix)`` - SQLite online-backup to a timestamped file
-- ``validate_restore_database(path)`` - integrity-check an uploaded database file
-- ``validate_full_backup(path)`` - validate a full-backup ZIP manifest and members
-- ``restore_full_backup(path)`` - restore database, media, and model artifacts
-- ``overwrite_database_from_file(restore_source)`` - hot-swap the live database
-- ``refresh_runtime_after_database_restore()`` - re-init singletons after restore
-- ``purge_recordings_by_policy(*, force)`` - age-out old recordings + disk files
-- ``purge_camera_diagnostics_by_policy()`` - age-out old camera-log rows
+Constants:
+- ``DATABASE_RESTORE_REQUIRED_TABLES`` -- tables a valid restore must contain
+- ``DATABASE_RESTORE_LOCK`` -- process-wide lock serialising database overwrites
 
-Pool-C reach (resolved lazily via lazy imports inside function bodies):
-- ``app.main.apply_cameras_settings`` (``refresh_runtime_after_database_restore``)
-- ``app.main.apply_storage_and_recording_settings`` (``refresh_runtime_after_database_restore``)
+Helpers:
+- ``backup_directory()`` -- compute (and create) the data/backups directory
+- ``safe_backup_timestamp()`` -- UTC timestamp for backup file names
+- ``create_database_backup(prefix)`` -- SQLite online backup to a timestamped file
+- ``validate_restore_database(path)`` -- integrity-check an uploaded database
+- ``validate_full_backup(path)`` -- validate a full-backup ZIP manifest and members
+- ``restore_full_backup(path)`` -- restore database, media and model artifacts
+- ``overwrite_database_from_file(restore_source)`` -- hot-swap the live database
+- ``refresh_runtime_after_database_restore()`` -- re-init singletons after a restore
+- ``purge_recordings_by_policy(*, force)`` -- age out old recordings and files
+- ``purge_camera_diagnostics_by_policy()`` -- age out old camera-log rows
+
+After a restore, the runtime singletons are rebuilt through the callables
+registered on :mod:`app.state`.
 """
 from __future__ import annotations
 

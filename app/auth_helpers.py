@@ -1,10 +1,9 @@
-"""Auth page / cookie helpers extracted from app/main.py.
+"""Auth page and cookie helpers.
 
-These functions were previously defined in app/main.py alongside the FastAPI
-application. Moving them here lets router files import them directly without
-going through the ``import app.main as main`` hybrid pattern.
+Builds the standalone login/setup pages, the CSRF token response, and the
+session and CSRF cookies (including the ``auth.cookie_domain`` override).
 
-The functions do NOT import app.main - they use direct imports only.
+The helpers use direct imports and do not import the FastAPI application.
 """
 from __future__ import annotations
 

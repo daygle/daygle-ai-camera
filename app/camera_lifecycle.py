@@ -1,19 +1,17 @@
-"""Camera and storage lifecycle helpers extracted from ``app/main.py``.
+"""Camera and storage lifecycle helpers.
 
-Cluster membership:
-- ``camera_event_recording_config(settings)`` - build per-camera recording
-  config dict merging global recording policy with per-camera overrides
-- ``apply_cameras_settings(settings_list)`` - hot-swap camera instances on
-  config change; calls ``apply_sound_settings`` as a side-effect
-- ``apply_storage_and_recording_settings()`` - hot-swap Storage +
-  RecordingService on storage/recording config change
-- ``reload_detector(ai_settings)`` - hot-swap the AI detector while
-  gracefully evicting the previous ONNX session from memory
+- ``camera_event_recording_config(settings)`` -- build the per-camera
+  recording config, merging the global policy with per-camera overrides
+- ``apply_cameras_settings(settings_list)`` -- hot-swap camera instances on a
+  config change; calls ``apply_sound_settings`` as a side effect
+- ``apply_storage_and_recording_settings()`` -- hot-swap Storage and
+  RecordingService on a storage or recording config change
+- ``reload_detector(ai_settings)`` -- hot-swap the AI detector while evicting
+  the previous ONNX session from memory
 
-All four functions are registered on ``app.state`` at module load so
-extracted modules can call them via ``_state.<name>(...)`` without
-importing ``app.main``.  ``app/main.py`` keeps Pool A re-exports so
-routers and ``app/deps.py`` continue to reach them as ``main.<name>``.
+All four functions are registered on :mod:`app.state` at module load, so other
+modules call them through ``_state.<name>(...)``. Routers and ``app.deps``
+import them from this module directly.
 """
 from __future__ import annotations
 
@@ -517,7 +515,7 @@ def _reload_detector_locked(ai_settings: dict[str, Any]) -> tuple[bool, str | No
 
 
 # Register callables on _state so extracted modules can call them without
-# importing app.main (avoids circular deps and Pool C lazy imports).
+# importing app.main (avoids circular imports).
 _state.camera_event_recording_config = camera_event_recording_config
 _state.apply_cameras_settings = apply_cameras_settings
 _state.apply_storage_and_recording_settings = apply_storage_and_recording_settings
