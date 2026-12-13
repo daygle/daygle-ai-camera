@@ -14,10 +14,10 @@ from tests.support import LocalClient, _load_app, _login, _m, _server, _setup_ad
 def test_live_status_preserves_best_object_confidence_for_vision_card(tmp_path, monkeypatch):
     """Live status keeps confidence available even when the UI falls back to labels."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.detection_status as detection_status
 
-    main._state.live_detection_status.clear()
+    state.live_detection_status.clear()
     detection_status.update_live_detection_status(
         'camera-1',
         state='checked',
@@ -46,10 +46,10 @@ def test_live_status_strips_internal_memo_and_stays_json_encodable(tmp_path, mon
     from fastapi.encoders import jsonable_encoder
 
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.detection_status as detection_status
 
-    main._state.live_detection_status.clear()
+    state.live_detection_status.clear()
     detection_status.update_live_detection_status(
         'camera-1',
         state='checked',
@@ -86,10 +86,10 @@ def test_live_payload_exposes_face_detection_state_and_detections(tmp_path, monk
     """The live detection-status payload carries the face pass state and its
     detections so the live page's Faces lane can render identity + confidence."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.detection_status as detection_status
 
-    main._state.live_detection_status.clear()
+    state.live_detection_status.clear()
     detection_status.update_live_detection_status(
         'camera-1',
         state='checked',
@@ -214,7 +214,8 @@ def test_scaled_snapshot_cache_is_bounded_by_width_step(monkeypatch):
 
 def test_live_stream_detection_queue_runs_in_background_and_deduplicates(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     started = threading.Event()
@@ -233,12 +234,12 @@ def test_live_stream_detection_queue_runs_in_background_and_deduplicates(tmp_pat
             return []
 
     detector = SlowDetector()
-    monkeypatch.setattr(main._state, 'detector', detector)
-    main._state.live_detection_last_checked.clear()
-    main._state.active_live_detection_cameras.clear()
+    monkeypatch.setattr(state, 'detector', detector)
+    state.live_detection_last_checked.clear()
+    state.active_live_detection_cameras.clear()
     # queue_live_stream_alerts is the frontend-triggered path and only runs detection
     # when background_detection_enabled=False (otherwise the background monitor handles it).
-    main.database.set_setting('live', {'background_detection_enabled': False}, main.utc_now())
+    state.database.set_setting('live', {'background_detection_enabled': False}, utils.utc_now())
     settings = {'id': 'camera-1', 'name': 'Front Door', 'detection': {'zones': []}}
 
     mods.live_monitor.queue_live_stream_alerts(b'jpeg-frame-1', {'width': 1280, 'height': 720}, settings)
@@ -246,18 +247,19 @@ def test_live_stream_detection_queue_runs_in_background_and_deduplicates(tmp_pat
     mods.live_monitor.queue_live_stream_alerts(b'jpeg-frame-2', {'width': 1280, 'height': 720}, settings)
 
     assert detector.calls == 1
-    assert 'camera-1' in main._state.active_live_detection_cameras
+    assert 'camera-1' in state.active_live_detection_cameras
 
     release.set()
     deadline = time.time() + 2
-    while 'camera-1' in main._state.active_live_detection_cameras and time.time() < deadline:
+    while 'camera-1' in state.active_live_detection_cameras and time.time() < deadline:
         time.sleep(0.01)
-    assert 'camera-1' not in main._state.active_live_detection_cameras
+    assert 'camera-1' not in state.active_live_detection_cameras
 
 
 def test_live_stream_detection_without_alert_rule_does_not_record_by_default(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     class FakeDetector:
@@ -274,13 +276,13 @@ def test_live_stream_detection_without_alert_rule_does_not_record_by_default(tmp
                 }
             ]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
     # The JPEG frame fails the motion gate (diff mask None), so every
     # detection is classified 'still'. This test is about recording rules,
     # not the still/moving filter: keep the historical any default.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
 
     event_id = mods.live_monitor.process_live_stream_alerts(
         b'jpeg-frame',
@@ -298,7 +300,7 @@ def test_live_stream_detection_without_alert_rule_does_not_record_by_default(tmp
     )
 
     assert event_id is not None
-    event = main.database.get_event(event_id)
+    event = state.database.get_event(event_id)
     assert event['recording_status'] == 'none'
     status = mods.detection_status.live_detection_status_payload('camera-1')
     assert status['state'] == 'checked'
@@ -315,7 +317,8 @@ def _detect_frame_with_objects_setting(tmp_path, monkeypatch, objects_setting, d
     needs to prove it drops (or keeps) still subjects.
     """
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     class FakeDetector:
@@ -326,10 +329,10 @@ def _detect_frame_with_objects_setting(tmp_path, monkeypatch, objects_setting, d
         def detect_image(self, image_bytes, confidence=None):
             return detections
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
-    main.database.set_setting('objects', objects_setting, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
+    state.database.set_setting('objects', objects_setting, utils.utc_now())
 
     event_id = mods.live_monitor.process_live_stream_alerts(
         b'jpeg-frame',
@@ -388,7 +391,8 @@ def test_second_car_in_view_with_the_first_gets_its_own_event(tmp_path, monkeypa
     raise nothing more, and neither does the count dropping back and rising
     again (they were already seen together)."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     car_a = {'label': 'car', 'confidence': 0.93, 'box': {'x': 100, 'y': 300, 'width': 320, 'height': 200}}
@@ -403,19 +407,19 @@ def test_second_car_in_view_with_the_first_gets_its_own_event(tmp_path, monkeypa
         def detect_image(self, image_bytes, confidence=None):
             return [dict(d, box=dict(d['box'])) for d in next(frames)]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
     settings = {
         'id': 'camera-1',
         'name': 'Driveway',
         'detection': {'zones': []},
         'recording': {'continuous': False},
     }
-    main._state.live_event_presence.clear()
-    with main._state._object_tracks_lock:
-        main._state._object_tracks.pop('camera-1', None)
+    state.live_event_presence.clear()
+    with state._object_tracks_lock:
+        state._object_tracks.pop('camera-1', None)
 
     def run():
         # enforce_interval=False: the cycles run back-to-back inside the 0.5s
@@ -432,9 +436,9 @@ def test_second_car_in_view_with_the_first_gets_its_own_event(tmp_path, monkeypa
         assert run() is None
         assert run() is None and run() is None, 'two cars again: already seen together'
     finally:
-        main._state.live_event_presence.clear()
-        with main._state._object_tracks_lock:
-            main._state._object_tracks.pop('camera-1', None)
+        state.live_event_presence.clear()
+        with state._object_tracks_lock:
+            state._object_tracks.pop('camera-1', None)
 
 
 @pytest.mark.parametrize(
@@ -451,7 +455,8 @@ def test_continuing_track_rolls_over_at_max_clip_without_waiting_for_cooldown(tm
     from datetime import datetime, timezone
 
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.utils
     mods = _m()
     camera = 'ceiling-cam'
@@ -466,31 +471,31 @@ def test_continuing_track_rolls_over_at_max_clip_without_waiting_for_cooldown(tm
             return [{'label': 'person', 'confidence': 0.93,
                      'box': {'x': 0.2, 'y': 0.2, 'width': 0.1, 'height': 0.3}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any'}, utils.utc_now())
     config = {'pre_event_seconds': 0, 'post_event_seconds': 5,
               'extension_step_seconds': 5, 'max_clip_seconds': 10, 'continuous': False}
-    monkeypatch.setattr(main._state, 'camera_event_recording_config', lambda _cfg: config)
+    monkeypatch.setattr(state, 'camera_event_recording_config', lambda _cfg: config)
     monkeypatch.setattr(app.utils, 'build_stream_url', lambda _cfg: 'rtsp://example/stream')
     monkeypatch.setattr(mods.live_monitor, 'zone_record_on_detect', lambda *_a: True)
-    old_id = main.database.add_recording(
+    old_id = state.database.add_recording(
         event_id=None, camera_id=camera,
         started_at=datetime.fromtimestamp(now - 10, timezone.utc).isoformat(),
         ended_at=datetime.fromtimestamp(now, timezone.utc).isoformat(),
         duration_seconds=10, file_path=str(tmp_path / 'capped.mp4'),
-        thumbnail_path=None, source='rtsp', created_at=main.utc_now(),
+        thumbnail_path=None, source='rtsp', created_at=utils.utc_now(),
     )
     old_session = {'recording_id': old_id, 'start_capture_ts': now - 10,
                    'capture_deadline_ts': now, 'max_capture_deadline_ts': now}
-    main._state.active_rtsp_recordings[camera] = old_session
-    monkeypatch.setattr(main._state, 'last_rtsp_capture_capped', {})
+    state.active_rtsp_recordings[camera] = old_session
+    monkeypatch.setattr(state, 'last_rtsp_capture_capped', {})
     settings = {'id': camera, 'name': 'Long event', 'detection': {'zones': []}}
     started = []
 
     def start_follow_on(*_args, **kwargs):
         started.append(kwargs['recording_id'])
-        main._state.active_rtsp_recordings[camera] = {
+        state.active_rtsp_recordings[camera] = {
             'recording_id': kwargs['recording_id'], 'start_capture_ts': now,
             'capture_deadline_ts': now + 5, 'max_capture_deadline_ts': now + 10,
         }
@@ -503,12 +508,12 @@ def test_continuing_track_rolls_over_at_max_clip_without_waiting_for_cooldown(tm
             settings, enforce_interval=False,
         )
         assert first is not None
-        assert main.database.get_event(first)['recording_id'] == old_id
+        assert state.database.get_event(first)['recording_id'] == old_id
         if capture_state == 'frozen':
             old_session['deadline_frozen'] = True
         elif capture_state in {'missing-capped', 'missing-ended'}:
-            main._state.active_rtsp_recordings.pop(camera)
-            main._state.last_rtsp_capture_capped[camera] = capture_state == 'missing-capped'
+            state.active_rtsp_recordings.pop(camera)
+            state.last_rtsp_capture_capped[camera] = capture_state == 'missing-capped'
         elif capture_state == 'record-off':
             monkeypatch.setattr(mods.live_monitor, 'zone_record_on_detect', lambda *_a: False)
         elif capture_state == 'no-stream':
@@ -522,7 +527,7 @@ def test_continuing_track_rolls_over_at_max_clip_without_waiting_for_cooldown(tm
             assert started == []
             return
         assert second is not None, 'ongoing track must roll over even while debounced'
-        assert started == [main.database.get_event(second)['recording_id']]
+        assert started == [state.database.get_event(second)['recording_id']]
         assert started[0] != old_id
         assert old_session['capture_deadline_ts'] == pytest.approx(now)
         # A covered cycle still debounces, not a fresh clip/event per frame.
@@ -533,9 +538,9 @@ def test_continuing_track_rolls_over_at_max_clip_without_waiting_for_cooldown(tm
         assert third is None
         assert len(started) == 1
     finally:
-        main._state.active_rtsp_recordings.pop(camera, None)
-        main._state.live_event_presence.pop(camera, None)
-        main._state._object_tracks.pop(camera, None)
+        state.active_rtsp_recordings.pop(camera, None)
+        state.live_event_presence.pop(camera, None)
+        state._object_tracks.pop(camera, None)
 
 
 def test_cat_return_in_the_same_recording_is_new_and_a_person_still_fires(tmp_path, monkeypatch):
@@ -547,7 +552,8 @@ def test_cat_return_in_the_same_recording_is_new_and_a_person_still_fires(tmp_pa
     still gets its own event (and only the person's alert) on that clip.
     """
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.utils
     mods = _m()
     camera = 'yard-cam'
@@ -567,19 +573,19 @@ def test_cat_return_in_the_same_recording_is_new_and_a_person_still_fires(tmp_pa
             cycle['n'] += 1
             return [dict(d, box=dict(d['box'])) for d in frames[min(cycle['n'], len(frames)) - 1]]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any'}, utils.utc_now())
     config = {'pre_event_seconds': 0, 'post_event_seconds': 5,
               'extension_step_seconds': 5, 'max_clip_seconds': 120, 'continuous': False}
-    monkeypatch.setattr(main._state, 'camera_event_recording_config', lambda _cfg: config)
+    monkeypatch.setattr(state, 'camera_event_recording_config', lambda _cfg: config)
     monkeypatch.setattr(app.utils, 'build_stream_url', lambda _cfg: 'rtsp://example/stream')
     monkeypatch.setattr(mods.live_monitor, 'zone_record_on_detect', lambda *_a: True)
     started = []
 
     def start_capture(*_args, **kwargs):
         started.append(kwargs['recording_id'])
-        main._state.active_rtsp_recordings[camera] = {
+        state.active_rtsp_recordings[camera] = {
             'recording_id': kwargs['recording_id'], 'start_capture_ts': now,
             'capture_deadline_ts': now + 5, 'max_capture_deadline_ts': now + 120,
         }
@@ -601,10 +607,10 @@ def test_cat_return_in_the_same_recording_is_new_and_a_person_still_fires(tmp_pa
         )
 
     def alert_labels(event_id):
-        return sorted(row['label'] for row in main.database.alerts(limit=50) if row['event_id'] == event_id)
+        return sorted(row['label'] for row in state.database.alerts(limit=50) if row['event_id'] == event_id)
 
-    main._state.active_rtsp_recordings.pop(camera, None)
-    main._state._object_tracks.pop(camera, None)
+    state.active_rtsp_recordings.pop(camera, None)
+    state._object_tracks.pop(camera, None)
     try:
         cat_event = run()
         assert cat_event is not None
@@ -615,36 +621,36 @@ def test_cat_return_in_the_same_recording_is_new_and_a_person_still_fires(tmp_pa
         # window (and under a new track id) while the clip it was in still
         # captures: a new sighting, so a new event with its own alert, linked
         # to the same clip (no second capture is started).
-        with main._state.live_event_presence_lock:
-            main._state.live_event_presence[camera]['cat']['last_seen'] = now - 600
-        main._state._object_tracks.pop(camera, None)
+        with state.live_event_presence_lock:
+            state.live_event_presence[camera]['cat']['last_seen'] = now - 600
+        state._object_tracks.pop(camera, None)
         return_event = run()
         assert return_event is not None and return_event != cat_event
-        assert main.database.get_event(return_event)['recording_id'] == recording_id
+        assert state.database.get_event(return_event)['recording_id'] == recording_id
         assert len(started) == 1
         assert alert_labels(return_event) == ['cat'], 'the return is alerted (and verified) again'
         # A person enters the cat's footage: its own event, same recording.
         person_event = run()
         assert person_event is not None and person_event != cat_event
-        assert main.database.get_event(person_event)['recording_id'] == recording_id
+        assert state.database.get_event(person_event)['recording_id'] == recording_id
         assert len(started) == 1
         assert alert_labels(person_event) == ['person'], 'the cat already alerted; only the person is new'
         # Both in view, both already on record.
         assert run() is None
         # Once the clip has ended and the cat has been gone past the window,
         # it is new footage: a new cat event.
-        main._state.active_rtsp_recordings.pop(camera)
-        with main._state.live_event_presence_lock:
-            for entry in main._state.live_event_presence[camera].values():
+        state.active_rtsp_recordings.pop(camera)
+        with state.live_event_presence_lock:
+            for entry in state.live_event_presence[camera].values():
                 entry['last_seen'] = now - 600
         frames.append([cat_near])
         cycle['n'] = len(frames) - 1
         assert run() is not None
         assert len(started) == 2
     finally:
-        main._state.active_rtsp_recordings.pop(camera, None)
-        main._state.live_event_presence.pop(camera, None)
-        main._state._object_tracks.pop(camera, None)
+        state.active_rtsp_recordings.pop(camera, None)
+        state.live_event_presence.pop(camera, None)
+        state._object_tracks.pop(camera, None)
 
 
 def test_dropped_detections_are_kept_with_their_reason_for_the_detection_log(tmp_path, monkeypatch):
@@ -652,7 +658,8 @@ def test_dropped_detections_are_kept_with_their_reason_for_the_detection_log(tmp
     missed object can be explained from the recording (the person behind the
     bush: a rule minimum of 0.65 against a 0.55 detection)."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     class FakeDetector:
@@ -668,16 +675,16 @@ def test_dropped_detections_are_kept_with_their_reason_for_the_detection_log(tmp
                 {'label': 'potted plant', 'confidence': 0.80, 'box': {'x': 0.50, 'y': 0.60, 'width': 0.10, 'height': 0.10}},
             ]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, utils.utc_now())
     # JPEG-byte frames carry no diff mask, so every detection reads still.
-    main.database.set_setting('objects', {'default_mode': 'moving', 'labels': {'person': 'any'}}, main.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'moving', 'labels': {'person': 'any'}}, utils.utc_now())
     settings = _zone_camera_settings([
         {'label': 'person', 'enabled': True, 'min_confidence': 0.65, 'alert_schedules': [{'push_enabled': True}]},
         {'label': 'car', 'enabled': True, 'min_confidence': 0.5, 'alert_schedules': [{'push_enabled': True}]},
     ])
-    main._state.live_detection_history.pop('camera-1', None)
+    state.live_detection_history.pop('camera-1', None)
     before = time.time() - 1
     mods.live_monitor.process_live_stream_alerts(b'frame', {'width': 1280, 'height': 720}, settings, enforce_interval=False)
     track = mods.detection_state.build_track_from_live_history('camera-1', before, time.time() + 1)
@@ -716,7 +723,8 @@ def test_live_stream_still_alert_fires_once_streak_crosses_threshold(tmp_path, m
     still-alert marker into the event.
     """
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.object_settings as object_settings
     mods = _m()
 
@@ -737,10 +745,10 @@ def test_live_stream_still_alert_fires_once_streak_crosses_threshold(tmp_path, m
         def detect_image(self, image_bytes, confidence=None):
             return [{'label': 'person', 'confidence': 0.91, 'box': {'x': 64, 'y': 72, 'width': 320, 'height': 360}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any', 'still_alerts': {'person': 5}}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'still_alerts': {'person': 5}}, utils.utc_now())
 
     settings = {'id': 'camera-1', 'name': 'Front Door', 'detection': {'zones': []}}
 
@@ -763,14 +771,14 @@ def test_live_stream_still_alert_fires_once_streak_crosses_threshold(tmp_path, m
     status2 = mods.detection_status.live_detection_status_payload('camera-1')
     assert event2 is not None, f"cycle 2 status: {status2}"
     assert event2 != event1
-    event2_data = main.database.get_event(event2)
+    event2_data = state.database.get_event(event2)
     dwell_dets = [d for d in (event2_data.get('detections') or []) if d.get('still_alert')]
     assert len(dwell_dets) == 1
     assert dwell_dets[0]['label'] == 'person'
     assert dwell_dets[0]['still_alert_minutes'] == 5
 
     # The alert history carries the named dwell rule.
-    alerts = main.database.alerts(limit=50)
+    alerts = state.database.alerts(limit=50)
     assert any('Still for 5 min' in str(alert.get('rule_name') or '') for alert in alerts)
 
     # A third cycle while still does not re-fire (one alert per streak).
@@ -785,7 +793,8 @@ def test_dwell_alert_keeps_its_zone_rule_alert_for_delivery(tmp_path, monkeypatc
     """A dwell on an object already on record still carries the matching zone
     rule's alert (its email/push delivery), though the object itself is not new."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.object_settings as object_settings
     mods = _m()
 
@@ -806,11 +815,11 @@ def test_dwell_alert_keeps_its_zone_rule_alert_for_delivery(tmp_path, monkeypatc
         def detect_image(self, image_bytes, confidence=None):
             return [{'label': 'person', 'confidence': 0.91, 'box': {'x': 64, 'y': 72, 'width': 320, 'height': 360}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any', 'still_alerts': {'person': 5}}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'still_alerts': {'person': 5}}, utils.utc_now())
     settings = _zone_camera_settings([
         {'label': 'person', 'enabled': True, 'min_confidence': 0.5, 'alert_schedules': [{'push_enabled': True}]},
     ])
@@ -821,7 +830,7 @@ def test_dwell_alert_keeps_its_zone_rule_alert_for_delivery(tmp_path, monkeypatc
         )
 
     def rule_names(event_id):
-        return {row['rule_name'] for row in main.database.alerts(limit=50) if row['event_id'] == event_id}
+        return {row['rule_name'] for row in state.database.alerts(limit=50) if row['event_id'] == event_id}
 
     try:
         first = run()
@@ -834,7 +843,7 @@ def test_dwell_alert_keeps_its_zone_rule_alert_for_delivery(tmp_path, monkeypatc
         assert any(name.startswith('Still for 5 min') for name in names)
         assert 'Front Door / Full Frame / person' in names, 'the dwell keeps its zone rule alert'
     finally:
-        main._state.live_event_presence.clear()
+        state.live_event_presence.clear()
 
 
 def test_live_stream_default_moving_mode_applies_to_all_labels(tmp_path, monkeypatch):
@@ -851,7 +860,8 @@ def test_live_stream_default_moving_mode_applies_to_all_labels(tmp_path, monkeyp
 
 def test_live_stream_detection_saves_only_allowed_zone_object_labels(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     class FakeDetector:
@@ -873,13 +883,13 @@ def test_live_stream_detection_saves_only_allowed_zone_object_labels(tmp_path, m
                 },
             ]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
     # The JPEG frame fails the motion gate (diff mask None), so every
     # detection is classified 'still'. This test is about zone label
     # filtering, not the still/moving filter: keep the historical any default.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
 
     event_id = mods.live_monitor.process_live_stream_alerts(
         b'jpeg-frame',
@@ -906,7 +916,7 @@ def test_live_stream_detection_saves_only_allowed_zone_object_labels(tmp_path, m
     )
 
     assert event_id is not None
-    event = main.database.get_event(event_id)
+    event = state.database.get_event(event_id)
     assert [detection['label'] for detection in event['detections']] == ['person']
     status = mods.detection_status.live_detection_status_payload('camera-1')
     assert [detection['label'] for detection in status['detections']] == ['person']
@@ -914,7 +924,8 @@ def test_live_stream_detection_saves_only_allowed_zone_object_labels(tmp_path, m
 
 def test_live_stream_camera_continuous_recording_records_without_alert_rule(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     class FakeDetector:
@@ -931,13 +942,13 @@ def test_live_stream_camera_continuous_recording_records_without_alert_rule(tmp_
                 }
             ]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
     # The JPEG frame fails the motion gate (diff mask None), so every
     # detection is classified 'still'. This test is about continuous
     # recording, not the still/moving filter: keep the historical any default.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
 
     event_id = mods.live_monitor.process_live_stream_alerts(
         b'jpeg-frame',
@@ -955,7 +966,7 @@ def test_live_stream_camera_continuous_recording_records_without_alert_rule(tmp_
     )
 
     assert event_id is not None
-    event = main.database.get_event(event_id)
+    event = state.database.get_event(event_id)
     assert event['recording_status'] == 'linked'
     assert event['recordings'][0]['trigger_type'] == 'continuous'
     status = mods.detection_status.live_detection_status_payload('camera-1')
