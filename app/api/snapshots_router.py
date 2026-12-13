@@ -25,7 +25,7 @@ from app.deps import get_database
 from app.api.events_router import _scope_event_recordings
 from app.media_utils import safe_storage_path
 from app.pagination import decode_cursor, encode_cursor
-from app.request_helpers import write_audit_log
+from app.request_helpers import DbRowId, write_audit_log
 
 router = APIRouter()
 
@@ -82,7 +82,7 @@ def snapshots(
 
 
 @router.delete('/api/snapshots/{event_id}')
-def delete_snapshot(event_id: int, request: Request, db=Depends(get_database)):
+def delete_snapshot(event_id: DbRowId, request: Request, db=Depends(get_database)):
     """Delete the stored snapshot image for an event (admin only).
 
     Removes the image file(s) from disk and clears ``snapshot_path`` /

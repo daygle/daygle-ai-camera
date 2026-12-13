@@ -321,6 +321,10 @@ class EventDatabase(
                 CREATE INDEX IF NOT EXISTS idx_detections_event_label ON detections(event_id, label);
                 CREATE INDEX IF NOT EXISTS idx_alert_history_event_id ON alert_history(event_id, id);
                 CREATE INDEX IF NOT EXISTS idx_alert_history_recording ON alert_history(recording_id);
+                -- The Alerts page lists the newest rows with no other predicate
+                -- (``ORDER BY created_at DESC LIMIT n``). Without this the query
+                -- sorted the whole history on every poll.
+                CREATE INDEX IF NOT EXISTS idx_alert_history_created_at ON alert_history(created_at);
 
                 -- Alert deliveries the transports could not hand over (mail
                 -- relay or ntfy unreachable past their own retries). A

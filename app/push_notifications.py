@@ -5,6 +5,7 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+from http import HTTPStatus
 from typing import Any
 
 from app import alert_retry
@@ -50,6 +51,24 @@ def _encode_ntfy_header(value: str) -> str:
     if any(ord(c) > 127 for c in value):
         return urllib.parse.quote(value, safe=" ,.:;-_/!?()[]@#$&*+=")
     return value
+
+
+def _log_target(server_url: str) -> str:
+    """Server origin (scheme + host) for log lines.
+
+    The full publish URL ends in the ntfy topic, which is a shared secret:
+    anyone who knows it can publish to, or subscribe to, that topic. Logging
+    the URL therefore leaked the topic into app.log (and into backups of it),
+    so only the origin is logged.
+    """
+    try:
+        parsed = urllib.parse.urlsplit(server_url)
+    except ValueError:
+        return '<invalid server URL>'
+    host = parsed.netloc.rsplit('@', 1)[-1]
+    if parsed.scheme not in ('http', 'https') or not host:
+        return '<invalid server URL>'
+    return f'{parsed.scheme}://{host}'
 
 
 class PushNotificationService:
@@ -102,14 +121,14 @@ class PushNotificationService:
         errors: list[str] = []
         delivered = 0
         unavailable = True
-        for topic in dict.fromkeys(topics):
+        for recipient_index, topic in enumerate(dict.fromkeys(topics), start=1):
             try:
                 self._deliver(title, body, tags=tags, topic=topic)
                 delivered += 1
             except PushNotificationUnavailable as exc:
-                errors.append(f'{topic}: {exc}')
+                errors.append(f'Recipient {recipient_index}: {exc}')
             except PushNotificationError as exc:
-                errors.append(f'{topic}: {exc}')
+                errors.append(f'Recipient {recipient_index}: {exc}')
                 unavailable = False
         if errors:
             message = '; '.join(errors)
@@ -141,6 +160,7 @@ class PushNotificationService:
         # Percent-encode the topic: a space or reserved character would otherwise
         # produce an invalid request line that http.client rejects.
         url = f"{server_url}/{urllib.parse.quote(topic, safe='')}"
+        log_target = _log_target(server_url)
         headers: dict[str, str] = {
             "Title": _encode_ntfy_header(title),
             "Priority": priority,
@@ -166,18 +186,24 @@ class PushNotificationService:
                 if retryable and attempt < attempts:
                     delay = alert_retry.retry_backoff_seconds(attempt)
                     logger.warning(
-                        'ntfy push delivery failed (attempt %d/%d): server=%s status=%s %s; '
+                        'ntfy push delivery failed (attempt %d/%d): server=%s status=%s; '
                         'retrying in %.1fs',
-                        attempt, attempts, url, exc.code, exc.reason, delay,
+                        attempt, attempts, log_target, exc.code, delay,
                     )
                     alert_retry.sleep_before_retry(attempt)
                     continue
                 logger.warning(
-                    'ntfy push delivery failed: server=%s status=%s reason=%s',
-                    url, exc.code, exc.reason,
+                    'ntfy push delivery failed: server=%s status=%s', log_target, exc.code,
                 )
                 error_type = PushNotificationUnavailable if retryable else PushNotificationError
-                raise error_type(f"ntfy server returned {exc.code}: {exc.reason}") from exc
+                status = f'HTTP {exc.code}'
+                # Use the standard phrase because a remote reason can include
+                # the publish URL and may be stored in the alert outbox.
+                try:
+                    status += f' {HTTPStatus(exc.code).phrase}'
+                except ValueError:
+                    pass
+                raise error_type(f'ntfy server returned {status}') from None
             # Network-layer failures only (DNS, connect, timeout, TLS), so
             # programming errors are not reported as "ntfy delivery failed".
             # HTTPError is a URLError subclass and is handled above first.
@@ -185,14 +211,13 @@ class PushNotificationService:
                 if attempt < attempts:
                     delay = alert_retry.retry_backoff_seconds(attempt)
                     logger.warning(
-                        'ntfy push delivery failed (attempt %d/%d): server=%s exc=%s: %s; '
+                        'ntfy push delivery failed (attempt %d/%d): server=%s error=%s; '
                         'retrying in %.1fs',
-                        attempt, attempts, url, type(exc).__name__, exc, delay,
+                        attempt, attempts, log_target, type(exc).__name__, delay,
                     )
                     alert_retry.sleep_before_retry(attempt)
                     continue
                 logger.warning(
-                    'ntfy push delivery failed: server=%s exc=%s: %s',
-                    url, type(exc).__name__, exc,
+                    'ntfy push delivery failed: server=%s error=%s', log_target, type(exc).__name__,
                 )
-                raise PushNotificationUnavailable(str(exc)) from exc
+                raise PushNotificationUnavailable(f'Could not reach ntfy ({type(exc).__name__}).') from None

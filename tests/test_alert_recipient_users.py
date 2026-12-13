@@ -244,7 +244,7 @@ def test_push_service_delivers_once_per_topic(monkeypatch):
 
     service._deliver_to_topics('t', 'b', topics=None)
     # A failing topic does not stop the rest, and is reported at the end.
-    with pytest.raises(PushNotificationError, match='broken'):
+    with pytest.raises(PushNotificationError, match='Recipient 2: boom'):
         service._deliver_to_topics('t', 'b', topics=['a', 'broken', 'b', 'a'])
     assert sent == [None, 'a', 'broken', 'b']
 

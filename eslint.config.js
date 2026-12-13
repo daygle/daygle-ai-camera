@@ -122,6 +122,7 @@ const WEB_SHARED_GLOBALS = {
   requireElements: 'readonly',
   safeHtml: 'readonly',
   setLoadMoreSentinel: 'readonly',
+  stopPageInterval: 'readonly',
   setTimeSelectValue: 'readonly',
   showToast: 'readonly',
   startPageInterval: 'readonly',

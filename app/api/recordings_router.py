@@ -31,7 +31,7 @@ from app.recording_extension import (
     recording_track_sidecar_path,
     write_live_history_detection_track,
 )
-from app.request_helpers import write_audit_log
+from app.request_helpers import DbRowId, write_audit_log
 from app.utils import camera_default_name
 from app.backup import purge_recordings_by_policy
 
@@ -244,9 +244,8 @@ def recordings_timeline(
     day_end = day_end_local.astimezone(UTC)
 
     recordings_list = db.list_recordings_for_camera_day(selected_camera_id, day_start.isoformat(), day_end.isoformat())
-    request_user = user
-    if str(request_user.get('role') or '').strip().lower() != 'admin':
-        session_user_id = int(request_user.get('id') or 0)
+    if str(user.get('role') or '').strip().lower() != 'admin':
+        session_user_id = int(user.get('id') or 0)
         recordings_list = [
             recording for recording in recordings_list
             if recording.get('owner_user_id') is None
@@ -266,6 +265,12 @@ def recordings_timeline(
     for segment in segments:
         segment['alerted'] = int(segment['id']) in alerted_ids
     rec_config = effective_recording_config()
+    try:
+        # A hand-edited or restored database can carry a non-numeric value
+        # here; one bad setting must not turn the whole timeline into a 500.
+        pre_event_seconds = max(0, int(rec_config.get('pre_event_seconds', 5)))
+    except (TypeError, ValueError, OverflowError):
+        pre_event_seconds = 5
     return {
         'camera': selected_camera,
         'cameras': cameras,
@@ -273,7 +278,7 @@ def recordings_timeline(
         'day_start': day_start.isoformat(),
         'day_end': day_end.isoformat(),
         'timeline_timezone_offset_minutes': tz_offset_minutes if tz_offset_minutes is not None else 0,
-        'pre_event_seconds': max(0, int(rec_config.get('pre_event_seconds', 5))),
+        'pre_event_seconds': pre_event_seconds,
         'recordings': segments,
     }
 
@@ -285,7 +290,7 @@ def purge_recordings(request: Request):
 
 
 @router.get('/api/recordings/{recording_id}')
-def recording_detail(request: Request, recording_id: int, db=Depends(get_database)):
+def recording_detail(request: Request, recording_id: DbRowId, db=Depends(get_database)):
     recording = _visible_recording(require_user(request), db, recording_id)
     file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
     recording['track'] = load_recording_detection_track(file_path) if file_path is not None else None
@@ -304,7 +309,7 @@ def recording_detail(request: Request, recording_id: int, db=Depends(get_databas
 
 
 @router.get('/api/recordings/{recording_id}/stream')
-def stream_recording(recording_id: int, request: Request, db=Depends(get_database)):
+def stream_recording(recording_id: DbRowId, request: Request, db=Depends(get_database)):
     recording = _visible_recording(require_user(request), db, recording_id)
     file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
     if file_path is None or not file_path.exists() or not file_path.is_file():
@@ -380,7 +385,7 @@ def stream_recording(recording_id: int, request: Request, db=Depends(get_databas
 
 
 @router.get('/api/recordings/{recording_id}/download')
-def download_recording(request: Request, recording_id: int, db=Depends(get_database)):
+def download_recording(request: Request, recording_id: DbRowId, db=Depends(get_database)):
     recording = _visible_recording(require_user(request), db, recording_id)
     file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
     if file_path is None or not file_path.exists() or not file_path.is_file():
@@ -399,7 +404,7 @@ def download_recording(request: Request, recording_id: int, db=Depends(get_datab
 
 
 @router.delete('/api/recordings/{recording_id}')
-def delete_recording(recording_id: int, request: Request, db=Depends(get_database)):
+def delete_recording(recording_id: DbRowId, request: Request, db=Depends(get_database)):
     user = require_admin(request)
     # Fetch and ownership-check BEFORE the destructive delete. The previous
     # order deleted the row first and then ran an ownership check that could

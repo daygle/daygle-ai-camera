@@ -138,7 +138,7 @@ def _optional_fraction(value: Any, low: float, high: float) -> float | None:
         return None
     try:
         return round(max(low, min(high, float(value))), 6)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -156,7 +156,7 @@ MAX_MOTION_CONFIRM_CYCLES = 5
 def _motion_confirm_cycles(value: Any) -> int:
     try:
         cycles = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return DEFAULT_MOTION_CONFIRM_CYCLES
     return max(1, min(MAX_MOTION_CONFIRM_CYCLES, cycles))
 
@@ -211,7 +211,7 @@ def detection_within_box_limits(detection: dict[str, Any], rule: dict[str, Any])
     try:
         width = float(box.get('width') or 0)
         height = float(box.get('height') or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return True
     if width <= 0 or height <= 0:
         return True
@@ -224,7 +224,7 @@ def detection_within_box_limits(detection: dict[str, Any], rule: dict[str, Any])
     if min_aspect is not None or max_aspect is not None:
         try:
             frame_aspect = float(detection.get('_frame_aspect') or 1.0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             frame_aspect = 1.0
         aspect = (width / height) * (frame_aspect if frame_aspect > 0 else 1.0)
         if min_aspect is not None and aspect < float(min_aspect):
@@ -443,7 +443,7 @@ def normalize_zone_object_rules(zone: dict[str, Any]) -> list[dict[str, Any]]:
         non_object_default = 0.45 if label == 'face' else 0.5
         try:
             min_confidence = float(rule.get('min_confidence', non_object_default))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             min_confidence = non_object_default
         min_confidence = max(0.0, min(1.0, min_confidence))
         # ``max_confidence`` is the inclusive upper bound of the per-rule
@@ -455,7 +455,7 @@ def normalize_zone_object_rules(zone: dict[str, Any]) -> list[dict[str, Any]]:
         # always non-empty and ``max`` is never below ``min``.
         try:
             max_confidence = float(rule.get('max_confidence', 1.0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             max_confidence = 1.0
         max_confidence = max(min_confidence, min(1.0, max_confidence))
         # Motion fires on its plain-language trigger: "trigger when X% of this
@@ -485,7 +485,7 @@ def normalize_zone_object_rules(zone: dict[str, Any]) -> list[dict[str, Any]]:
         ai_verify = label not in ('motion', 'face') and normalize_bool_setting(rule.get('ai_verify'), False)
         try:
             ai_verify_skip_above = float(rule.get('ai_verify_skip_above', 1.0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             ai_verify_skip_above = 1.0
         ai_verify_skip_above = max(0.0, min(1.0, ai_verify_skip_above))
         schedules = normalize_zone_alert_schedules(rule)
@@ -518,7 +518,7 @@ def normalize_zone_point(point: Any) -> dict[str, float] | None:
     try:
         x = max(0.0, min(1.0, float(point.get('x') or 0)))
         y = max(0.0, min(1.0, float(point.get('y') or 0)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return {'x': round(x, 4), 'y': round(y, 4)}
 
@@ -616,7 +616,7 @@ def normalize_zone_tripwire(zone: dict[str, Any]) -> dict[str, Any] | None:
         direction = 'both'
     try:
         cooldown = max(0, int(raw.get('cooldown_seconds') if raw.get('cooldown_seconds') is not None else 30))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cooldown = 30
     return {
         'enabled': normalize_bool_setting(raw.get('enabled'), True),
@@ -696,7 +696,7 @@ def normalize_zone_co_presence(zone: dict[str, Any]) -> dict[str, Any] | None:
             if raw.get('window_seconds') is not None
             else CO_PRESENCE_DEFAULT_WINDOW_SECONDS
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         window = CO_PRESENCE_DEFAULT_WINDOW_SECONDS
     window = max(1, min(CO_PRESENCE_MAX_WINDOW_SECONDS, window))
     try:
@@ -705,7 +705,7 @@ def normalize_zone_co_presence(zone: dict[str, Any]) -> dict[str, Any] | None:
             if raw.get('cooldown_seconds') is not None
             else CO_PRESENCE_DEFAULT_COOLDOWN_SECONDS
         ))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cooldown = CO_PRESENCE_DEFAULT_COOLDOWN_SECONDS
     return {
         'enabled': normalize_bool_setting(raw.get('enabled'), True),
@@ -757,11 +757,11 @@ def normalize_zone_loiter(zone: dict[str, Any]) -> dict[str, Any] | None:
         return None
     try:
         min_dwell = max(1, int(raw.get('min_dwell_seconds') if raw.get('min_dwell_seconds') is not None else 30))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         min_dwell = 30
     try:
         sensitivity = float(raw.get('sensitivity') if raw.get('sensitivity') is not None else 3.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         sensitivity = 3.0
     # ``float('nan')``/``float('inf')`` parse without error but must not slip
     # through the clamp (min/max with NaN is order-dependent), so fall back.
@@ -772,7 +772,7 @@ def normalize_zone_loiter(zone: dict[str, Any]) -> dict[str, Any] | None:
     sensitivity = max(0.0, min(10.0, sensitivity))
     try:
         cooldown = max(0, int(raw.get('cooldown_seconds') if raw.get('cooldown_seconds') is not None else 120))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cooldown = 120
     return {
         'enabled': normalize_bool_setting(raw.get('enabled'), True),
@@ -825,7 +825,7 @@ def normalize_zone_time(zone: dict[str, Any]) -> dict[str, Any] | None:
         return None
     try:
         threshold = float(raw.get('threshold') if raw.get('threshold') is not None else 0.15)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         threshold = 0.15
     if not math.isfinite(threshold):
         threshold = 0.15
@@ -834,7 +834,7 @@ def normalize_zone_time(zone: dict[str, Any]) -> dict[str, Any] | None:
     threshold = max(0.0, min(1.0, threshold))
     try:
         cooldown = max(0, int(raw.get('cooldown_seconds') if raw.get('cooldown_seconds') is not None else 1800))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cooldown = 1800
     return {
         'enabled': normalize_bool_setting(raw.get('enabled'), True),
@@ -882,18 +882,18 @@ def normalize_zone_activity(zone: dict[str, Any]) -> dict[str, Any] | None:
         return None
     try:
         min_count = max(1, int(raw.get('min_count') if raw.get('min_count') is not None else 5))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         min_count = 5
     try:
         sensitivity = float(raw.get('sensitivity') if raw.get('sensitivity') is not None else 3.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         sensitivity = 3.0
     if not math.isfinite(sensitivity):
         sensitivity = 3.0
     sensitivity = max(0.0, min(10.0, sensitivity))
     try:
         cooldown = max(0, int(raw.get('cooldown_seconds') if raw.get('cooldown_seconds') is not None else 900))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cooldown = 900
     return {
         'enabled': normalize_bool_setting(raw.get('enabled'), True),
@@ -1027,19 +1027,19 @@ def normalize_monitoring_zones(zones: Any) -> list[dict[str, Any]]:
             continue
         try:
             x = max(0.0, min(1.0, float(zone.get('x') or 0)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             x = 0.0
         try:
             y = max(0.0, min(1.0, float(zone.get('y') or 0)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             y = 0.0
         try:
             width = max(0.01, min(1.0 - x, float(zone.get('width') or 0)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             width = 0.01
         try:
             height = max(0.01, min(1.0 - y, float(zone.get('height') or 0)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             height = 0.01
         raw_points = zone.get('points')
         if not isinstance(raw_points, (list, tuple)):

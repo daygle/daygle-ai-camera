@@ -619,16 +619,6 @@ class RecordingsMixin:
                             continue
                         purge_ids.add(recording_id)
                         storage_limit_crossed = True
-            elif bound_older_than:
-                # Defensive fallback if the policy caller explicitly disables the
-                # size cap while still requesting age-based retention.
-                purge_ids.update(
-                    int(row["id"])
-                    for row in db.execute(
-                        "SELECT id FROM recordings WHERE started_at < ? ORDER BY started_at ASC",
-                        (bound_older_than,),
-                    )
-                )
             else:
                 # No active retention limits; preserve the previous no-op behavior.
                 return []
@@ -681,12 +671,17 @@ class RecordingsMixin:
             parsed = None
         recording["extensions"] = parsed if isinstance(parsed, dict) else None
         file_path = safe_storage_path(recording.get("file_path"), roots=('recordings_dir',))
-        recording["media_ready"] = (
-            file_path is not None
-            and file_path.exists()
-            and file_path.is_file()
-            and file_path.stat().st_size > 0
-        )
+        # Retention (and an admin delete on another request) can unlink the file
+        # between the existence check and the stat. That race used to raise
+        # FileNotFoundError out of the list endpoint as an HTTP 500; a vanished
+        # file simply means the recording is no longer playable.
+        media_ready = False
+        if file_path is not None:
+            try:
+                media_ready = file_path.is_file() and file_path.stat().st_size > 0
+            except OSError:
+                media_ready = False
+        recording["media_ready"] = media_ready
         return recording
 
     def _recording_with_event(self, db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:

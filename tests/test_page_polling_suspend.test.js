@@ -28,6 +28,7 @@ const utilsSource = readWeb('utils.js');
 function loadUtils() {
   const docListeners = new Map();
   const timers = [];
+  const cancelled = [];
   const sandbox = {
     window: {
       addEventListener() {},
@@ -44,7 +45,7 @@ function loadUtils() {
       timers.push({ fn, ms });
       return timers.length;
     },
-    clearInterval() {},
+    clearInterval(handle) { cancelled.push(handle); },
     BroadcastChannel: undefined,
   };
   sandbox.window.daygleUi = null; // utils.js overwrites this on load
@@ -53,12 +54,28 @@ function loadUtils() {
   return {
     sandbox,
     timers,
+    cancelled,
     fireVisibility(visible) {
       sandbox.document.hidden = !visible;
       for (const handler of docListeners.get('visibilitychange') || []) handler();
     },
   };
 }
+
+test('a stopped poller clears its single timer and stays stopped on refocus', () => {
+  const { sandbox, timers, cancelled, fireVisibility } = loadUtils();
+  let calls = 0;
+  const poll = () => { calls += 1; };
+
+  const handle = sandbox.startPageInterval(poll, 1000);
+  assert.equal(sandbox.startPageInterval(poll, 1000), handle);
+  assert.equal(timers.length, 1);
+  assert.equal(sandbox.stopPageInterval(poll), true);
+  assert.deepEqual(cancelled, [handle]);
+  fireVisibility(true);
+  assert.equal(calls, 0);
+});
+
 
 test('startPageInterval is a shared global for the polling page scripts', () => {
   const { sandbox } = loadUtils();

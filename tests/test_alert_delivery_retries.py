@@ -192,3 +192,26 @@ def test_push_retries_a_503_but_not_a_401(monkeypatch):
     with pytest.raises(PushNotificationError):
         _push_service()._deliver('Title', 'Body')
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('status', [None, 503])
+def test_push_failure_redacts_topics_and_url_credentials(monkeypatch, caplog, status):
+    push = importlib.import_module('app.push_notifications')
+    service = _push_service()
+    service.settings['server_url'] = 'https://user:private-password@ntfy.example.test/path'
+    topic = 'private-recipient-topic'
+
+    def fail(request, timeout=10):
+        if status is not None:
+            raise urllib.error.HTTPError(request.full_url, status, request.full_url, {}, None)
+        raise urllib.error.URLError(request.full_url)
+
+    monkeypatch.setattr(push.urllib.request, 'urlopen', fail)
+    with pytest.raises(push.PushNotificationUnavailable, match='Recipient 1:') as caught:
+        service.send_test([topic])
+
+    last_warning = caplog.records[-1]
+    assert last_warning.args[0] == 'https://ntfy.example.test'
+    for secret in (topic, 'private-password'):
+        assert secret not in caplog.text
+        assert secret not in str(caught.value)

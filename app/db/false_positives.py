@@ -453,13 +453,39 @@ class FalsePositivesMixin:
                 else:
                     stats['real'] += int(row['total'])
             if older_than is not None:
-                recordings, events = self._purgeable_false_positive_ids(
+                # Counts only: the previous form loaded every purgeable id into
+                # two lists just to take ``len()``, which allocated hundreds of
+                # thousands of ints per poll on a large library.
+                recordings, events = self._purgeable_false_positive_counts(
                     db, _normalize_iso_to_utc(older_than) or older_than, include_ai=include_ai,
-                    include_viewers=include_viewers, limit=None,
+                    include_viewers=include_viewers,
                 )
-                stats['purgeable_recordings'] = len(recordings)
-                stats['purgeable_events'] = len(events)
+                stats['purgeable_recordings'] = recordings
+                stats['purgeable_events'] = events
         return stats
+
+    @staticmethod
+    def _purgeable_false_positive_counts(
+        db: sqlite3.Connection, older_than: str, *, include_ai: bool, include_viewers: bool = True,
+    ) -> tuple[int, int]:
+        """How many ``(recordings, standalone events)`` a purge would remove.
+
+        The same predicates as :meth:`_purgeable_false_positive_ids`, counted in
+        SQL instead of materialised as id lists; keep the two in step.
+        """
+        recording_count = db.execute(
+            f"""SELECT COUNT(*) AS count FROM recordings r
+                WHERE r.ended_at < ? AND r.source != 'upload'
+                  AND {recording_false_positive_condition('r', include_ai=include_ai, include_viewers=include_viewers)}""",
+            [older_than],
+        ).fetchone()['count']
+        event_count = db.execute(
+            f"""SELECT COUNT(*) AS count FROM events e
+                WHERE e.created_at < ? AND {_counts_sql('e', include_ai, include_viewers)}
+                  AND NOT EXISTS (SELECT 1 FROM recordings r WHERE {_LINK.format(r='r')})""",
+            [older_than],
+        ).fetchone()['count']
+        return int(recording_count or 0), int(event_count or 0)
 
     @staticmethod
     def _purgeable_false_positive_ids(

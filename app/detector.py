@@ -1321,7 +1321,9 @@ def _optional_int_setting(config: dict[str, Any], key: str) -> int | None:
     value = config.get(key)
     try:
         return int(value) if value is not None else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # int(inf) raises OverflowError (YAML ``.inf`` in a hand-edited
+        # config); the docstring promises None for any malformed value.
         return None
 
 
@@ -1333,7 +1335,8 @@ def _float_setting(config: dict[str, Any], key: str, default: float) -> float:
         return default
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: an integer too large for a float is malformed too.
         return default
 
 

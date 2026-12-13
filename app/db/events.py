@@ -897,16 +897,15 @@ class EventsMixin:
                 recordings_by_id[recording_id] = item
 
         for event_id in event_ids:
-            linked = recordings_by_id
             event = events[event_id]
             event['recordings'] = [
-                linked[recording_id]
+                recordings_by_id[recording_id]
                 for recording_id in sorted(
                     recording_ids_by_event.get(event_id, set()),
-                    key=lambda rid: (str(linked[rid].get('started_at') or ''), rid),
+                    key=lambda rid: (str(recordings_by_id[rid].get('started_at') or ''), rid),
                     reverse=True,
                 )
-                if recording_id in linked
+                if recording_id in recordings_by_id
             ]
             event['recording_status'] = 'linked' if event['recordings'] else 'none'
         return [events[event_id] for event_id in event_ids]

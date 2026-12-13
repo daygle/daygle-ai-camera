@@ -47,7 +47,12 @@ def _current_version() -> str:
 
     Falls back to the legacy VERSION file if git is unavailable
     (e.g. in a release tarball without a .git directory).
-    The result is cached after the first successful lookup.
+    The result is cached for the process lifetime, including the
+    ``'unknown'`` fallback: the Settings page polls the endpoint that calls
+    this, and without the cache every poll on a deployment with no ``.git``
+    directory and no ``VERSION`` file spawned a ``git describe`` subprocess.
+    ``app/api/update_router.py`` clears the cache after a successful update,
+    so a freshly pulled tag is still picked up without a restart.
     """
     global _cached_version
     if _cached_version is not None:
@@ -72,8 +77,8 @@ def _current_version() -> str:
         if version:
             _cached_version = version
             return _cached_version
-    # Don't cache 'unknown' so a retry is possible if git becomes available
-    return 'unknown'
+    _cached_version = 'unknown'
+    return _cached_version
 
 
 def utc_now() -> str:
@@ -85,6 +90,8 @@ def local_day_bounds_to_utc(
     day_from: str | None,
     day_to: str | None,
     tz_offset_minutes: int | None,
+    *,
+    end_offset_minutes: int | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Convert an inclusive ``[day_from, day_to]`` range of *calendar days* -- as
     the user sees them in their browser timezone -- into a half-open
@@ -96,6 +103,8 @@ def local_day_bounds_to_utc(
     UTC+10 is ``-600`` and UTC-5 is ``+300``. ``None`` keeps the legacy UTC-day
     boundary. This mirrors the ``/api/recordings/timeline`` endpoint so every
     day-window filter in the app agrees on where a day starts and ends.
+    When a range spans a clock change, pass the next midnight's offset as
+    ``end_offset_minutes`` to resolve the end independently.
     """
     tz = UTC if tz_offset_minutes is None else timezone(timedelta(minutes=-tz_offset_minutes))
     start: datetime | None = None
@@ -105,7 +114,8 @@ def local_day_bounds_to_utc(
         start = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(UTC)
     if day_to:
         d = date.fromisoformat(day_to) + timedelta(days=1)
-        end = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(UTC)
+        end_tz = tz if end_offset_minutes is None else timezone(timedelta(minutes=-end_offset_minutes))
+        end = datetime(d.year, d.month, d.day, tzinfo=end_tz).astimezone(UTC)
     return start, end
 
 
@@ -162,7 +172,9 @@ def build_stream_url(settings: dict[str, Any]) -> str:
     password = _non_empty_setting(settings, 'password')
     try:
         port = int(settings.get('port') or 554)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: a non-finite float (``.inf`` in YAML, or one restored
+        # from a backup) is not a port, and must fall back instead of 500.
         port = 554
     path = _non_empty_setting(settings, 'path') or 'stream1'
     path = path.lstrip('/')
@@ -204,6 +216,38 @@ def normalize_ptz_motion_detection(value: Any) -> str:
     """Coerce the ``ptz_motion_detection`` setting to ``auto`` / ``on`` / ``off``."""
     mode = str(value if value is not None else 'auto').strip().lower()
     return mode if mode in _PTZ_MOTION_DETECTION_MODES else 'auto'
+
+
+# Tri-state MOG2 shadow-suppression setting. Unlike the PTZ modes above the
+# three values are kept in their own set: the two settings are unrelated, so a
+# later change to one must not silently change how the other parses.
+_SHADOW_SUPPRESSION_MODES: frozenset[str] = frozenset({'auto', 'on', 'off'})
+# Words a settings form (or a legacy config/backup row) may use for a boolean
+# that is stored as a tri-state string.
+_TRUE_SETTING_WORDS: frozenset[str] = frozenset({'1', 'true', 'yes', 'on', 'enabled'})
+_FALSE_SETTING_WORDS: frozenset[str] = frozenset({'0', 'false', 'no', 'off', 'disabled'})
+
+
+def normalize_shadow_suppression(value: Any, default: str = 'on') -> str:
+    """Return the canonical persisted value for the tri-state shadow setting.
+
+    ``on`` / ``off`` / ``auto``, with a boolean legacy value mapped
+    (``True`` -> ``on``, ``False`` -> ``off``). This is the one implementation
+    used by both the live-config facade (which reads the stored value) and the
+    camera/live settings validators (which write it); the two copies had
+    drifted, so the facade read a stored ``"false"`` back as ``on``. Anything
+    unrecognised falls back to ``default``.
+    """
+    if isinstance(value, bool):
+        return 'on' if value else 'off'
+    text = str(value if value is not None else '').strip().lower()
+    if text in _SHADOW_SUPPRESSION_MODES:
+        return text
+    if text in _TRUE_SETTING_WORDS:
+        return 'on'
+    if text in _FALSE_SETTING_WORDS:
+        return 'off'
+    return default
 
 
 def normalize_bool_setting(value: Any, default: bool = False) -> bool:

@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth import AuthError, normalize_ntfy_topic
 from app.auth_gates import require_admin, require_user
 from app.deps import get_auth, get_database
-from app.request_helpers import read_json_object, write_audit_log
+from app.request_helpers import DbRowId, read_json_object, write_audit_log
 
 router = APIRouter()
 
@@ -126,7 +126,7 @@ async def create_user(request: Request, db=Depends(get_database), auth=Depends(g
 
 
 @router.patch('/api/users/{user_id}')
-async def update_user(user_id: int, request: Request, db=Depends(get_database), auth=Depends(get_auth)):
+async def update_user(user_id: DbRowId, request: Request, db=Depends(get_database), auth=Depends(get_auth)):
     require_admin(request)
     payload = await read_json_object(request)
     changes: dict[str, Any] = {}

@@ -125,6 +125,14 @@ test('notify quiet-hours are preserved and coerced to HH:MM (or null)', () => {
   assert.equal(bad.notify_end, null);
 });
 
+test('zone saves preserve canonical push recipients from the Alerts page', () => {
+  const wire = normalizeTripwire({
+    a: { x: 0.2, y: 0.5 }, b: { x: 0.8, y: 0.5 },
+    push_recipients: ' USER:002 , user:2, user:9223372036854775807, other@example.test',
+  });
+  assert.deepEqual(Array.from(wire.push_recipients), ['user:2', 'user:9223372036854775807']);
+});
+
 test('a degenerate line (coincident endpoints) is rejected', () => {
   assert.equal(normalizeTripwire({ a: { x: 0.5, y: 0.5 }, b: { x: 0.5, y: 0.5 } }), null);
 });

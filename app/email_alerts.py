@@ -5,6 +5,7 @@ import logging
 import smtplib
 import ssl
 from contextlib import contextmanager
+from email.errors import MessageError
 from email.header import Header
 from email.message import Message
 from email.mime.image import MIMEImage
@@ -60,6 +61,21 @@ def _encode_subject(subject: str) -> str:
     return subject
 
 
+def _is_header_safe_address(value: str) -> bool:
+    """True when *value* cannot split or inject a mail header.
+
+    A recipient reaches the ``To:`` header straight from a rule's literal
+    entry or from a user account's email, and neither path rejects a control
+    character (``normalize_recipient_entry`` only requires an ``@``). The
+    ``email`` package refuses to serialise such a value and raises
+    ``HeaderParseError``, which is not an ``EmailAlertError`` and so used to
+    escape the per-recipient handling and abort the whole batch. Folding is
+    not an option here because an address is not free text, so CR, LF and NUL
+    (the only characters that can end a header line) are rejected.
+    """
+    return bool(value) and not any(character in value for character in '\r\n\x00')
+
+
 def _stamp_originator_headers(message: Message, from_address: str) -> None:
     """Add the RFC 5322 originator headers ``smtplib.send_message`` omits.
 
@@ -104,6 +120,19 @@ class EmailAlertService:
         recipients = [recipient.strip() for recipient in recipients if recipient and recipient.strip()]
         if not recipients or not self.configured():
             return
+        # Drop (and report) any address that would make the ``To:`` header
+        # unserialisable, so one bad recipient cannot abort the whole batch.
+        invalid_recipients = [recipient for recipient in recipients if not _is_header_safe_address(recipient)]
+        if invalid_recipients:
+            logger.warning(
+                'Skipping %d email recipient(s) with an invalid address for event %s',
+                len(invalid_recipients), event_id,
+            )
+            recipients = [recipient for recipient in recipients if _is_header_safe_address(recipient)]
+            if not recipients:
+                raise EmailAlertError(
+                    'No sendable recipient address: an address contains a line break or NUL character.'
+                )
 
         # Build the shared title + body so the email and the push notification
         # stay byte-identical in layout (see app.alert_formatting).
@@ -274,6 +303,8 @@ class EmailAlertService:
         recipient = recipient.strip()
         if not recipient:
             raise EmailAlertError("Test recipient is required.")
+        if not _is_header_safe_address(recipient):
+            raise EmailAlertError('Test recipient must not contain a line break or NUL character.')
         if not self.configured():
             raise EmailAlertError("Email alerts are not configured.")
 
@@ -513,11 +544,13 @@ class EmailAlertService:
                 'SMTP mid-batch disconnect, opening fresh session: %s',
                 disconnect_exc,
             )
-        except (smtplib.SMTPException, OSError) as exc:
+        except (smtplib.SMTPException, OSError, MessageError) as exc:
             # A refused recipient (``SMTPRecipientsRefused``) or a rejected
             # message leaves the session usable: record this recipient's
             # bounce and let the batch carry on. Unwrapped, it escaped the
             # per-recipient loop and aborted delivery to everyone after it.
+            # ``MessageError`` covers a header value the ``email`` package
+            # refuses to serialise (see ``_is_header_safe_address``).
             raise EmailAlertError(f'SMTP error: {exc}') from exc
         # Use explicit __enter__/__exit__ rather than ``with`` so we can
         # return the fresh session alive after a successful retry. This
@@ -556,7 +589,7 @@ class EmailAlertService:
             # diagnostic for the per-recipient error capture.
             cm.__exit__(None, None, None)
             raise EmailAlertError(f'SMTP disconnect during retry: {disconnect_exc}') from disconnect_exc
-        except (smtplib.SMTPException, OSError) as exc:
+        except (smtplib.SMTPException, OSError, MessageError) as exc:
             # Other network-layer failure on the new session --
             # ``SMTPRecipientsRefused`` (recipient blocked but the
             # underlying connection stays alive and reusable for the
