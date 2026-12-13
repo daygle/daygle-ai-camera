@@ -9,6 +9,32 @@ from typing import Any
 
 import numpy as np
 
+from app.detector_config import (
+    _detect_model_type,
+    _export_quantize_scheme,
+    _float_setting,
+    _int8_precision_supported_for_detector,
+    _optional_int_setting,
+    _resolve_confidence_only_nms,
+)
+from app.detector_labels import (
+    _resolve_project_path,
+    load_labels,
+)
+from app.detector_nms import (
+    CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported: app.region_detection imports it from here
+    STACKED_COLUMN_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    STACKED_WIDTH_RATIO,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    STACKED_VERTICAL_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    COLUMN_PART_COLUMN_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    COLUMN_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    SMALL_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    SMALL_PART_AREA_RATIO,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    is_stacked_split,  # noqa: F401 -- re-exported: app.region_detection imports it from here
+    is_column_part,  # noqa: F401 -- re-exported: app.region_detection imports it from here
+    is_small_part,  # noqa: F401 -- re-exported: app.region_detection imports it from here
+    non_max_suppression,
+)
 from app.diagnostics import log_ai_diagnostic
 from app.utils import normalize_bool_setting
 
@@ -37,196 +63,6 @@ class DetectorUnavailableError(RuntimeError):
 # cat/dog is tens of percent), and any deliberate positive threshold at or above
 # 1% is passed through unchanged.
 _MIN_DETECTION_CONFIDENCE = 0.01
-
-
-_BASE_DIR = Path(__file__).resolve().parent.parent
-
-
-def _resolve_project_path(path: str | Path) -> Path:
-    candidate = Path(path)
-    return candidate if candidate.is_absolute() else _BASE_DIR / candidate
-
-
-def load_labels(labels_path: str | Path | None, fallback: list[str] | None = None) -> list[str]:
-    if labels_path:
-        path = _resolve_project_path(labels_path)
-        if path.is_file():
-            labels = [line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
-            if labels:
-                return labels
-    return fallback or []
-
-
-# A lower-confidence same-class box with at least this fraction of its own
-# area inside a stronger box is treated as a duplicate of it, whatever the IoU.
-# Plain IoU cannot see a part-of-body box nested inside a full-body box: a
-# "legs" box covering a third of the "person" box has IoU ~0.33 and survives a
-# 0.45 IoU threshold, so one person renders as several stacked "Person" boxes.
-# 0.8 leaves room for two genuinely distinct same-class objects that merely
-# overlap (people walking side by side, cars in a row) to stay separate.
-CONTAINMENT_THRESHOLD = 0.8
-
-# Stacked-split duplicates: the head can also split one object into an upper
-# and a lower box (head-to-waist plus chest-to-feet on a person in a doorway).
-# Neither box is nested in the other (~60% containment) and the IoU is ~0.4,
-# so both rules above miss it. Such a pair shares one column: the boxes cover
-# nearly the same horizontal span, have similar widths and overlap heavily top
-# to bottom. Two people side by side fail the column test; a second person
-# standing further back fails it unless at least half of them is hidden
-# behind the first, in which case one box is all an operator can act on.
-STACKED_COLUMN_THRESHOLD = 0.85   # x-overlap / narrower width
-STACKED_WIDTH_RATIO = 0.75        # narrower width / wider width
-STACKED_VERTICAL_THRESHOLD = 0.5  # y-overlap / shorter height
-
-
-def is_stacked_split(
-    inter_w: Any, inter_h: Any, w_a: Any, h_a: Any, w_b: Any, h_b: Any,
-) -> Any:
-    """True where two same-class boxes look like one object split top/bottom.
-
-    Works on scalars or numpy arrays (elementwise). ``inter_w`` / ``inter_h``
-    are the clipped (non-negative) intersection extents.
-    """
-    narrower = np.minimum(w_a, w_b)
-    wider = np.maximum(w_a, w_b)
-    shorter = np.minimum(h_a, h_b)
-    return (
-        (inter_w >= STACKED_COLUMN_THRESHOLD * narrower)
-        & (narrower >= STACKED_WIDTH_RATIO * wider)
-        & (inter_h >= STACKED_VERTICAL_THRESHOLD * shorter)
-        & (narrower > 0)
-        & (shorter > 0)
-    )
-
-
-# Column-part duplicates: a narrow part-of-body box (legs, torso) that sits
-# entirely within a wider box's left-right span but pokes out above or below
-# it. The reported night-IR frame: a wide head-to-knee box (it takes in a
-# backpack) plus a narrow knee-to-feet "legs" box whose feet hang below it.
-# Containment is only ~0.75 because the feet stick out, so the 0.8 rule
-# misses it, and the widths differ too much (~0.45) for the stacked rule.
-# When the smaller box's whole width is inside the other box, a lower
-# containment bar is safe: two people side by side, or a child beside an
-# adult, only partly share a column; a person further back in the same
-# column shows mostly above the nearer one, so little of their box is inside.
-COLUMN_PART_COLUMN_THRESHOLD = 0.85       # x-overlap / smaller box's width
-COLUMN_PART_CONTAINMENT_THRESHOLD = 0.6   # intersection / smaller box's area
-
-
-def is_column_part(
-    inter_w: Any, intersection: Any, w_a: Any, area_a: Any, w_b: Any, area_b: Any,
-) -> Any:
-    """True where the smaller of two same-class boxes is a part of the other
-    that lies within its column (see ``COLUMN_PART_*``).
-
-    Works on scalars or numpy arrays (elementwise).
-    """
-    a_smaller = area_a <= area_b
-    small_w = np.where(a_smaller, w_a, w_b)
-    small_area = np.minimum(area_a, area_b)
-    return (
-        (small_w > 0)
-        & (small_area > 0)
-        & (inter_w >= COLUMN_PART_COLUMN_THRESHOLD * small_w)
-        & (intersection >= COLUMN_PART_CONTAINMENT_THRESHOLD * small_area)
-    )
-
-
-# Small-part duplicates: a box a fraction of the size of a stronger same-class
-# box, mostly inside it but poking out of its side - a person's hands and the
-# leaf blower they hold, boxed as a second "person" (the blower sticks out past
-# the body, so containment is ~0.76 and the box is too wide a share of the
-# column for the column-part rule). Two real people that overlap this much,
-# with one this much smaller, means one is mostly hidden behind the other.
-# A second box like that also raised a "second person" alert.
-SMALL_PART_CONTAINMENT_THRESHOLD = 0.6   # intersection / smaller box's area
-SMALL_PART_AREA_RATIO = 0.25             # smaller area / larger area
-
-
-def is_small_part(intersection: Any, area_a: Any, area_b: Any) -> Any:
-    """True where the smaller of two same-class boxes is a small part of the
-    larger (see ``SMALL_PART_*``). Works on scalars or numpy arrays."""
-    small_area = np.minimum(area_a, area_b)
-    large_area = np.maximum(area_a, area_b)
-    return (
-        (small_area > 0)
-        & (small_area <= SMALL_PART_AREA_RATIO * large_area)
-        & (intersection >= SMALL_PART_CONTAINMENT_THRESHOLD * small_area)
-    )
-
-
-def non_max_suppression(
-    boxes: np.ndarray,
-    scores: np.ndarray,
-    classes: np.ndarray,
-    iou_threshold: float,
-    containment_threshold: float = CONTAINMENT_THRESHOLD,
-    suppress_stacked: bool = True,
-    suppress_column_parts: bool = True,
-) -> list[int]:
-    """Class-aware greedy NMS with nested- and stacked-box suppression.
-
-    Keeps the highest-scoring box of each class and drops any remaining box of
-    that class that either overlaps it by more than ``iou_threshold`` (IoU),
-    lies mostly inside it / mostly contains it -- intersection over the
-    smaller of the two areas >= ``containment_threshold`` -- or is the other
-    half of a top/bottom split of the same object (see ``is_stacked_split``),
-    or is a narrow part of it poking out of its top or bottom (see
-    ``is_column_part``), or a small part of it poking out of a side (see
-    ``is_small_part``). Pass a ``containment_threshold`` above 1 to disable
-    the containment rule, ``suppress_stacked=False`` to disable the stacked
-    rule and ``suppress_column_parts=False`` to disable both part rules.
-    """
-    if boxes.size == 0:
-        return []
-
-    # Precompute each candidate's area once. The previous implementation
-    # called ``box_iou`` per greedy step, which recomputed every remaining
-    # box's area on every iteration -- O(n^2) area work for what is a few
-    # multiplications when hoisted out of the loop.
-    widths = np.maximum(0, boxes[:, 2] - boxes[:, 0]).astype(np.float32)
-    heights = np.maximum(0, boxes[:, 3] - boxes[:, 1]).astype(np.float32)
-    areas = widths * heights
-
-    keep: list[int] = []
-    for class_id in np.unique(classes):
-        indexes = np.where(classes == class_id)[0]
-        ordered = indexes[np.argsort(scores[indexes])[::-1]]
-        class_areas = areas[ordered]
-        while ordered.size > 0:
-            current = int(ordered[0])
-            keep.append(current)
-            if ordered.size == 1:
-                break
-            rest = ordered[1:]
-            rest_areas = class_areas[1:]
-            xx1 = np.maximum(boxes[current, 0], boxes[rest, 0])
-            yy1 = np.maximum(boxes[current, 1], boxes[rest, 1])
-            xx2 = np.minimum(boxes[current, 2], boxes[rest, 2])
-            yy2 = np.minimum(boxes[current, 3], boxes[rest, 3])
-            inter_w = np.maximum(0, xx2 - xx1)
-            inter_h = np.maximum(0, yy2 - yy1)
-            intersection = inter_w * inter_h
-            current_area = max(0.0, float(areas[current]))
-            union = current_area + rest_areas - intersection
-            ious = intersection / np.maximum(union, 1e-9)
-            smaller_area = np.minimum(current_area, rest_areas)
-            containment = intersection / np.maximum(smaller_area, 1e-9)
-            survivors = (ious <= iou_threshold) & (containment < containment_threshold)
-            if suppress_stacked:
-                survivors &= ~is_stacked_split(
-                    inter_w, inter_h,
-                    widths[current], heights[current], widths[rest], heights[rest],
-                )
-            if suppress_column_parts:
-                survivors &= ~is_column_part(
-                    inter_w, intersection,
-                    widths[current], current_area, widths[rest], rest_areas,
-                )
-                survivors &= ~is_small_part(intersection, current_area, rest_areas)
-            ordered = rest[survivors]
-            class_areas = rest_areas[survivors]
-    return keep
 
 
 class OnnxYoloDetector:
@@ -1285,71 +1121,6 @@ class OnnxYoloDetector:
         return result
 
 
-def _int8_precision_supported_for_detector(nms_free: bool) -> bool:
-    """Return whether runtime INT8 PTQ is safe for this detector head.
-
-    NMS-free YOLO26 exports use a sensitive end-to-end head whose confidence
-    distribution is not preserved reliably by the current static QDQ PTQ
-    pipeline. They must remain FP32 rather than appearing healthy while
-    silently returning zero detections.
-    """
-    return not bool(nms_free)
-
-
-def _export_quantize_scheme(session: Any) -> str | None:
-    """Return the ``quantize`` arg an Ultralytics export recorded, as a string.
-
-    Ultralytics 8.4.x writes its export args into the ONNX metadata as a
-    Python dict literal (e.g. ``"{'quantize': 16, 'nms': None, ...}"``).
-    Returns ``None`` when the model carries no such record (older exports,
-    hand-built or quantized-at-runtime graphs) or it cannot be parsed.
-    """
-    import ast
-
-    try:
-        raw = session.get_modelmeta().custom_metadata_map.get('args')
-        args = ast.literal_eval(raw) if raw else None
-    except Exception:  # noqa: BLE001 - export metadata is optional
-        return None
-    if not isinstance(args, dict) or args.get('quantize') is None:
-        return None
-    return str(args['quantize'])
-
-
-def _optional_int_setting(config: dict[str, Any], key: str) -> int | None:
-    """Read an optional integer setting; ``None`` when absent or malformed."""
-    value = config.get(key)
-    try:
-        return int(value) if value is not None else None
-    except (TypeError, ValueError, OverflowError):
-        # int(inf) raises OverflowError (YAML ``.inf`` in a hand-edited
-        # config); the docstring promises None for any malformed value.
-        return None
-
-
-def _float_setting(config: dict[str, Any], key: str, default: float) -> float:
-    """Read a float setting, falling back to ``default`` when it is absent,
-    blank or malformed (a ``null`` YAML value used to crash detector build)."""
-    value = config.get(key)
-    if value is None or value == '':
-        return default
-    try:
-        return float(value)
-    except (TypeError, ValueError, OverflowError):
-        # OverflowError: an integer too large for a float is malformed too.
-        return default
-
-
-def _detect_model_type(model_path: str | Path) -> bool:
-    """Detect if a model uses NMS-free format based on filename.
-
-    YOLO26 models use NMS-free end-to-end detection.
-    """
-    filename = Path(model_path).name.lower()
-    # YOLO26 models follow the pattern: yolo26{n,s,m,l,x}.onnx
-    return filename.startswith('yolo26')
-
-
 def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
     """Build the optional secondary face detector, or ``None`` when unused.
 
@@ -1445,28 +1216,3 @@ def create_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector:
     )
 
 
-def _resolve_confidence_only_nms(value: Any) -> bool:
-    """Resolve the tri-state ``confidence_only_nms`` setting to a bool.
-
-    NMS-free heads (YOLO26) perform one-to-one label assignment in the model,
-    but in practice still emit stacked same-class duplicates on hard frames
-    (several "Person" boxes nested on one person), so the class-aware dedupe
-    runs unless explicitly skipped. The flag is only consulted on the NMS-free
-    postprocess path, which ``_postprocess`` picks from the model's actual
-    output shape -- grid heads (YOLOv8/YOLO11) always run NMS. The setting is
-    tri-state:
-
-    - ``'auto'`` / ``None`` (default): run the dedupe (same effect as off).
-    - ``'on'`` / truthy: skip the NMS pass and trust the model head alone.
-    - ``'off'`` / falsy: always run the class-aware NMS dedupe.
-
-    A bool is also accepted (``True`` -> skip, ``False`` -> run).
-    """
-    if value is None:
-        return False
-    if isinstance(value, bool):
-        return value
-    text = str(value).strip().lower()
-    if text in {'on', '1', 'true', 'yes'}:
-        return True
-    return False  # 'auto', 'off' or any unknown value
