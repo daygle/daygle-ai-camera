@@ -27,6 +27,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from app.db.batching import batched as _batched
 from app.detection_status import GENERIC_TRIGGER_LABELS
 from app.utils import _normalize_iso_to_utc, parse_json_object
 
@@ -34,7 +35,6 @@ FALSE_POSITIVE_SOURCES = ('ai', 'user')
 # A detection's AI verdict (detections.ai_status).
 DETECTION_VERDICTS = ('confirmed', 'rejected', 'reclassified', 'unsure')
 MAX_REASON_CHARS = 300
-_SQLITE_BATCH_SIZE = 400
 
 # Detection labels that are not objects: an unjudged event with only these
 # (a motion blip inside a clip) never stops its recording counting as a
@@ -45,10 +45,6 @@ _NON_OBJECT_SQL = ', '.join(f"'{label}'" for label in _NON_OBJECT_LABELS)
 # Recordings an event belongs to (the same two direct links the retention
 # purge uses).
 _LINK = '(e.recording_id = {r}.id OR {r}.event_id = e.id)'
-
-
-def _batched(values: list[int]) -> list[list[int]]:
-    return [values[index:index + _SQLITE_BATCH_SIZE] for index in range(0, len(values), _SQLITE_BATCH_SIZE)]
 
 
 def _counts_sql(alias: str, include_ai: bool, include_viewers: bool = True) -> str:
