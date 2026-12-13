@@ -14,6 +14,7 @@ from tests.support import (
     _email_alert_capture,
     _load_app,
     _login,
+    _m,
     _server,
     _setup_admin,
     _zone_camera_settings_with_email,
@@ -691,7 +692,7 @@ def test_object_detection_with_email_rule_delivers_email(tmp_path, monkeypatch, 
     main._state.live_detection_last_checked.clear()
     main._state.live_event_presence.clear()
 
-    sent = _email_alert_capture(main, monkeypatch)
+    sent = _email_alert_capture(_m().state, monkeypatch)
     settings = _zone_camera_settings_with_email(label)
     event_id = _lm.process_live_stream_alerts(b'frame', {'width': 1280, 'height': 720}, settings, enforce_interval=False)
     _ad.wait_for_pending_alert_notifications()
@@ -729,7 +730,7 @@ def test_object_detection_with_email_rule_delivers_one_envelope_per_recipient(tm
     main._state.live_detection_last_checked.clear()
     main._state.live_event_presence.clear()
 
-    sent = _email_alert_capture(main, monkeypatch)
+    sent = _email_alert_capture(_m().state, monkeypatch)
     settings = _zone_camera_settings_with_email('cat')
     # Override recipients on the nested rule so the alert fans out to 2 addresses.
     settings['detection']['zones'][0]['object_rules'][0]['alert_schedules'][0]['email_recipients'] = ['alice@example.com', 'bob@example.com']
@@ -784,7 +785,7 @@ def test_sound_detection_with_email_rule_delivers_to_rule_recipients(tmp_path, m
     # ``_on_sound_detected`` reads cameras from the canonical
     # ``_state.cameras_config`` (see app/sound_monitor.py:_on_sound_detected).
 
-    sent = _email_alert_capture(main, monkeypatch)
+    sent = _email_alert_capture(_m().state, monkeypatch)
     camera = {
         'id': 'sound-cam',
         'name': 'Sound Camera',
