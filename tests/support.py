@@ -310,17 +310,17 @@ def _run_capture_with_previous_end(tmp_path, monkeypatch, *, camera_id, previous
     ``previous_gap_seconds`` before the new trigger; return the pre-roll the render
     was asked to use."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
     mods = _m()
+    state = mods.state
 
     service = _PreRollCaptureService()
-    monkeypatch.setattr(main._state, 'recording_service', service)
-    main._state.active_rtsp_recordings.clear()
-    main._state.last_rtsp_capture_end.clear()
+    monkeypatch.setattr(state, 'recording_service', service)
+    state.active_rtsp_recordings.clear()
+    state.last_rtsp_capture_end.clear()
 
     # Trigger in the past so the post-event wait resolves immediately.
     triggered_at = datetime.now(timezone.utc) - timedelta(seconds=100)
-    main._state.last_rtsp_capture_end[camera_id] = triggered_at.timestamp() - previous_gap_seconds
+    state.last_rtsp_capture_end[camera_id] = triggered_at.timestamp() - previous_gap_seconds
 
     file_path = tmp_path / 'recordings' / f'event_{camera_id}.mp4'
     mods.recording_extension.start_rtsp_recording_capture(
@@ -337,8 +337,8 @@ def _run_capture_with_previous_end(tmp_path, monkeypatch, *, camera_id, previous
     deadline = time.time() + 3
     while 'pre_seconds' not in service.captured and time.time() < deadline:
         time.sleep(0.02)
-    main._state.active_rtsp_recordings.clear()
-    main._state.last_rtsp_capture_end.clear()
+    state.active_rtsp_recordings.clear()
+    state.last_rtsp_capture_end.clear()
     return service.captured.get('pre_seconds')
 
 def _zone_camera_settings(zone_rules: list) -> dict:
@@ -361,13 +361,14 @@ def _zone_camera_settings(zone_rules: list) -> dict:
         'recording': {'continuous': False},
     }
 
-def _email_alert_capture(main, monkeypatch):
+def _email_alert_capture(state, monkeypatch):
     """Configure global SMTP settings and capture every message the mailer would deliver.
 
     Returns the list that receives one dict per delivered message ({'To', 'Subject'}).
-    SMTP transport is stubbed so no network connection is attempted.
+    SMTP transport is stubbed so no network connection is attempted. Pass the
+    ``_m().state`` handle from the current app load.
     """
-    main.database.set_setting(
+    state.database.set_setting(
         'alert_email',
         {
             'enabled': True,
@@ -379,7 +380,7 @@ def _email_alert_capture(main, monkeypatch):
             'use_tls': True,
             'use_ssl': False,
         },
-        main.utc_now(),
+        sys.modules['app.utils'].utc_now(),
     )
     sent: list[dict[str, str]] = []
 
@@ -392,8 +393,9 @@ def _email_alert_capture(main, monkeypatch):
     @contextlib.contextmanager
     def _fake_create_smtp_session(self):
         yield 'fake-smtp-session'
-    monkeypatch.setattr(main.EmailAlertService, '_create_smtp_session', _fake_create_smtp_session)
-    monkeypatch.setattr(main.EmailAlertService, '_deliver', fake_deliver)
+    email_service = sys.modules['app.email_alerts'].EmailAlertService
+    monkeypatch.setattr(email_service, '_create_smtp_session', _fake_create_smtp_session)
+    monkeypatch.setattr(email_service, '_deliver', fake_deliver)
     return sent
 
 def _zone_camera_settings_with_email(label: str):

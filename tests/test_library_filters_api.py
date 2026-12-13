@@ -12,6 +12,7 @@ from __future__ import annotations
 from tests.support import (
     add_event,
     _load_app,
+    _m,
     LocalClient,
     _login,
     _server,
@@ -187,19 +188,19 @@ def test_facets_list_labels_and_faces_for_the_window(tmp_path):
 
 def test_api_forwards_filters_and_serves_facets(tmp_path, monkeypatch):
     app, _database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base_url = _server(app)
     admin = LocalClient(base_url)
     try:
         _setup_admin(admin)
         _login(admin)
-        snapshot_path = main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
-        person = add_event(main.database,
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
+        person = add_event(state.database,
             created_at='2026-06-01T08:00:00+00:00', source='rtsp', snapshot_path=snapshot_path,
             detections=[_det('person')], metadata={'camera_id': 'front', 'camera_name': 'Front Door'},
         )
-        car = add_event(main.database,
+        car = add_event(state.database,
             created_at='2026-06-02T08:00:00+00:00', source='rtsp', snapshot_path=snapshot_path,
             detections=[_det('car')], metadata={'camera_id': 'back', 'camera_name': 'Back Yard'},
         )

@@ -10,7 +10,7 @@ the ``/api/recordings/timeline`` endpoint.
 """
 from datetime import datetime, timezone
 
-from tests.support import _load_app
+from tests.support import _load_app, _m
 
 from app.utils import local_day_bounds_to_utc
 
@@ -46,8 +46,7 @@ def test_local_day_bounds_none_inputs():
 
 def test_camera_log_filter_uses_viewer_timezone_day(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
-    db = main.database
+    db = _m().state.database
 
     # A diagnostic at 02:00 UTC on Aug 18. For a UTC-5 viewer that instant is
     # 21:00 on Aug 17 (their previous local day).

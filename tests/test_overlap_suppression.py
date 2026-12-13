@@ -70,13 +70,14 @@ class _CatAndPersonDetector:
 def test_live_cycle_drops_the_person_box_and_logs_why(tmp_path, monkeypatch):
     """A camera watching only people: the cat is not watched, but it still
     explains the person box, which never reaches the alert rules."""
+    from tests.support import _m
     from tests.test_live_track_ordering import _load_app
 
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
-    main._state.live_detection_history.pop('camera-drive', None)
-    monkeypatch.setattr(main._state, 'detector', _CatAndPersonDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    state.live_detection_history.pop('camera-drive', None)
+    monkeypatch.setattr(state, 'detector', _CatAndPersonDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     monkeypatch.setattr(_lm, 'filter_detections_by_motion_mode', lambda detections, *a, **k: detections)
     camera = {
@@ -92,7 +93,7 @@ def test_live_cycle_drops_the_person_box_and_logs_why(tmp_path, monkeypatch):
         np.full((720, 1280, 3), 20, dtype=np.uint8),
         {'width': 1280, 'height': 720, 'timestamp': time.time()}, camera, enforce_interval=False,
     )
-    history = main._state.live_detection_history.get('camera-drive')
+    history = state.live_detection_history.get('camera-drive')
     assert history and not [d for d in history[-1][1] if d.get('label') == 'person']
     assert ('person', 'Same object as cat (85%)') in [(d['label'], d['reason']) for d in history[-1][2]]
 

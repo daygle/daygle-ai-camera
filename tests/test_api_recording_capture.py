@@ -21,9 +21,9 @@ from tests.support import _load_app, _m, _run_capture_with_previous_end
 
 def test_camera_diagnostics_log_crud_and_retention(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
-    db = main.database
+    db = state.database
     old = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
 
     db.add_camera_diagnostic(
@@ -68,9 +68,9 @@ def test_camera_diagnostics_search_filters_message_and_details(tmp_path, monkeyp
     case-insensitive for ASCII.
     """
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
-    db = main.database
+    db = state.database
     db.add_camera_diagnostic(
         created_at='2026-10-27T01:00:00+00:00', camera_id='front-yard', camera_name='Front Yard',
         event_type='ptz_track_acquired', severity='info', message='tracking person',
@@ -113,49 +113,50 @@ def test_camera_log_router_passes_search_through():
 
 def test_camera_diagnostics_purge_follows_retention_days(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
-    main.database.set_setting('recording', {'retention_days': 3}, main.utc_now())
+    state.database.set_setting('recording', {'retention_days': 3}, utils.utc_now())
     now = datetime.now(timezone.utc)
     # One event just inside the 3-day window, one well outside it.
-    main.database.add_camera_diagnostic(
+    state.database.add_camera_diagnostic(
         created_at=(now - timedelta(days=1)).isoformat(), camera_id='front-yard', camera_name='Front Yard',
         event_type='detection_recovered', severity='info', message='recent',
     )
-    main.database.add_camera_diagnostic(
+    state.database.add_camera_diagnostic(
         created_at=(now - timedelta(days=10)).isoformat(), camera_id='front-yard', camera_name='Front Yard',
         event_type='detection_backoff', severity='warning', message='old',
     )
 
     removed = mods.backup.purge_camera_diagnostics_by_policy()
     assert removed == 1
-    remaining = main.database.list_camera_diagnostics()
+    remaining = state.database.list_camera_diagnostics()
     assert len(remaining) == 1
     assert remaining[0]['message'] == 'recent'
 
 
 def test_detection_backoff_writes_camera_diagnostic(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     mods.event_debounce.schedule_live_camera_backoff('front-yard', 'frame read failed')
-    entries = main.database.list_camera_diagnostics(camera_id='front-yard')
+    entries = state.database.list_camera_diagnostics(camera_id='front-yard')
     assert any(e['event_type'] == 'detection_backoff' for e in entries)
 
     # A second failure in the same streak must not add another row (no flooding).
     mods.event_debounce.schedule_live_camera_backoff('front-yard', 'frame read failed again')
-    assert main.database.count_camera_diagnostics(event_type='detection_backoff') == 1
+    assert state.database.count_camera_diagnostics(event_type='detection_backoff') == 1
 
     # Recovery after a backoff streak logs a recovered event.
     mods.event_debounce.clear_live_camera_backoff('front-yard')
-    assert main.database.count_camera_diagnostics(event_type='detection_recovered') == 1
+    assert state.database.count_camera_diagnostics(event_type='detection_recovered') == 1
 
 
 def test_extend_active_rtsp_recording_updates_trigger_label_to_specific_object(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     now = datetime.now(timezone.utc)
@@ -165,7 +166,7 @@ def test_extend_active_rtsp_recording_updates_trigger_label_to_specific_object(t
     file_path.parent.mkdir(parents=True, exist_ok=True)
     file_path.write_bytes(b'placeholder')
 
-    recording_id = main.database.add_recording(
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=started_at,
@@ -179,8 +180,8 @@ def test_extend_active_rtsp_recording_updates_trigger_label_to_specific_object(t
         trigger_label='motion',
     )
 
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1'] = {
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1'] = {
             'recording_id': recording_id,
             'start_capture_ts': (now - timedelta(seconds=5)).timestamp(),
             'capture_deadline_ts': now.timestamp(),
@@ -195,13 +196,13 @@ def test_extend_active_rtsp_recording_updates_trigger_label_to_specific_object(t
     )
 
     assert extended_id == recording_id
-    updated = main.database.get_recording(recording_id)
+    updated = state.database.get_recording(recording_id)
     assert updated is not None
     assert updated['trigger_label'] == 'dog'
     assert updated['trigger_type'] == 'alert'
 
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings.pop('camera-1', None)
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings.pop('camera-1', None)
 
 
 @pytest.mark.parametrize(
@@ -219,15 +220,15 @@ def test_extend_without_session_logs_only_events_inside_a_closed_clip(
     it logs only the real failure: an event inside footage a closed clip covered,
     which landed in that clip's window but could not extend it."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     now = datetime.now(timezone.utc)
-    monkeypatch.setattr(main._state, 'last_rtsp_capture_end', {})
+    monkeypatch.setattr(state, 'last_rtsp_capture_end', {})
     if previous_end_offset is not None:
-        main._state.last_rtsp_capture_end['camera-1'] = now.timestamp() + previous_end_offset
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings.pop('camera-1', None)
+        state.last_rtsp_capture_end['camera-1'] = now.timestamp() + previous_end_offset
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings.pop('camera-1', None)
 
     with caplog.at_level('DEBUG', logger='daygle.ai'):
         result = mods.recording_extension.extend_active_rtsp_recording(
@@ -337,7 +338,7 @@ def test_rtsp_recording_errors_redact_stream_password():
 )
 def test_rtsp_recording_capture_falls_back_on_stream_error(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     class FakeRecordingService:
@@ -355,9 +356,9 @@ def test_rtsp_recording_capture_falls_back_on_stream_error(tmp_path, monkeypatch
             Path(file_path).write_text('fallback', encoding='utf-8')
 
     service = FakeRecordingService()
-    monkeypatch.setattr(main._state, 'recording_service', service)
+    monkeypatch.setattr(state, 'recording_service', service)
     stream_url = 'rtsp://admin:secret-password@192.168.40.101:554/live/0/MAIN'
-    main._state.active_rtsp_recordings.clear()
+    state.active_rtsp_recordings.clear()
 
     file_path = tmp_path / 'recordings' / 'event_1.mp4'
     mods.recording_extension.start_rtsp_recording_capture(
@@ -375,7 +376,7 @@ def test_rtsp_recording_capture_falls_back_on_stream_error(tmp_path, monkeypatch
     assert service.rtsp_calls == 1
     assert service.fallback_calls == 1
     assert file_path.read_text(encoding='utf-8') == 'fallback'
-    main._state.active_rtsp_recordings.clear()
+    state.active_rtsp_recordings.clear()
 
 
 def test_pre_roll_clamped_to_previous_clip_end(tmp_path, monkeypatch):
@@ -446,7 +447,8 @@ def test_rtsp_capture_anchors_timing_and_track_to_actual_media_window(tmp_path, 
     not the nominal triggered_at - pre_seconds - any mismatch shows up as
     overlay boxes drifting against the video during playback."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     from collections import deque
     mods = _m()
 
@@ -464,16 +466,16 @@ def test_rtsp_capture_anchors_timing_and_track_to_actual_media_window(tmp_path, 
             path.write_bytes(b'clip')
             return actual_start, 15.0
 
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
-    main._state.active_rtsp_recordings.clear()
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
+    state.active_rtsp_recordings.clear()
     box = {'x': 0.2, 'y': 0.2, 'width': 0.3, 'height': 0.3}
-    main._state.live_detection_history['camera-1'] = deque(
+    state.live_detection_history['camera-1'] = deque(
         [(actual_start + 1.0, [{'label': 'person', 'confidence': 0.9, 'box': box}])],
         maxlen=1200,
     )
 
     triggered_iso = datetime.fromtimestamp(now - 11, tz=timezone.utc).isoformat()
-    recording_id = main.database.add_recording(
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=datetime.fromtimestamp(now - 16, tz=timezone.utc).isoformat(),
@@ -482,7 +484,7 @@ def test_rtsp_capture_anchors_timing_and_track_to_actual_media_window(tmp_path, 
         file_path=str(clip),
         thumbnail_path=None,
         source='rtsp',
-        created_at=main.utc_now(),
+        created_at=utils.utc_now(),
     )
     mods.recording_extension.start_rtsp_recording_capture(
         'rtsp://example/stream',
@@ -500,14 +502,14 @@ def test_rtsp_capture_anchors_timing_and_track_to_actual_media_window(tmp_path, 
     while not sidecar.exists() and time.time() < deadline:
         time.sleep(0.05)
 
-    recording = main.database.get_recording(recording_id)
+    recording = state.database.get_recording(recording_id)
     assert datetime.fromisoformat(recording['started_at']).timestamp() == pytest.approx(actual_start, abs=0.01)
     assert recording['duration_seconds'] == pytest.approx(15.0)
     track = json.loads(sidecar.read_text(encoding='utf-8'))
     # The history sample 1s into the actual media window must land at t=1.0.
     assert track[0]['t'] == pytest.approx(1.0, abs=0.01)
     assert track[0]['detections'][0]['label'] == 'person'
-    main._state.active_rtsp_recordings.clear()
+    state.active_rtsp_recordings.clear()
 
 
 def test_late_event_after_capture_timing_write_keeps_rendered_duration(tmp_path, monkeypatch):
@@ -515,7 +517,8 @@ def test_late_event_after_capture_timing_write_keeps_rendered_duration(tmp_path,
     before it retired the session) must not rewrite started/ended/duration: the
     row has to keep describing the file, not the extension horizon."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     now = time.time()
@@ -535,7 +538,7 @@ def test_late_event_after_capture_timing_write_keeps_rendered_duration(tmp_path,
         def should_record(self, detections, config):
             return False, 'motion', None
 
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
     real_track_writer = mods.recording_extension.write_live_history_detection_track
 
     def track_writer_with_late_event(*args, **kwargs):
@@ -552,10 +555,10 @@ def test_late_event_after_capture_timing_write_keeps_rendered_duration(tmp_path,
     monkeypatch.setattr(
         mods.recording_extension, 'write_live_history_detection_track', track_writer_with_late_event,
     )
-    main._state.active_rtsp_recordings.clear()
-    main._state.last_rtsp_capture_end.pop('camera-1', None)
+    state.active_rtsp_recordings.clear()
+    state.last_rtsp_capture_end.pop('camera-1', None)
 
-    recording_id = main.database.add_recording(
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=datetime.fromtimestamp(now - 30, tz=timezone.utc).isoformat(),
@@ -564,7 +567,7 @@ def test_late_event_after_capture_timing_write_keeps_rendered_duration(tmp_path,
         file_path=str(clip),
         thumbnail_path=None,
         source='rtsp',
-        created_at=main.utc_now(),
+        created_at=utils.utc_now(),
     )
     mods.recording_extension.start_rtsp_recording_capture(
         'rtsp://example/stream',
@@ -578,18 +581,18 @@ def test_late_event_after_capture_timing_write_keeps_rendered_duration(tmp_path,
     )
     wait_until = time.time() + 3
     while time.time() < wait_until:
-        if late_results and 'camera-1' not in main._state.active_rtsp_recordings:
+        if late_results and 'camera-1' not in state.active_rtsp_recordings:
             break
         time.sleep(0.05)
 
     # The capture's deadline had frozen, so the late extension is refused (its
     # caller would open a new clip) instead of being absorbed by this one.
     assert late_results == [None]
-    recording = main.database.get_recording(recording_id)
+    recording = state.database.get_recording(recording_id)
     assert recording['duration_seconds'] == pytest.approx(25.0)
     assert datetime.fromisoformat(recording['started_at']).timestamp() == pytest.approx(now - 30.0, abs=0.01)
     assert datetime.fromisoformat(recording['ended_at']).timestamp() == pytest.approx(now - 5.0, abs=0.01)
-    main._state.active_rtsp_recordings.clear()
+    state.active_rtsp_recordings.clear()
 
 
 
@@ -600,11 +603,11 @@ def test_extension_still_writes_provisional_timing_before_capture_writes(tmp_pat
     writing its provisional ended_at/duration - that is what leaves a plausible
     duration on the row if the capture later dies."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     now = datetime.now(timezone.utc)
-    recording_id = main.database.add_recording(
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=(now - timedelta(seconds=10)).isoformat(),
@@ -615,8 +618,8 @@ def test_extension_still_writes_provisional_timing_before_capture_writes(tmp_pat
         source='rtsp',
         created_at=now.isoformat(),
     )
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1'] = {
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1'] = {
             'recording_id': recording_id,
             'start_capture_ts': now.timestamp() - 10,
             'capture_deadline_ts': now.timestamp(),
@@ -628,20 +631,20 @@ def test_extension_still_writes_provisional_timing_before_capture_writes(tmp_pat
         event_time=now.isoformat(),
         recording_config={'extension_step_seconds': 30},
     ) == recording_id
-    assert main.database.get_recording(recording_id)['duration_seconds'] == pytest.approx(40.0)
+    assert state.database.get_recording(recording_id)['duration_seconds'] == pytest.approx(40.0)
 
     # Once the capture flags its final write, the extension stops touching timing.
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1']['timing_written'] = True
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1']['timing_written'] = True
     later = now + timedelta(seconds=20)
     assert mods.recording_extension.extend_active_rtsp_recording(
         camera_id='camera-1',
         event_time=later.isoformat(),
         recording_config={'extension_step_seconds': 30},
     ) == recording_id
-    assert main.database.get_recording(recording_id)['duration_seconds'] == pytest.approx(40.0)
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings.pop('camera-1', None)
+    assert state.database.get_recording(recording_id)['duration_seconds'] == pytest.approx(40.0)
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings.pop('camera-1', None)
 
 
 def test_extend_refuses_a_session_whose_deadline_has_frozen(tmp_path, monkeypatch):
@@ -649,11 +652,11 @@ def test_extend_refuses_a_session_whose_deadline_has_frozen(tmp_path, monkeypatc
     longer grow: an extension must refuse (so the caller starts a new clip)
     without moving the deadline or touching the old clip's row."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     now = datetime.now(timezone.utc)
-    recording_id = main.database.add_recording(
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=(now - timedelta(seconds=10)).isoformat(),
@@ -664,8 +667,8 @@ def test_extend_refuses_a_session_whose_deadline_has_frozen(tmp_path, monkeypatc
         source='rtsp',
         created_at=now.isoformat(),
     )
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1'] = {
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1'] = {
             'recording_id': recording_id,
             'start_capture_ts': now.timestamp() - 10,
             'capture_deadline_ts': now.timestamp(),
@@ -679,10 +682,10 @@ def test_extend_refuses_a_session_whose_deadline_has_frozen(tmp_path, monkeypatc
         recording_config={'extension_step_seconds': 30},
         detections=[{'label': 'person', 'confidence': 0.9}],
     ) is None
-    with main._state.active_rtsp_recordings_lock:
-        assert main._state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] == now.timestamp()
-        main._state.active_rtsp_recordings.pop('camera-1', None)
-    assert main.database.get_recording(recording_id)['duration_seconds'] == pytest.approx(10.0)
+    with state.active_rtsp_recordings_lock:
+        assert state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] == now.timestamp()
+        state.active_rtsp_recordings.pop('camera-1', None)
+    assert state.database.get_recording(recording_id)['duration_seconds'] == pytest.approx(10.0)
 
 
 class _LateEventHarness:
@@ -696,10 +699,9 @@ class _LateEventHarness:
 
     def __init__(self, tmp_path, monkeypatch):
         _load_app(tmp_path, monkeypatch)
-        import app.main as main
-        import app.utils
-        self.main = main
         self.mods = _m()
+        self.state = self.mods.state
+        self.utils = self.mods.utils
         self.tmp_path = tmp_path
         self.renders: list[dict] = []
         self.late: dict = {}
@@ -736,16 +738,16 @@ class _LateEventHarness:
                 path.write_bytes(b'clip')
                 return time.time() - 20.0, 15.0
 
-        monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
-        monkeypatch.setattr(app.utils, 'build_stream_url', lambda _cfg: 'rtsp://example/stream')
-        main._state.active_rtsp_recordings.clear()
-        main._state.last_rtsp_capture_end.pop('camera-1', None)
+        monkeypatch.setattr(self.state, 'recording_service', FakeRecordingService())
+        monkeypatch.setattr(self.utils, 'build_stream_url', lambda _cfg: 'rtsp://example/stream')
+        self.state.active_rtsp_recordings.clear()
+        self.state.last_rtsp_capture_end.pop('camera-1', None)
         import app.postprocess_pool as postprocess_pool
         self.pool = postprocess_pool.clip_pool()
 
     def deliver_late_event(self):
-        event_id = self.main.database.add_event_with_alerts(
-            created_at=self.main.utc_now(), source='rtsp', snapshot_path=None, thumbnail_path=None,
+        event_id = self.state.database.add_event_with_alerts(
+            created_at=self.utils.utc_now(), source='rtsp', snapshot_path=None, thumbnail_path=None,
             detections=[], alerts=[], alert_triggered=False, metadata={'camera_id': 'camera-1'},
         )
         self.late['event_id'] = event_id
@@ -759,7 +761,7 @@ class _LateEventHarness:
         self.deliver_at = deliver_at
         now = time.time()
         clip = self.tmp_path / 'data' / 'recordings' / 'clip_first.mp4'
-        recording_id = self.main.database.add_recording(
+        recording_id = self.state.database.add_recording(
             event_id=None,
             camera_id='camera-1',
             started_at=datetime.fromtimestamp(now - 30, tz=timezone.utc).isoformat(),
@@ -768,7 +770,7 @@ class _LateEventHarness:
             file_path=str(clip),
             thumbnail_path=None,
             source='rtsp',
-            created_at=self.main.utc_now(),
+            created_at=self.utils.utc_now(),
         )
         # Trigger 25s ago with a 10s post window: the deadline has passed, so
         # the wait ends (and freezes) straight away.
@@ -792,14 +794,14 @@ class _LateEventHarness:
         while time.time() < deadline and len(self.renders) < count:
             time.sleep(0.05)
         assert self.pool.wait_until_idle(timeout=5), 'clip jobs did not finish'
-        with self.main._state.active_rtsp_recordings_lock:
-            assert 'camera-1' not in self.main._state.active_rtsp_recordings, 'a session was not retired'
+        with self.state.active_rtsp_recordings_lock:
+            assert 'camera-1' not in self.state.active_rtsp_recordings, 'a session was not retired'
         for render in self.renders:
             assert Path(render['file_path']).exists(), f"{render['file_path']} was not written"
 
     def cleanup(self):
-        with self.main._state.active_rtsp_recordings_lock:
-            self.main._state.active_rtsp_recordings.clear()
+        with self.state.active_rtsp_recordings_lock:
+            self.state.active_rtsp_recordings.clear()
 
 
 def test_event_arriving_while_previous_clip_renders_gets_its_own_clip(tmp_path, monkeypatch):
@@ -812,7 +814,7 @@ def test_event_arriving_while_previous_clip_renders_gets_its_own_clip(tmp_path, 
 
     late_id = harness.late.get('recording_id')
     assert late_id is not None and late_id != first_id
-    assert harness.main.database.get_event(harness.late['event_id'])['recording_id'] == late_id
+    assert harness.state.database.get_event(harness.late['event_id'])['recording_id'] == late_id
     assert len(harness.renders) == 2
     assert Path(harness.renders[1]['file_path']).name == f"clip_{harness.late['event_id']}.mp4"
     harness.cleanup()
@@ -833,8 +835,8 @@ def test_event_arriving_while_previous_clip_waits_in_render_queue_gets_its_own_c
             if not harness.late:
                 # The first clip is now queued: its wait has ended (frozen) and
                 # its render has not started. Deliver the late event here.
-                with harness.main._state.active_rtsp_recordings_lock:
-                    session = harness.main._state.active_rtsp_recordings.get('camera-1') or {}
+                with harness.state.active_rtsp_recordings_lock:
+                    session = harness.state.active_rtsp_recordings.get('camera-1') or {}
                     frozen_at_submit.append(bool(session.get('deadline_frozen')))
                 harness.deliver_late_event()
             return real_pool.submit(fn, *args, **kwargs)
@@ -847,7 +849,7 @@ def test_event_arriving_while_previous_clip_waits_in_render_queue_gets_its_own_c
     assert frozen_at_submit == [True]
     late_id = harness.late.get('recording_id')
     assert late_id is not None and late_id != first_id
-    assert harness.main.database.get_event(harness.late['event_id'])['recording_id'] == late_id
+    assert harness.state.database.get_event(harness.late['event_id'])['recording_id'] == late_id
     assert len(harness.renders) == 2
     rendered_files = sorted(Path(r['file_path']).name for r in harness.renders)
     assert rendered_files == sorted(['clip_first.mp4', f"clip_{harness.late['event_id']}.mp4"])
@@ -860,7 +862,8 @@ def test_capture_end_boundary_never_moves_backwards(tmp_path, monkeypatch):
     move ``last_rtsp_capture_end`` backwards: the next clip's pre-roll clamp
     would re-record footage the newer clip already captured."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.postprocess_pool as postprocess_pool
     mods = _m()
 
@@ -878,13 +881,13 @@ def test_capture_end_boundary_never_moves_backwards(tmp_path, monkeypatch):
             # The older clip's footage ends 5s ago...
             return now - 30.0, 25.0
 
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
-    main._state.active_rtsp_recordings.clear()
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
+    state.active_rtsp_recordings.clear()
     # ...but a newer clip for the same camera already finished, ending later.
     newer_end = now + 10.0
-    main._state.last_rtsp_capture_end['camera-1'] = newer_end
+    state.last_rtsp_capture_end['camera-1'] = newer_end
 
-    recording_id = main.database.add_recording(
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=datetime.fromtimestamp(now - 30, tz=timezone.utc).isoformat(),
@@ -893,7 +896,7 @@ def test_capture_end_boundary_never_moves_backwards(tmp_path, monkeypatch):
         file_path=str(clip),
         thumbnail_path=None,
         source='rtsp',
-        created_at=main.utc_now(),
+        created_at=utils.utc_now(),
     )
     mods.recording_extension.start_rtsp_recording_capture(
         'rtsp://example/stream',
@@ -910,8 +913,8 @@ def test_capture_end_boundary_never_moves_backwards(tmp_path, monkeypatch):
         time.sleep(0.05)
     assert postprocess_pool.clip_pool().wait_until_idle(timeout=5)
 
-    assert main._state.last_rtsp_capture_end['camera-1'] == pytest.approx(newer_end, abs=0.001)
-    main._state.last_rtsp_capture_end.pop('camera-1', None)
+    assert state.last_rtsp_capture_end['camera-1'] == pytest.approx(newer_end, abs=0.001)
+    state.last_rtsp_capture_end.pop('camera-1', None)
 
 
 @pytest.mark.parametrize(('max_clip_seconds', 'capped'), [(60, False), (10, True)])
@@ -919,7 +922,8 @@ def test_capture_end_records_whether_the_clip_hit_max_clip(tmp_path, monkeypatch
     """A debounced detection may roll over into a follow-on clip only after a
     clip cut at its Max Clip ceiling; the finished capture records which."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.postprocess_pool as postprocess_pool
     mods = _m()
 
@@ -936,15 +940,15 @@ def test_capture_end_records_whether_the_clip_hit_max_clip(tmp_path, monkeypatch
             path.write_bytes(b'clip')
             return now - 30.0, 15.0
 
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
-    monkeypatch.setattr(main._state, 'last_rtsp_capture_capped', {})
-    main._state.active_rtsp_recordings.clear()
-    recording_id = main.database.add_recording(
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
+    monkeypatch.setattr(state, 'last_rtsp_capture_capped', {})
+    state.active_rtsp_recordings.clear()
+    recording_id = state.database.add_recording(
         event_id=None, camera_id='camera-1',
         started_at=datetime.fromtimestamp(now - 30, tz=timezone.utc).isoformat(),
         ended_at=datetime.fromtimestamp(now - 15, tz=timezone.utc).isoformat(),
         duration_seconds=15.0, file_path=str(clip), thumbnail_path=None,
-        source='rtsp', created_at=main.utc_now(),
+        source='rtsp', created_at=utils.utc_now(),
     )
     mods.recording_extension.start_rtsp_recording_capture(
         'rtsp://example/stream',
@@ -960,17 +964,17 @@ def test_capture_end_records_whether_the_clip_hit_max_clip(tmp_path, monkeypatch
     while time.time() < wait_until and not clip.exists():
         time.sleep(0.05)
     assert postprocess_pool.clip_pool().wait_until_idle(timeout=5)
-    assert main._state.last_rtsp_capture_capped.get('camera-1') is capped
-    main._state.last_rtsp_capture_end.pop('camera-1', None)
-    main._state.active_rtsp_recordings.clear()
+    assert state.last_rtsp_capture_capped.get('camera-1') is capped
+    state.last_rtsp_capture_end.pop('camera-1', None)
+    state.active_rtsp_recordings.clear()
 
 
-def _session_at_max_clip_ceiling(main, now, recording_id):
+def _session_at_max_clip_ceiling(state, now, recording_id):
     """Register a capture whose deadline is pinned at its Max Clip Duration
     ceiling, with the ceiling still 20s in the future (still recording)."""
     ceiling = now.timestamp() + 20
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1'] = {
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1'] = {
             'recording_id': recording_id,
             'start_capture_ts': ceiling - 300,
             'capture_deadline_ts': ceiling,
@@ -985,12 +989,12 @@ def test_event_while_clip_sits_at_max_clip_ceiling_starts_a_follow_on_clip(tmp_p
     and no follow-on clip started; it must start its own clip - the split at
     Max Clip Duration the pre-roll clamp comment describes."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     import app.utils
     mods = _m()
 
     now = datetime.now(timezone.utc)
-    old_id = main.database.add_recording(
+    old_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=(now - timedelta(seconds=280)).isoformat(),
@@ -1001,7 +1005,7 @@ def test_event_while_clip_sits_at_max_clip_ceiling_starts_a_follow_on_clip(tmp_p
         source='rtsp',
         created_at=now.isoformat(),
     )
-    _session_at_max_clip_ceiling(main, now, old_id)
+    _session_at_max_clip_ceiling(state, now, old_id)
 
     class FakeRecordingService:
         def event_recording_metadata(
@@ -1019,13 +1023,13 @@ def test_event_while_clip_sits_at_max_clip_ceiling_starts_a_follow_on_clip(tmp_p
             }
 
     started: list[dict] = []
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
     monkeypatch.setattr(app.utils, 'build_stream_url', lambda _cfg: 'rtsp://example/stream')
     monkeypatch.setattr(
         mods.recording_extension, 'start_rtsp_recording_capture',
         lambda *args, **kwargs: started.append(kwargs),
     )
-    event_id = main.database.add_event_with_alerts(
+    event_id = state.database.add_event_with_alerts(
         created_at=now.isoformat(), source='rtsp', snapshot_path=None, thumbnail_path=None,
         detections=[], alerts=[], alert_triggered=False, metadata={'camera_id': 'camera-1'},
     )
@@ -1038,12 +1042,12 @@ def test_event_while_clip_sits_at_max_clip_ceiling_starts_a_follow_on_clip(tmp_p
     )
 
     assert new_id is not None and new_id != old_id
-    assert main.database.get_event(event_id)['recording_id'] == new_id
+    assert state.database.get_event(event_id)['recording_id'] == new_id
     assert [call['recording_id'] for call in started] == [new_id]
     # The capped clip is left as it was: still ending at its ceiling.
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings.pop('camera-1', None)
-    assert main.database.get_recording(old_id)['duration_seconds'] == pytest.approx(300.0)
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings.pop('camera-1', None)
+    assert state.database.get_recording(old_id)['duration_seconds'] == pytest.approx(300.0)
 
 
 def test_extension_within_a_capped_clip_still_links_to_it(tmp_path, monkeypatch):
@@ -1051,12 +1055,12 @@ def test_extension_within_a_capped_clip_still_links_to_it(tmp_path, monkeypatch)
     the clip already covers is linked as before, and an extension below the
     ceiling still grows the clip up to it."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     now = datetime.now(timezone.utc)
     recording_id = 77
-    ceiling = _session_at_max_clip_ceiling(main, now, recording_id)
+    ceiling = _session_at_max_clip_ceiling(state, now, recording_id)
     config = {'extension_step_seconds': 10}
 
     # Horizon now+10 is inside the clip (ceiling is now+20): already covered.
@@ -1067,17 +1071,17 @@ def test_extension_within_a_capped_clip_still_links_to_it(tmp_path, monkeypatch)
     assert mods.recording_extension.extend_active_rtsp_recording(
         camera_id='camera-1', event_time=(now + timedelta(seconds=20)).isoformat(), recording_config=config,
     ) is None
-    with main._state.active_rtsp_recordings_lock:
-        assert main._state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] == ceiling
+    with state.active_rtsp_recordings_lock:
+        assert state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] == ceiling
         # Below the ceiling: an extension past it still grows the clip to it.
-        main._state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] = ceiling - 15
-    monkeypatch.setattr(main.database, 'update_recording_timing', lambda *a, **k: None)
+        state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] = ceiling - 15
+    monkeypatch.setattr(state.database, 'update_recording_timing', lambda *a, **k: None)
     assert mods.recording_extension.extend_active_rtsp_recording(
         camera_id='camera-1', event_time=(now + timedelta(seconds=15)).isoformat(), recording_config=config,
     ) == recording_id
-    with main._state.active_rtsp_recordings_lock:
-        assert main._state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] == ceiling
-        main._state.active_rtsp_recordings.pop('camera-1', None)
+    with state.active_rtsp_recordings_lock:
+        assert state.active_rtsp_recordings['camera-1']['capture_deadline_ts'] == ceiling
+        state.active_rtsp_recordings.pop('camera-1', None)
 
 
 def test_capture_that_loses_its_slot_still_waits_out_its_deadline(tmp_path, monkeypatch):
@@ -1086,7 +1090,8 @@ def test_capture_that_loses_its_slot_still_waits_out_its_deadline(tmp_path, monk
     must keep waiting in its own thread and render after its deadline - not
     queue the render at once and sleep inside a clip-pool worker."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.postprocess_pool as postprocess_pool
     mods = _m()
 
@@ -1105,9 +1110,9 @@ def test_capture_that_loses_its_slot_still_waits_out_its_deadline(tmp_path, monk
             path.write_bytes(b'clip')
             return now - 5.0, 7.0
 
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
-    main._state.active_rtsp_recordings.clear()
-    recording_id = main.database.add_recording(
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
+    state.active_rtsp_recordings.clear()
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=datetime.fromtimestamp(now - 5, tz=timezone.utc).isoformat(),
@@ -1116,7 +1121,7 @@ def test_capture_that_loses_its_slot_still_waits_out_its_deadline(tmp_path, monk
         file_path=str(clip),
         thumbnail_path=None,
         source='rtsp',
-        created_at=main.utc_now(),
+        created_at=utils.utc_now(),
     )
     # Trigger 1s ago with a 3s post window: the deadline is 2s away.
     mods.recording_extension.start_rtsp_recording_capture(
@@ -1131,8 +1136,8 @@ def test_capture_that_loses_its_slot_still_waits_out_its_deadline(tmp_path, monk
     )
     deadline = now + 2.0
     # A follow-on clip takes the slot straight away.
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1'] = {
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1'] = {
             'recording_id': recording_id + 1000,
             'start_capture_ts': now,
             'capture_deadline_ts': now + 60,
@@ -1145,12 +1150,12 @@ def test_capture_that_loses_its_slot_still_waits_out_its_deadline(tmp_path, monk
 
     assert render_started, 'the old capture never rendered'
     assert render_started[0] >= deadline - 0.05, 'rendered before its deadline'
-    with main._state.active_rtsp_recordings_lock:
+    with state.active_rtsp_recordings_lock:
         # The old capture never touched (froze or retired) the new session.
-        session = main._state.active_rtsp_recordings.get('camera-1')
+        session = state.active_rtsp_recordings.get('camera-1')
         assert session is not None and session['recording_id'] == recording_id + 1000
         assert 'deadline_frozen' not in session
-        main._state.active_rtsp_recordings.clear()
+        state.active_rtsp_recordings.clear()
 
 
 def test_displaced_capture_waits_for_an_extension_made_just_before_displacement(tmp_path, monkeypatch):
@@ -1159,7 +1164,8 @@ def test_displaced_capture_waits_for_an_extension_made_just_before_displacement(
     after the EXTENDED deadline (read from its own record), not the stale one
     it last saw through the slot - that would drop the extension's footage."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.postprocess_pool as postprocess_pool
     mods = _m()
 
@@ -1178,9 +1184,9 @@ def test_displaced_capture_waits_for_an_extension_made_just_before_displacement(
             path.write_bytes(b'clip')
             return now - 5.0, 8.0
 
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
-    main._state.active_rtsp_recordings.clear()
-    recording_id = main.database.add_recording(
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
+    state.active_rtsp_recordings.clear()
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=datetime.fromtimestamp(now - 5, tz=timezone.utc).isoformat(),
@@ -1189,7 +1195,7 @@ def test_displaced_capture_waits_for_an_extension_made_just_before_displacement(
         file_path=str(clip),
         thumbnail_path=None,
         source='rtsp',
-        created_at=main.utc_now(),
+        created_at=utils.utc_now(),
     )
     # Trigger 1s ago, 2s post window: the deadline is 1s away; cap at 60s.
     mods.recording_extension.start_rtsp_recording_capture(
@@ -1211,8 +1217,8 @@ def test_displaced_capture_waits_for_an_extension_made_just_before_displacement(
     ) == recording_id
     extended_deadline = now + 2.5
     # ...and a follow-on clip takes the slot before the loop polls again.
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1'] = {
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1'] = {
             'recording_id': recording_id + 1000,
             'start_capture_ts': now,
             'capture_deadline_ts': now + 60,
@@ -1227,11 +1233,11 @@ def test_displaced_capture_waits_for_an_extension_made_just_before_displacement(
     assert render_started[0] >= extended_deadline - 0.05, (
         f'rendered {extended_deadline - render_started[0]:.2f}s before its extended deadline'
     )
-    with main._state.active_rtsp_recordings_lock:
-        session = main._state.active_rtsp_recordings.get('camera-1')
+    with state.active_rtsp_recordings_lock:
+        session = state.active_rtsp_recordings.get('camera-1')
         assert session is not None and session['recording_id'] == recording_id + 1000
         assert 'deadline_frozen' not in session
-        main._state.active_rtsp_recordings.clear()
+        state.active_rtsp_recordings.clear()
 
 
 def test_timing_lock_capture_waits_for_an_extension_write_in_progress(tmp_path, monkeypatch):
@@ -1241,7 +1247,7 @@ def test_timing_lock_capture_waits_for_an_extension_write_in_progress(tmp_path, 
     it must not mark - and go on to write - while the stale write is still in
     flight, or the stale write could land last."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     session: dict = {}
@@ -1254,7 +1260,7 @@ def test_timing_lock_capture_waits_for_an_extension_write_in_progress(tmp_path, 
         in_write.set()
         assert release_write.wait(5)
 
-    monkeypatch.setattr(main.database, 'update_recording_timing', blocking_update)
+    monkeypatch.setattr(state.database, 'update_recording_timing', blocking_update)
     results: list[bool] = []
     extension = threading.Thread(target=lambda: results.append(
         mods.recording_extension._write_provisional_timing(
@@ -1289,14 +1295,14 @@ def test_timing_lock_extension_skips_once_capture_marked_final(tmp_path, monkeyp
     releases it, so the extension skips its write instead of landing after the
     capture's real timing."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
     ext = mods.recording_extension
 
     session: dict = {}
     writes: list[dict] = []
     monkeypatch.setattr(
-        main.database, 'update_recording_timing', lambda recording_id, **kw: writes.append(kw),
+        state.database, 'update_recording_timing', lambda recording_id, **kw: writes.append(kw),
     )
 
     # The capture is inside _mark_capture_timing_final: it holds the lock and
@@ -1324,12 +1330,12 @@ def test_timing_lock_extension_skips_once_capture_marked_final(tmp_path, monkeyp
 def test_timing_lock_extension_after_capture_marked_final_never_writes(tmp_path, monkeypatch):
     """Capture fully first: once marked final, a later extension write is a no-op."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     mods = _m()
 
     writes: list[dict] = []
     monkeypatch.setattr(
-        main.database, 'update_recording_timing', lambda recording_id, **kw: writes.append(kw),
+        state.database, 'update_recording_timing', lambda recording_id, **kw: writes.append(kw),
     )
     session: dict = {}
     mods.recording_extension._mark_capture_timing_final(session)
@@ -1345,7 +1351,8 @@ def test_displaced_capture_marks_its_own_session_timing_final(tmp_path, monkeypa
     before the hand-over could otherwise write stale timing over the rendered
     duration. The follow-on clip's session is left untouched."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.postprocess_pool as postprocess_pool
     mods = _m()
 
@@ -1362,9 +1369,9 @@ def test_displaced_capture_marks_its_own_session_timing_final(tmp_path, monkeypa
             path.write_bytes(b'clip')
             return now - 5.0, 6.0
 
-    monkeypatch.setattr(main._state, 'recording_service', FakeRecordingService())
-    main._state.active_rtsp_recordings.clear()
-    recording_id = main.database.add_recording(
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
+    state.active_rtsp_recordings.clear()
+    recording_id = state.database.add_recording(
         event_id=None,
         camera_id='camera-1',
         started_at=datetime.fromtimestamp(now - 5, tz=timezone.utc).isoformat(),
@@ -1373,7 +1380,7 @@ def test_displaced_capture_marks_its_own_session_timing_final(tmp_path, monkeypa
         file_path=str(clip),
         thumbnail_path=None,
         source='rtsp',
-        created_at=main.utc_now(),
+        created_at=utils.utc_now(),
     )
     mods.recording_extension.start_rtsp_recording_capture(
         'rtsp://example/stream',
@@ -1385,15 +1392,15 @@ def test_displaced_capture_marks_its_own_session_timing_final(tmp_path, monkeypa
         event_time=datetime.fromtimestamp(now - 1, tz=timezone.utc).isoformat(),
         recording_config={'pre_event_seconds': 4, 'post_event_seconds': 2, 'max_clip_seconds': 60},
     )
-    with main._state.active_rtsp_recordings_lock:
-        own_session = main._state.active_rtsp_recordings['camera-1']
+    with state.active_rtsp_recordings_lock:
+        own_session = state.active_rtsp_recordings['camera-1']
         follow_on = {
             'recording_id': recording_id + 1000,
             'start_capture_ts': now,
             'capture_deadline_ts': now + 60,
             'max_capture_deadline_ts': now + 60,
         }
-        main._state.active_rtsp_recordings['camera-1'] = follow_on
+        state.active_rtsp_recordings['camera-1'] = follow_on
     wait_until = time.time() + 5
     while time.time() < wait_until and not clip.exists():
         time.sleep(0.05)
@@ -1401,7 +1408,7 @@ def test_displaced_capture_marks_its_own_session_timing_final(tmp_path, monkeypa
 
     assert own_session.get('timing_written') is True
     assert 'timing_written' not in follow_on
-    main._state.active_rtsp_recordings.clear()
+    state.active_rtsp_recordings.clear()
 
 
 def test_write_rtsp_clip_rejects_videoless_output(tmp_path, monkeypatch):

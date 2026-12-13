@@ -42,6 +42,7 @@ if str(REPO_ROOT) not in sys.path:
 import app.main as app_main  # noqa: E402  -- must precede the imports below
 assert app_main is sys.modules["app.main"]
 import app.alert_dispatch as _ad  # noqa: E402
+from tests.support import _m  # noqa: E402  -- reload-safe app.state handle
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +307,7 @@ recording:
             sys.modules.pop(mod, None)
     main_mod = importlib.import_module("app.main")
     main_mod._startup()
-    return main_mod, database_path
+    return sys.modules["app.state"], database_path
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +319,7 @@ def test_motion_alert_does_not_record_when_record_off(tmp_path, monkeypatch):
     """Motion Record/Email/Push are independent channels: an enabled Email/Push
     alert on the motion rule fires the alert but must NOT attach a recording when
     the motion rule's Record flag is off."""
-    main, _database_path = _load_app(tmp_path, monkeypatch)
+    state, _database_path = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -329,8 +330,8 @@ def test_motion_alert_does_not_record_when_record_off(tmp_path, monkeypatch):
         def detect_image(self, _bytes, confidence=None):
             return []
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
 
     def _motion_zone_settings(record_on_detect: bool) -> dict:
@@ -361,9 +362,9 @@ def test_motion_alert_does_not_record_when_record_off(tmp_path, monkeypatch):
     monkeypatch.setattr(_lm, 'attach_event_recording', fake_attach)
 
     def _reset_state() -> None:
-        main._state.live_detection_last_checked.clear()
-        main._state.live_event_presence.clear()
-        main._state._motion_confirm_streaks.clear()
+        state.live_detection_last_checked.clear()
+        state.live_event_presence.clear()
+        state._motion_confirm_streaks.clear()
         attached.clear()
 
     # Record OFF + Email ON: alert fires (event created, alert_matched) but NO recording.
@@ -406,10 +407,10 @@ def test_live_pipeline_captures_unknown_face_for_review(tmp_path, monkeypatch):
     # Load the app FIRST: _load_app wipes and re-imports the ``app.*`` namespace,
     # so the live-monitor / face-identity modules must be imported afterwards to
     # bind the freshly-started app.state (with its configured database).
-    main, _database_path = _load_app(tmp_path, monkeypatch)
+    state, _database_path = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
     import app.face_identity as _fi
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
 
     class FakeObjectDetector:
         backend = 'onnx'
@@ -449,8 +450,8 @@ def test_live_pipeline_captures_unknown_face_for_review(tmp_path, monkeypatch):
             return np.ones(512, dtype=np.float32)
 
     recognition = FakeRecognition()
-    monkeypatch.setattr(main._state, 'detector', FakeObjectDetector())
-    monkeypatch.setattr(main._state, 'face_detector', FakeFaceDetector(), raising=False)
+    monkeypatch.setattr(state, 'detector', FakeObjectDetector())
+    monkeypatch.setattr(state, 'face_detector', FakeFaceDetector(), raising=False)
     monkeypatch.setattr(_fi, 'get_face_recognition_service', lambda: recognition)
     # The cadence gate only runs the secondary model when this camera has a
     # consumer. Model this test's fake recognition service as the configured,
@@ -471,15 +472,15 @@ def test_live_pipeline_captures_unknown_face_for_review(tmp_path, monkeypatch):
     image = np.zeros((720, 1280, 3), dtype=np.uint8)
     meta = {'width': 1280, 'height': 720, 'timestamp': time.time()}
 
-    assert main.database.count_unknown_faces(status='pending') == 0
+    assert state.database.count_unknown_faces(status='pending') == 0
     _lm.process_live_stream_alerts(image, meta, settings, enforce_interval=False)
 
     # The capture stores off the hot path in a background thread; give it a beat.
     for _ in range(40):
-        if main.database.count_unknown_faces(status='pending') >= 1:
+        if state.database.count_unknown_faces(status='pending') >= 1:
             break
         time.sleep(0.05)
-    assert main.database.count_unknown_faces(status='pending') == 1, (
+    assert state.database.count_unknown_faces(status='pending') == 1, (
         'an unrecognised face on the live path must be captured for review'
     )
 

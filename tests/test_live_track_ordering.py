@@ -28,6 +28,8 @@ if str(REPO_ROOT) not in sys.path:
 import app.main as app_main  # noqa: E402  -- break the circular-import gate
 assert app_main is sys.modules["app.main"]
 
+from tests.support import _m  # noqa: E402  -- reload-safe app.state handle
+
 
 def _load_app(tmp_path: Path, monkeypatch):
     config_path = tmp_path / "config.yaml"
@@ -61,7 +63,9 @@ recording:
             sys.modules.pop(mod, None)
     main_mod = importlib.import_module("app.main")
     main_mod._startup()
-    return main_mod
+    # Hand back the owning state module, not app.main: the tests read and patch
+    # app.state directly, so app.main needs no test-only aliases.
+    return sys.modules["app.state"]
 
 
 def _cat_camera_settings() -> dict:
@@ -90,11 +94,11 @@ def _still_cat_detector():
     return FakeDetector()
 
 
-def _run_still_cat(main, monkeypatch, camera_settings):
+def _run_still_cat(state, monkeypatch, camera_settings):
     """One cycle with a still cat and no motion; return the status detections."""
     import app.live_monitor as _lm
-    monkeypatch.setattr(main._state, 'detector', _still_cat_detector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', _still_cat_detector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     # No motion -> diff_mask is None -> a first-seen cat classifies "still".
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     captured: dict = {}
@@ -114,26 +118,26 @@ def _run_still_cat(main, monkeypatch, camera_settings):
 
 def test_camera_profile_does_not_override_object_mode(tmp_path, monkeypatch):
     """Moving/still mode is resolved from the Objects page, not a camera profile."""
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     settings = _cat_camera_settings()
     settings['detection_profiles'] = {'active': 'day', 'day': {'object_detection_motion_mode': 'any'}}
-    status_cats = _run_still_cat(main, monkeypatch, settings)
+    status_cats = _run_still_cat(state, monkeypatch, settings)
     assert not status_cats, 'a camera profile must not override the object setting'
 
 
 def test_global_moving_only_drops_a_still_cat(tmp_path, monkeypatch):
     """The global Moving Only object setting drops the same still cat."""
-    main = _load_app(tmp_path, monkeypatch)
-    status_cats = _run_still_cat(main, monkeypatch, _cat_camera_settings())
+    state = _load_app(tmp_path, monkeypatch)
+    status_cats = _run_still_cat(state, monkeypatch, _cat_camera_settings())
     assert not status_cats, 'the global Moving Only default drops a still cat'
 
 
-def _resolved_allow_auto_detection(main, monkeypatch, camera_settings):
+def _resolved_allow_auto_detection(state, monkeypatch, camera_settings):
     """Run one cycle and capture the ``allow_auto_detection`` the pipeline
     resolved from the camera's ptz_motion_detection switch + PTZ-enabled flag."""
     import app.live_monitor as _lm
-    monkeypatch.setattr(main._state, 'detector', _still_cat_detector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', _still_cat_detector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     captured: dict = {}
     real = _lm.update_camera_motion
@@ -150,7 +154,7 @@ def _resolved_allow_auto_detection(main, monkeypatch, camera_settings):
 def test_ptz_motion_detection_switch_resolves_correctly(tmp_path, monkeypatch):
     """The per-camera ptz_motion_detection switch decides whether the auto
     ego-motion heuristic runs: on -> always, off -> never, auto -> follow PTZ."""
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
 
     def _settings(cam_id, mode, *, ptz_enabled):
         s = _cat_camera_settings()
@@ -162,21 +166,21 @@ def test_ptz_motion_detection_switch_resolves_correctly(tmp_path, monkeypatch):
 
     # 'on' runs auto-detection even on a fixed camera; 'off' disables it even on
     # a PTZ camera; 'auto' follows the PTZ-enabled flag either way.
-    assert _resolved_allow_auto_detection(main, monkeypatch, _settings('c-on', 'on', ptz_enabled=False)) is True
-    assert _resolved_allow_auto_detection(main, monkeypatch, _settings('c-off', 'off', ptz_enabled=True)) is False
-    assert _resolved_allow_auto_detection(main, monkeypatch, _settings('c-auto-fixed', 'auto', ptz_enabled=False)) is False
-    assert _resolved_allow_auto_detection(main, monkeypatch, _settings('c-auto-ptz', 'auto', ptz_enabled=True)) is True
+    assert _resolved_allow_auto_detection(state, monkeypatch, _settings('c-on', 'on', ptz_enabled=False)) is True
+    assert _resolved_allow_auto_detection(state, monkeypatch, _settings('c-off', 'off', ptz_enabled=True)) is False
+    assert _resolved_allow_auto_detection(state, monkeypatch, _settings('c-auto-fixed', 'auto', ptz_enabled=False)) is False
+    assert _resolved_allow_auto_detection(state, monkeypatch, _settings('c-auto-ptz', 'auto', ptz_enabled=True)) is True
 
 
 
 
 def test_behavioral_engines_pause_during_camera_motion(tmp_path, monkeypatch):
     """PTZ/ego-motion must not be interpreted as subject behaviour."""
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
 
-    monkeypatch.setattr(main._state, 'detector', _still_cat_detector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', _still_cat_detector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     monkeypatch.setattr(_lm, 'update_camera_motion', lambda *a, **k: {'active': True})
     calls: list[str] = []
@@ -196,7 +200,7 @@ def test_tracking_feeds_the_motion_mode_filter(tmp_path, monkeypatch):
     """The detections handed to ``filter_detections_by_motion_mode`` must carry
     the tracker's annotation, and a paused (mask-still) but tracked-moving cat
     must survive the default Moving Only mode."""
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
 
     cat = {'label': 'cat', 'confidence': 0.8,
@@ -210,8 +214,8 @@ def test_tracking_feeds_the_motion_mode_filter(tmp_path, monkeypatch):
         def detect_image(self, _bytes, confidence=None):
             return [dict(cat, box=dict(cat['box']))]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     # No motion this frame: diff_mask is None, so the mask verdict alone would
     # classify the cat "still" and Moving Only would drop it.
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
@@ -260,7 +264,7 @@ def test_paused_cat_is_dropped_without_track_displacement(tmp_path, monkeypatch)
     """Control: with NO track_displacement (the regression), the same quiet-frame
     cat is classified still and dropped by Moving Only -- proving the annotation
     is what saves it."""
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
 
     cat = {'label': 'cat', 'confidence': 0.8,
@@ -274,8 +278,8 @@ def test_paused_cat_is_dropped_without_track_displacement(tmp_path, monkeypatch)
         def detect_image(self, _bytes, confidence=None):
             return [dict(cat, box=dict(cat['box']))]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     # Tracker that leaves the annotation off (too-young track): mask governs.
     monkeypatch.setattr(_lm, 'update_object_tracks',

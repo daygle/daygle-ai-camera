@@ -914,20 +914,20 @@ def test_runtime_data_reset_clears_operational_data_but_keeps_settings(tmp_path,
         assert status == 200
         assert updated_recording['retention_days'] == 21
 
-        import app.main as main_module
+        import app.state as app_state
 
         file_path = tmp_path / 'data' / 'recordings' / 'reset-test.mp4'
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_bytes(b'not-a-real-video')
 
-        event_id = add_event(main_module.database,
+        event_id = add_event(app_state.database,
             created_at='2026-06-07T00:00:00+00:00',
             source='camera',
             snapshot_path=None,
             detections=[{'label': 'dog', 'confidence': 0.9, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2}}],
             metadata={'camera_id': 'camera-1', 'camera_name': 'Primary Camera'},
         )
-        main_module.database.add_recording(
+        app_state.database.add_recording(
             event_id=event_id,
             camera_id='camera-1',
             started_at='2026-06-07T00:00:00+00:00',
@@ -940,7 +940,7 @@ def test_runtime_data_reset_clears_operational_data_but_keeps_settings(tmp_path,
             trigger_type='alert',
             trigger_label='dog',
         )
-        main_module.database.add_alert(
+        app_state.database.add_alert(
             created_at='2026-06-07T00:00:01+00:00',
             rule_name='Dog alert',
             event_id=event_id,
@@ -1297,17 +1297,17 @@ def test_admin_can_download_full_backup_from_api(tmp_path, monkeypatch):
     import zipfile
 
     app, database_path = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
     server, thread, base_url = _server(app)
     client = LocalClient(base_url)
     try:
         _setup_admin(client)
         _login(client)
 
-        clip = main.storage.recordings_dir / 'clip.mp4'
+        clip = state.storage.recordings_dir / 'clip.mp4'
         clip.parent.mkdir(parents=True, exist_ok=True)
         clip.write_bytes(b'video-bytes')
-        main.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
+        state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'test.png')
 
         status, _headers, body = client.request(
             '/api/settings/system/database/backup/full', timeout=30,

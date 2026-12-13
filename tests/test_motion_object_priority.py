@@ -107,8 +107,8 @@ def test_object_zone_keys_matches_objects_to_motion_zones():
 
 def _pipeline(tmp_path, monkeypatch, *, detector_available=True):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
     mods = _m()
+    state = mods.state
     plan = {'motion': [], 'objects': []}
 
     class FakeDetector:
@@ -119,14 +119,14 @@ def _pipeline(tmp_path, monkeypatch, *, detector_available=True):
         def detect_image(self, _image, confidence=None):
             return [dict(obj) for obj in plan['objects']]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     monkeypatch.setattr(mods.live_monitor, 'zone_motion_detections', lambda *_a, **_k: [dict(m) for m in plan['motion']])
     monkeypatch.setattr(mods.live_monitor, 'confirm_motion_detections', lambda _cam, detections, **_kw: detections)
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, _m().utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, _m().utils.utc_now())
     # The shared test config pins the hold off for plumbing tests; this is the
     # behaviour under test, at the shipped default.
-    main.database.set_setting('live', {'motion_object_grace_seconds': 3.0}, main.utc_now())
+    state.database.set_setting('live', {'motion_object_grace_seconds': 3.0}, _m().utils.utc_now())
     settings = {'id': 'cam-night', 'name': 'Front Yard', 'detection': {'zones': [ZONE]},
                 'recording': {'continuous': False}}
     base = time.time() - 30
@@ -146,13 +146,13 @@ def _pipeline(tmp_path, monkeypatch, *, detector_available=True):
         )
 
     def labels(event_id):
-        return sorted(str(d.get('label')) for d in main.database.get_event(event_id)['detections'])
+        return sorted(str(d.get('label')) for d in state.database.get_event(event_id)['detections'])
 
-    return main, cycle, labels, base
+    return state, cycle, labels, base
 
 
 def test_headlights_then_car_make_one_car_event(tmp_path, monkeypatch):
-    main, cycle, labels, _base = _pipeline(tmp_path, monkeypatch)
+    state, cycle, labels, _base = _pipeline(tmp_path, monkeypatch)
     assert cycle(0.0, motion=True) is None   # headlights: held
     assert cycle(0.5, motion=True) is None   # still held
     event_id = cycle(1.5, motion=True, car=True)
@@ -160,28 +160,28 @@ def test_headlights_then_car_make_one_car_event(tmp_path, monkeypatch):
     assert labels(event_id) == ['car']
     # No motion event follows once the hold would have expired.
     assert cycle(4.0) is None
-    assert [event['id'] for event in main.database.search_events(limit=10)] == [event_id]
+    assert [event['id'] for event in state.database.search_events(limit=10)] == [event_id]
 
 
 def test_unconfirmed_object_does_not_hide_overlapping_motion(tmp_path, monkeypatch):
-    main, cycle, labels, _base = _pipeline(tmp_path, monkeypatch)
-    main.database.set_setting('live', {'motion_object_grace_seconds': 0,
+    state, cycle, labels, _base = _pipeline(tmp_path, monkeypatch)
+    state.database.set_setting('live', {'motion_object_grace_seconds': 0,
                                       'detection_confirm_frames': 2,
-                                      'detection_confirm_window': 2}, main.utc_now())
+                                      'detection_confirm_window': 2}, _m().utils.utc_now())
     event_id = cycle(0.0, motion=True, car=True)
     assert event_id is not None
     assert labels(event_id) == ['motion']
 
 
 def test_motion_without_an_object_fires_after_the_hold_at_its_start(tmp_path, monkeypatch):
-    main, cycle, labels, base = _pipeline(tmp_path, monkeypatch)
+    state, cycle, labels, base = _pipeline(tmp_path, monkeypatch)
     assert cycle(0.0, motion=True) is None
     assert cycle(1.0, motion=True) is None
     event_id = cycle(3.2)
     assert event_id is not None
     assert labels(event_id) == ['motion']
     from datetime import datetime
-    created = datetime.fromisoformat(main.database.get_event(event_id)['created_at']).timestamp()
+    created = datetime.fromisoformat(state.database.get_event(event_id)['created_at']).timestamp()
     assert abs(created - base) < 0.01  # stamped when the motion began
 
 
@@ -189,7 +189,7 @@ def test_motion_beside_a_lingering_car_makes_no_motion_event(tmp_path, monkeypat
     # The camera-wide trailing window (5s after a non-motion event) used to
     # expire while the car was still in view: beam spill beside its box then
     # opened a separate motion event mid-scene.
-    main, cycle, labels, _base = _pipeline(tmp_path, monkeypatch)
+    state, cycle, labels, _base = _pipeline(tmp_path, monkeypatch)
     # Beam spill on the road ahead of the car: same zone, outside the car's
     # box, so the same-cycle overlap filter does not explain it.
     spill = {**MOTION, 'box': {'x': 0.6, 'y': 0.5, 'width': 0.3, 'height': 0.2}}
@@ -199,7 +199,7 @@ def test_motion_beside_a_lingering_car_makes_no_motion_event(tmp_path, monkeypat
         cycle(float(second), motion=spill, car=True)
     cycle(9.0, motion=spill)      # tail-light glow as it leaves
     cycle(13.0)
-    assert [event['id'] for event in main.database.search_events(limit=10)] == [event_id]
+    assert [event['id'] for event in state.database.search_events(limit=10)] == [event_id]
 
 
 def _shadow_motion_only(mods, monkeypatch):
@@ -221,19 +221,19 @@ def test_shadow_classed_motion_continues_an_active_clip(tmp_path, monkeypatch):
     # moving and the clip ended 30s after that, with the van still in view.
     from datetime import datetime, timezone
 
-    main, cycle, _labels, base = _pipeline(tmp_path, monkeypatch)
+    state, cycle, _labels, base = _pipeline(tmp_path, monkeypatch)
     mods = _m()
     config = {'pre_event_seconds': 5, 'post_event_seconds': 30,
               'extension_step_seconds': 45, 'max_clip_seconds': 300}
-    monkeypatch.setattr(main._state, 'camera_event_recording_config', lambda _settings: config)
-    recording_id = main.database.add_recording(
+    monkeypatch.setattr(state, 'camera_event_recording_config', lambda _settings: config)
+    recording_id = state.database.add_recording(
         event_id=None, camera_id='cam-night',
         started_at=datetime.fromtimestamp(base - 10, timezone.utc).isoformat(),
         ended_at=datetime.fromtimestamp(base + 10, timezone.utc).isoformat(),
         duration_seconds=20, file_path=str(tmp_path / 'active.mp4'),
-        thumbnail_path=None, source='rtsp', created_at=main.utc_now(),
+        thumbnail_path=None, source='rtsp', created_at=_m().utils.utc_now(),
     )
-    main._state.active_rtsp_recordings['cam-night'] = {
+    state.active_rtsp_recordings['cam-night'] = {
         'recording_id': recording_id,
         'start_capture_ts': base - 10,
         'capture_deadline_ts': base + 10,
@@ -244,19 +244,19 @@ def test_shadow_classed_motion_continues_an_active_clip(tmp_path, monkeypatch):
     _shadow_motion_only(mods, monkeypatch)
 
     assert cycle(11.8) is None
-    session = main._state.active_rtsp_recordings['cam-night']
+    session = state.active_rtsp_recordings['cam-night']
     assert session['capture_deadline_ts'] == pytest.approx(base + 41.8)
     assert [run['reason'] for run in session['extension_runs']] == ['motion']
-    assert main.database.search_events(limit=10) == []
+    assert state.database.search_events(limit=10) == []
 
 
 def test_shadow_classed_motion_never_starts_a_clip_or_event(tmp_path, monkeypatch):
-    main, cycle, _labels, _base = _pipeline(tmp_path, monkeypatch)
+    state, cycle, _labels, _base = _pipeline(tmp_path, monkeypatch)
     _shadow_motion_only(_m(), monkeypatch)
     for offset in (0.0, 1.0, 4.0, 8.0):
         assert cycle(offset) is None
-    assert 'cam-night' not in main._state.active_rtsp_recordings
-    assert main.database.search_events(limit=10) == []
+    assert 'cam-night' not in state.active_rtsp_recordings
+    assert state.database.search_events(limit=10) == []
 
 
 def test_shipped_default_holds_motion_for_three_seconds():
@@ -269,7 +269,7 @@ def test_held_motion_still_fires_without_an_object_detector(tmp_path, monkeypatc
     # Review case: with no detector, a quiet cycle used to return before the
     # arbiter, so a short motion pulse stayed held forever. Motion-only rules
     # are documented to keep working without a detector.
-    main, cycle, labels, base = _pipeline(tmp_path, monkeypatch, detector_available=False)
+    state, cycle, labels, base = _pipeline(tmp_path, monkeypatch, detector_available=False)
     assert cycle(0.0, motion=True) is None
     event_id = cycle(3.5)
     assert event_id is not None

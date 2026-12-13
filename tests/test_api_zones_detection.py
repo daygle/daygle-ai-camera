@@ -8,10 +8,10 @@ import time
 import pytest
 
 from tests.support import (
+    _m,
     LocalClient,
     _load_app,
     _login,
-    _m,
     _server,
     _setup_admin,
     _zone_camera_settings,
@@ -21,7 +21,8 @@ from tests.support import (
 def test_invalid_motion_frame_does_not_create_recording(tmp_path, monkeypatch):
     """A motion-gate decode failure must not synthesize a motion recording."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     mods = _m()
 
     class EmptyDetector:
@@ -32,11 +33,11 @@ def test_invalid_motion_frame_does_not_create_recording(tmp_path, monkeypatch):
         def detect_image(self, _image_bytes, confidence=None):
             return []
 
-    monkeypatch.setattr(main._state, 'detector', EmptyDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', EmptyDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
 
     settings = {
         'id': 'camera-1',
@@ -371,7 +372,8 @@ def test_zone_motion_rule_gates_motion_detections(tmp_path, monkeypatch):
 def test_zone_spatial_filtering_blocks_detections_outside_zone(tmp_path, monkeypatch):
     """Objects outside the configured zone area must not trigger alerts."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.zone_schema as _zs
     import app.live_monitor as _lm
 
@@ -388,12 +390,12 @@ def test_zone_spatial_filtering_blocks_detections_outside_zone(tmp_path, monkeyp
                 {'label': 'person', 'confidence': 0.9, 'box': {'x': 0.7, 'y': 0.3, 'width': 0.1, 'height': 0.2}},
             ]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main._state.live_detection_last_checked.clear()
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.live_detection_last_checked.clear()
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
 
     zones = _zs.normalize_monitoring_zones([
         {
@@ -417,7 +419,7 @@ def test_zone_spatial_filtering_blocks_detections_outside_zone(tmp_path, monkeyp
     event_id = _lm.process_live_stream_alerts(b'jpeg-frame', {'width': 1280, 'height': 720}, settings)
 
     assert event_id is not None
-    event = main.database.get_event(event_id)
+    event = state.database.get_event(event_id)
     assert event is not None
     # Only the detection inside the zone should appear in the event
     assert len(event['detections']) == 1
@@ -463,7 +465,8 @@ def test_record_only_zone_rule_detection_creates_event_and_recording(tmp_path, m
     dropped when another label has an alert rule (which makes zone_rules non-empty and triggers
     zone_alert_detections filtering)."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -474,12 +477,12 @@ def test_record_only_zone_rule_detection_creates_event_and_recording(tmp_path, m
         def detect_image(self, image_bytes, confidence=None):
             return [{'label': 'cat', 'confidence': 0.88, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
 
     # Camera has a zone covering the whole frame:
     # - cat rule: record_on_detect=True, no email/push (record only, no alert)
@@ -513,7 +516,7 @@ def test_record_only_zone_rule_detection_creates_event_and_recording(tmp_path, m
     )
 
     assert event_id is not None, "Event must be created for record-only zone detection"
-    event = main.database.get_event(event_id)
+    event = state.database.get_event(event_id)
     assert any(d['label'] == 'cat' for d in event['detections']), "Cat must appear in event detections"
     assert any(d['label'] == 'cat' and d['zone_name'] == 'Porch' for d in event['detections']), "Cat detection must keep its zone name"
     assert event['recording_status'] == 'linked', "Recording must be linked for record-only zone rule"
@@ -525,7 +528,8 @@ def test_record_only_zone_with_no_alert_rules_keeps_zone_name(tmp_path, monkeypa
     annotation must key off the presence of object zones, not off whether any
     rule raises an alert."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -536,12 +540,12 @@ def test_record_only_zone_with_no_alert_rules_keeps_zone_name(tmp_path, monkeypa
         def detect_image(self, image_bytes, confidence=None):
             return [{'label': 'person', 'confidence': 0.82, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx', 'labels_path': 'models/coco.names'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
 
     event_id = _lm.process_live_stream_alerts(
         b'person-frame',
@@ -566,11 +570,11 @@ def test_record_only_zone_with_no_alert_rules_keeps_zone_name(tmp_path, monkeypa
     )
 
     assert event_id is not None
-    event = main.database.get_event(event_id)
+    event = state.database.get_event(event_id)
     assert any(d['label'] == 'person' and d['zone_name'] == 'Driveway (Full)' for d in event['detections']), \
         'record-only zone detection must keep its zone name'
     # No alert should be raised because the rule has neither email nor push enabled.
-    assert not any(a['label'] == 'person' for a in main.database.alerts(limit=10))
+    assert not any(a['label'] == 'person' for a in state.database.alerts(limit=10))
 
 
 @pytest.mark.parametrize('label,confidence,box', [
@@ -581,7 +585,8 @@ def test_zone_detection_creates_alert_and_recording(tmp_path, monkeypatch, label
     """A detection inside a zone with a matching alert+record rule must produce a
     saved event with recording_status='linked' and an alert history entry."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -592,13 +597,13 @@ def test_zone_detection_creates_alert_and_recording(tmp_path, monkeypatch, label
         def detect_image(self, _bytes, **kwargs):
             return [{'label': label, 'confidence': confidence, 'box': box}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
 
     settings = _zone_camera_settings([
         {'label': label, 'record_on_detect': True, 'min_confidence': 0.5, 'cooldown_seconds': 0, 'alert_schedules': [{'email_enabled': True}]},
@@ -606,12 +611,12 @@ def test_zone_detection_creates_alert_and_recording(tmp_path, monkeypatch, label
     event_id = _lm.process_live_stream_alerts(b'frame', {'width': 1280, 'height': 720}, settings, enforce_interval=False)
 
     assert event_id is not None
-    event = main.database.get_event(event_id)
+    event = state.database.get_event(event_id)
     assert any(d['label'] == label for d in event['detections'])
     assert any(d['label'] == label and d['zone_name'] == 'Full Frame' for d in event['detections'])
     assert event['recording_status'] == 'linked'
     assert event['recordings'][0]['trigger_label'] == label
-    alerts = main.database.alerts(limit=10)
+    alerts = state.database.alerts(limit=10)
     assert any(a['label'] == label for a in alerts)
 
 
@@ -621,7 +626,8 @@ def test_confirmation_gate_holds_first_frame_then_alerts_on_second(tmp_path, mon
     confirms it and creates the event + alert. Covers the confirm>=2 path through
     the full pipeline (the shared harness otherwise pins single-frame)."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -633,15 +639,15 @@ def test_confirmation_gate_holds_first_frame_then_alerts_on_second(tmp_path, mon
             return [{'label': 'person', 'confidence': 0.9,
                      'box': {'x': 0.4, 'y': 0.4, 'width': 0.2, 'height': 0.2}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
     # Enable 2-of-3 confirmation (the harness default pins single-frame).
-    main.database.set_setting('live', {'detection_confirm_frames': 2, 'detection_confirm_window': 3}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('live', {'detection_confirm_frames': 2, 'detection_confirm_window': 3}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
 
     settings = _zone_camera_settings([
         {'label': 'person', 'record_on_detect': True, 'min_confidence': 0.5, 'cooldown_seconds': 0, 'alert_schedules': [{'email_enabled': True}]},
@@ -652,7 +658,7 @@ def test_confirmation_gate_holds_first_frame_then_alerts_on_second(tmp_path, mon
 
     second = _lm.process_live_stream_alerts(b'frame', {'width': 1280, 'height': 720}, settings, enforce_interval=False)
     assert second is not None, 'second consecutive frame must confirm and create an event'
-    event = main.database.get_event(second)
+    event = state.database.get_event(second)
     assert any(d['label'] == 'person' for d in event['detections'])
 
 
@@ -660,7 +666,8 @@ def test_person_and_cat_in_zone_each_create_independent_events(tmp_path, monkeyp
     """Two successive detections - first person, then cat - in the same zone each produce
     their own event and recording when both have zero cooldown."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     # Key detections off the frame bytes rather than call order, so each live
@@ -679,13 +686,13 @@ def test_person_and_cat_in_zone_each_create_independent_events(tmp_path, monkeyp
         def detect_image(self, image_bytes, confidence=None):
             return labels_by_frame.get(image_bytes, [])
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
 
     settings = _zone_camera_settings([
         {'label': 'person', 'record_on_detect': True, 'alert_on_detect': True, 'min_confidence': 0.5, 'cooldown_seconds': 0},
@@ -699,8 +706,8 @@ def test_person_and_cat_in_zone_each_create_independent_events(tmp_path, monkeyp
     assert cat_event_id is not None
     assert person_event_id != cat_event_id
 
-    person_event = main.database.get_event(person_event_id)
-    cat_event    = main.database.get_event(cat_event_id)
+    person_event = state.database.get_event(person_event_id)
+    cat_event    = state.database.get_event(cat_event_id)
     assert any(d['label'] == 'person' for d in person_event['detections'])
     assert any(d['label'] == 'cat'    for d in cat_event['detections'])
     assert person_event['recording_status'] == 'linked'
@@ -791,7 +798,8 @@ def test_coco_labels_load_person_and_cat_at_correct_indices(tmp_path):
 def test_object_outside_zone_does_not_create_recording(tmp_path, monkeypatch):
     """A person detected entirely outside the configured zone must not create a recording."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -803,12 +811,12 @@ def test_object_outside_zone_does_not_create_recording(tmp_path, monkeypatch):
             # Object is in the right half of the frame (x=0.6..0.9)
             return [{'label': 'person', 'confidence': 0.88, 'box': {'x': 0.6, 'y': 0.1, 'width': 0.3, 'height': 0.5}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
 
     # Zone covers only the left half of the frame
     settings = {
@@ -854,7 +862,8 @@ def test_compute_minimum_rule_confidence(tmp_path, monkeypatch, zone_rules, glob
     min_confidence, falling back to the global AI confidence when no object rule
     is lower. Motion rules are excluded from the floor calculation."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     # Phase-N migrated _min_rule_confidence_cache to app.alert_dispatch; write
     # through the canonical module path so the test actually invalidates the
     # production cache (production does the same in app/main.py via
@@ -862,20 +871,20 @@ def test_compute_minimum_rule_confidence(tmp_path, monkeypatch, zone_rules, glob
     # test_api_router_split_invariants green (no main.<attr> reference).
     import app.alert_dispatch as _alert_dispatch
 
-    main.database.set_setting('ai', {'backend': 'onnx', 'confidence': global_conf, 'model_path': 'fake.onnx'}, main.utc_now())
+    state.database.set_setting('ai', {'backend': 'onnx', 'confidence': global_conf, 'model_path': 'fake.onnx'}, utils.utc_now())
     _alert_dispatch._min_rule_confidence_cache = None
 
     if zone_rules is not None:
-        main.database.set_setting('cameras', [
+        state.database.set_setting('cameras', [
             {'id': 'camera-1', 'backend': 'onvif', 'stream_url': 'rtsp://127.0.0.1:554/stream',
              'detection': {
                  'object_labels': ['person', 'cat'],
                  'zones': [{'id': 'test', 'name': 'Test', 'x': 0, 'y': 0, 'width': 1, 'height': 1,
                             'monitor_motion': True, 'monitor_objects': True, 'object_rules': zone_rules}],
              }},
-        ], main.utc_now())
+        ], utils.utc_now())
     else:
-        main.database.set_setting('cameras', [], main.utc_now())
+        state.database.set_setting('cameras', [], utils.utc_now())
 
     _alert_dispatch._min_rule_confidence_cache = None
     assert _alert_dispatch.compute_minimum_rule_confidence() == pytest.approx(expected)
@@ -906,7 +915,8 @@ def test_ongoing_activity_stays_one_event_until_it_has_been_gone(tmp_path, monke
     window (a still-capturing clip included) is the next sighting a new
     event."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -917,13 +927,13 @@ def test_ongoing_activity_stays_one_event_until_it_has_been_gone(tmp_path, monke
         def detect_image(self, _bytes, confidence=None):
             return [{'label': 'person', 'confidence': 0.91, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.3, 'height': 0.5}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
     settings = _zone_camera_settings([
         {'label': 'person', 'min_confidence': 0.5, 'alert_schedules': [{'email_enabled': True}]},
     ])
@@ -932,7 +942,7 @@ def test_ongoing_activity_stays_one_event_until_it_has_been_gone(tmp_path, monke
         return _lm.process_live_stream_alerts(b'frame', {'width': 1280, 'height': 720}, settings, enforce_interval=False)
 
     def age_last_sighting(seconds):
-        entry = main._state.live_event_presence['camera-1']['person']
+        entry = state.live_event_presence['camera-1']['person']
         entry['last_seen'] = time.time() - seconds
 
     first_event = run()
@@ -955,7 +965,8 @@ def test_alert_only_event_is_debounced_without_recording(tmp_path, monkeypatch):
     created a fresh event + snapshot on every detection cycle (~4 Hz), flooding
     the timeline with duplicates of the same activity."""
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
+    utils = _m().utils
     import app.live_monitor as _lm
 
     class FakeDetector:
@@ -966,14 +977,14 @@ def test_alert_only_event_is_debounced_without_recording(tmp_path, monkeypatch):
         def detect_image(self, _bytes, confidence=None):
             return [{'label': 'person', 'confidence': 0.91, 'box': {'x': 0.1, 'y': 0.1, 'width': 0.3, 'height': 0.5}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, utils.utc_now())
     # The frame fails the motion gate (diff None -> 'still'); keep the
     # historical any default so this zone/recording logic is what's tested.
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main._state.live_detection_last_checked.clear()
-    main._state.live_event_presence.clear()
-    main._state.live_event_presence.clear()
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.live_detection_last_checked.clear()
+    state.live_event_presence.clear()
+    state.live_event_presence.clear()
 
     # Alert rule with NO record_on_detect: the detection fires the alert path but
     # never attaches a recording, so should_record_event is False.
@@ -989,5 +1000,5 @@ def test_alert_only_event_is_debounced_without_recording(tmp_path, monkeypatch):
     suppressed = _lm.process_live_stream_alerts(b'frame', {'width': 1280, 'height': 720}, settings, enforce_interval=False)
     assert suppressed is None
 
-    events = main.database.search_events(limit=50)
+    events = state.database.search_events(limit=50)
     assert len(events) == 1, 'alert-only activity must stay one event while the person is in view'

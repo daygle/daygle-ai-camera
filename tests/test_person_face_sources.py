@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from tests.support import LocalClient, _load_app, _login, _server, _setup_admin
+from tests.support import LocalClient, _load_app, _login, _m, _server, _setup_admin
 
 EMBEDDING = b'\x00' * 16
 
@@ -90,16 +90,16 @@ def test_auto_enrichment_stores_the_crop_it_learned_from(monkeypatch):
 
 def test_api_removes_auto_learned_faces(tmp_path, monkeypatch):
     app, _ = _load_app(tmp_path, monkeypatch)
-    import app.main as main
+    state = _m().state
 
     server, thread, base = _server(app)
     client = LocalClient(base)
     try:
         _setup_admin(client)
         csrf = _login(client)
-        person = main.database.add_person('Alice')
-        main.database.add_person_face(person, embedding=EMBEDDING, dim=4, model='m', thumbnail=b'photo')
-        main.database.add_person_face(person, embedding=EMBEDDING, dim=4, model='m', source_snapshot='auto-enrich:cam=c,track=1')
+        person = state.database.add_person('Alice')
+        state.database.add_person_face(person, embedding=EMBEDDING, dim=4, model='m', thumbnail=b'photo')
+        state.database.add_person_face(person, embedding=EMBEDDING, dim=4, model='m', source_snapshot='auto-enrich:cam=c,track=1')
         status, _h, body = client.request(f'/api/persons/{person}/faces?source=auto', method='DELETE', headers={'X-CSRF-Token': csrf})
         assert status == 200 and body['removed'] == 1
         assert [face['source'] for face in body['faces']] == ['enrolled']
