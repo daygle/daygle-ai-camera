@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -530,18 +531,16 @@ class OllamaManager:
         ok = False
         error = None
         try:
-            process = self._popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, bufsize=1, cwd=str(BASE_DIR), start_new_session=True,
-            )
-            with process.stdout:
-                for line in process.stdout:
-                    line = line.rstrip()
-                    if line:
-                        with self._lock:
-                            self._install_log.append(line)
-                        logger.info('ollama install: %s', line)
-            returncode = process.wait()
+            # Read a file instead of a pipe so a descendant holding stdout
+            # open cannot keep the worker blocked after the installer exits.
+            with tempfile.TemporaryDirectory(prefix='daygle-ollama-') as log_dir:
+                log_path = Path(log_dir) / 'install.log'
+                with log_path.open('wb') as output:
+                    process = self._popen(
+                        command, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                        cwd=str(BASE_DIR), start_new_session=True,
+                    )
+                returncode = self._follow_install_log(process, log_path)
             if returncode in (124, 137, -9):
                 error = f'Install timed out after {INSTALL_TIMEOUT_SECONDS // 60} minutes.'
             else:
@@ -557,6 +556,29 @@ class OllamaManager:
             logger.warning('Ollama install failed: %s', error)
         with self._lock:
             self._install.update({'running': False, 'finished_at': _now(), 'ok': ok, 'error': error})
+
+    def _follow_install_log(self, process: subprocess.Popen, log_path: Path) -> int:
+        pending = ''
+        with log_path.open(encoding='utf-8', errors='replace') as log:
+            while True:
+                returncode = process.poll()
+                for line in log:
+                    if not line.endswith('\n'):
+                        pending += line
+                        continue
+                    self._append_install_line(pending + line)
+                    pending = ''
+                if returncode is not None:
+                    self._append_install_line(pending)
+                    return returncode
+                time.sleep(0.25)
+
+    def _append_install_line(self, line: str) -> None:
+        line = line.rstrip()
+        if line:
+            with self._lock:
+                self._install_log.append(line)
+            logger.info('ollama install: %s', line)
 
     def _install_failure_message(self, returncode: int) -> str:
         with self._lock:

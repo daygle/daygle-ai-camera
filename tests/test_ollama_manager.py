@@ -3,7 +3,9 @@ app/api/ollama_router.py)."""
 from __future__ import annotations
 
 import io
+import os
 import shutil
+import signal
 import subprocess
 import time
 import urllib.error
@@ -148,15 +150,12 @@ def test_managed_old_version_offers_update(tmp_path, monkeypatch):
 class FakePopen:
     calls: list[list[str]] = []
 
-    def __init__(self, command, **kwargs):
+    def __init__(self, command, *, stdout, **kwargs):
         FakePopen.calls.append(command)
-        self.stdout = io.StringIO('>>> Downloading\nERROR: checksum mismatch for x; nothing was installed.\n')
+        stdout.write(b'>>> Downloading\nERROR: checksum mismatch for x; nothing was installed.\n')
 
-    def wait(self, timeout=None):
+    def poll(self):
         return 1
-
-    def kill(self):
-        pass
 
 
 def test_install_runs_script_and_reports_failure(tmp_path, monkeypatch):
@@ -194,6 +193,26 @@ def test_install_timeout_stops_silent_processes(tmp_path, monkeypatch, script):
     install = manager.status()['install']
     assert install['ok'] is False
     assert 'Install timed out' in install['error']
+
+
+@pytest.mark.skipif(not shutil.which('timeout'), reason='requires the system timeout command')
+def test_install_finishes_when_a_child_keeps_stdout_open(tmp_path, monkeypatch):
+    _mock_systemd(monkeypatch)
+    manager = _manager(tmp_path)
+    child_pid = tmp_path / 'child.pid'
+    manager.install_script.write_text(
+        '#!/bin/bash\nsleep 60 &\necho "$!" > "$(dirname "$0")/child.pid"\n',
+        encoding='utf-8',
+    )
+
+    try:
+        manager.start_install()
+        _wait(child_pid.is_file)
+        _wait(lambda: not manager.status()['install']['running'])
+        assert manager.status()['install']['ok'] is True
+    finally:
+        if child_pid.is_file():
+            os.kill(int(child_pid.read_text(encoding='utf-8')), signal.SIGTERM)
 
 
 def test_service_action_validates_and_runs_systemctl(tmp_path, monkeypatch):
