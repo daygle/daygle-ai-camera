@@ -210,7 +210,8 @@ def test_push_failure_redacts_topics_and_url_credentials(monkeypatch, caplog, st
     with pytest.raises(push.PushNotificationUnavailable, match='Recipient 1:') as caught:
         service.send_test([topic])
 
-    assert 'https://ntfy.example.test' in caplog.text
+    last_warning = caplog.records[-1]
+    assert last_warning.args[0] == 'https://ntfy.example.test'
     for secret in (topic, 'private-password'):
         assert secret not in caplog.text
         assert secret not in str(caught.value)
