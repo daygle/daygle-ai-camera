@@ -145,7 +145,7 @@ def test_push_notification_title_lists_all_triggered_labels(monkeypatch):
 
 def test_deliver_push_notifications_passes_all_triggered_labels(tmp_path, monkeypatch):
     _app, _ = _load_app(tmp_path, monkeypatch)
-    main_module = sys.modules["app.main"]
+    app_state = sys.modules["app.state"]
     captured: list[dict[str, object]] = []
 
     class FakePushNotificationService:
@@ -175,7 +175,7 @@ def test_deliver_push_notifications_passes_all_triggered_labels(tmp_path, monkey
     import app.alert_dispatch as _ad
     monkeypatch.setattr(_ad, 'effective_push_notification_settings', lambda: {'enabled': True})
     monkeypatch.setattr(
-        main_module.database,
+        app_state.database,
         'get_event',
         lambda _event_id: {'metadata': {'camera_name': 'Front Door', 'camera_id': 'front'}},
     )

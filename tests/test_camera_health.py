@@ -24,8 +24,7 @@ each public path:
 - ``_check_cameras_health`` -- iterates cameras_config snapshot,
   updates state, fires _deliver for first eligible camera.
 - ``_camera_health_state`` / ``_camera_health_lock`` -- state primitives
-  live in ``app.state`` and are re-exported from ``app.main`` via Pool A
-  rebinds (verified by attribute existence + type checks).
+  live in ``app.state`` (verified by attribute existence + type checks).
 - Lock discipline -- 8-thread concurrent _update_camera_health writers
   on the same camera_id complete without exceptions; final state is
   internally consistent.
@@ -76,21 +75,26 @@ def ch():
 
 
 @pytest.fixture
-def main_module():
-    import app.main as _main
-    return _main
+def app_state():
+    """The live ``app.state`` registry module, bound at call time.
+
+    A body import (not a file-top one) re-binds after any ``_load_app()``
+    reload, per rule 1 in the notes above.
+    """
+    import app.state as _app_state
+    return _app_state
 
 
 @pytest.fixture(autouse=True)
-def _isolate_health_state(main_module):
+def _isolate_health_state(app_state):
     """Snapshot / restore _camera_health_state around every test.
 
     Each test mutates the state dict; the next test would see lingering
     flags / offline_since values. Snapshot + restore keeps the cluster's
     state dict clean across tests.
     """
-    _hs = main_module._state._camera_health_state
-    _hl = main_module._state._camera_health_lock
+    _hs = app_state._camera_health_state
+    _hl = app_state._camera_health_lock
     saved = dict(_hs)
     yield
     with _hl:
@@ -255,35 +259,35 @@ def test_effective_offline_alert_settings_ignores_non_dict_override(ch, monkeypa
 # _update_camera_health -- state transitions + log_camera_diagnostic
 # ---------------------------------------------------------------------------
 
-def test_update_camera_health_online_to_offline_fires_diagnostic(ch, main_module, stub_logger):
+def test_update_camera_health_online_to_offline_fires_diagnostic(ch, app_state, stub_logger):
     diagnostics, _warnings = stub_logger
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': False,
     }
     ch._update_camera_health('cam-1', False)
-    state = main_module._state._camera_health_state['cam-1']
+    state = app_state._camera_health_state['cam-1']
     assert state['online'] is False
     assert state['offline_since'] is not None  # was stamped with time.time()
     assert diagnostics == [('cam-1', 'camera_offline')]
 
 
-def test_update_camera_health_offline_to_online_fires_recovery_log(ch, main_module, stub_logger):
+def test_update_camera_health_offline_to_online_fires_recovery_log(ch, app_state, stub_logger):
     diagnostics, _warnings = stub_logger
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 30, 'offline_notified': True, 'recovery_notified': False,
     }
     ch._update_camera_health('cam-1', True)
-    state = main_module._state._camera_health_state['cam-1']
+    state = app_state._camera_health_state['cam-1']
     assert state['online'] is True
     assert state['offline_since'] is None
     assert state['offline_notified'] is False  # reset on recovery
     assert diagnostics == [('cam-1', 'camera_online')]
 
 
-def test_update_camera_health_no_op_when_state_unchanged(ch, main_module, stub_logger):
+def test_update_camera_health_no_op_when_state_unchanged(ch, app_state, stub_logger):
     """Idempotent update must NOT fire a diagnostic."""
     diagnostics, _warnings = stub_logger
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': False,
     }
     ch._update_camera_health('cam-1', True)  # online -> online -> no transition
@@ -293,25 +297,25 @@ def test_update_camera_health_no_op_when_state_unchanged(ch, main_module, stub_l
     assert diagnostics == [('cam-1', 'camera_offline')]
 
 
-def test_update_camera_health_resets_offline_since_on_recovery(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_update_camera_health_resets_offline_since_on_recovery(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 100, 'offline_notified': True, 'recovery_notified': True,
     }
     ch._update_camera_health('cam-1', True)
-    state = main_module._state._camera_health_state['cam-1']
+    state = app_state._camera_health_state['cam-1']
     assert state['offline_since'] is None
     assert state['offline_notified'] is False  # reset for next offline cycle
 
 
-def test_update_camera_health_preserves_existing_offline_since(ch, main_module, stub_logger):
+def test_update_camera_health_preserves_existing_offline_since(ch, app_state, stub_logger):
     """If state already has offline_since set, don't overwrite it on the next
     online->offline edge (preserves the original offline-streak starting time)."""
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': False,
     }
     # Force an online -> offline edge; capture offline_since as T0.
     ch._update_camera_health('cam-1', False)
-    T0 = main_module._state._camera_health_state['cam-1']['offline_since']
+    T0 = app_state._camera_health_state['cam-1']['offline_since']
     # A subsequent recovery + immediate re-offline should keep the same offline_since
     # because the cluster memoizes it across recovery_to_offline cycles when the
     # previous offline_since was already stamped; but since recovery clears
@@ -319,7 +323,7 @@ def test_update_camera_health_preserves_existing_offline_since(ch, main_module, 
     ch._update_camera_health('cam-1', True)
     time.sleep(0.01)
     ch._update_camera_health('cam-1', False)
-    T1 = main_module._state._camera_health_state['cam-1']['offline_since']
+    T1 = app_state._camera_health_state['cam-1']['offline_since']
     assert T1 is not None and T1 >= T0
 
 
@@ -327,8 +331,8 @@ def test_update_camera_health_preserves_existing_offline_since(ch, main_module, 
 # _camera_offline_notification_eligible -- threshold + flag check
 # ---------------------------------------------------------------------------
 
-def test_offline_eligible_when_offline_beyond_delay(ch, main_module, monkeypatch):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_offline_eligible_when_offline_beyond_delay(ch, app_state, monkeypatch):
+    app_state._camera_health_state['cam-1'] = {
         'online': False,
         'offline_since': time.time() - 600,  # 10 mins ago, way past 1-min default
         'offline_notified': False,
@@ -338,8 +342,8 @@ def test_offline_eligible_when_offline_beyond_delay(ch, main_module, monkeypatch
     assert ch._camera_offline_notification_eligible('cam-1') is True
 
 
-def test_offline_eligible_blocked_before_delay_elapsed(ch, main_module, monkeypatch):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_offline_eligible_blocked_before_delay_elapsed(ch, app_state, monkeypatch):
+    app_state._camera_health_state['cam-1'] = {
         'online': False,
         'offline_since': time.time() - 10,  # only 10s ago, default=60s -> not eligible
         'offline_notified': False,
@@ -348,8 +352,8 @@ def test_offline_eligible_blocked_before_delay_elapsed(ch, main_module, monkeypa
     assert ch._camera_offline_notification_eligible('cam-1') is False
 
 
-def test_offline_eligible_blocked_when_already_notified(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_offline_eligible_blocked_when_already_notified(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': False,
         'offline_since': time.time() - 600,
         'offline_notified': True,
@@ -358,8 +362,8 @@ def test_offline_eligible_blocked_when_already_notified(ch, main_module):
     assert ch._camera_offline_notification_eligible('cam-1') is False
 
 
-def test_offline_eligible_blocked_when_online_without_reading_settings(ch, main_module, monkeypatch):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_offline_eligible_blocked_when_online_without_reading_settings(ch, app_state, monkeypatch):
+    app_state._camera_health_state['cam-1'] = {
         'online': True,
         'offline_since': None,
         'offline_notified': False,
@@ -371,24 +375,24 @@ def test_offline_eligible_blocked_when_online_without_reading_settings(ch, main_
     assert ch._camera_offline_notification_eligible('cam-1') is False
 
 
-def test_offline_eligible_blocked_when_state_missing(ch, main_module):
+def test_offline_eligible_blocked_when_state_missing(ch, app_state):
     assert ch._camera_offline_notification_eligible('nonexistent') is False
 
 
-def test_offline_eligible_respects_custom_delay(ch, main_module, monkeypatch):
+def test_offline_eligible_respects_custom_delay(ch, app_state, monkeypatch):
     # 10-minute delay: a 60-second offline streak is NOT eligible; a 700-second
     # offline streak IS eligible. Override at the singleton level only.
     monkeypatch.setattr(ch, 'effective_camera_offline_alert_settings', lambda: {
         'enabled': True, 'offline_delay_minutes': 10, 'recipients': [],
     })
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False,
         'offline_since': time.time() - 60,  # 60s ago, 10-min delay -> NOT eligible
         'offline_notified': False,
         'recovery_notified': False,
     }
     assert ch._camera_offline_notification_eligible('cam-1') is False
-    main_module._state._camera_health_state['cam-1']['offline_since'] = time.time() - 700
+    app_state._camera_health_state['cam-1']['offline_since'] = time.time() - 700
     assert ch._camera_offline_notification_eligible('cam-1') is True
 
 
@@ -396,8 +400,8 @@ def test_offline_eligible_respects_custom_delay(ch, main_module, monkeypatch):
 # _camera_recovery_notification_eligible -- post-notify recovery
 # ---------------------------------------------------------------------------
 
-def test_recovery_eligible_when_previously_offline_notified(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_recovery_eligible_when_previously_offline_notified(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': True,
         'offline_since': None,
         'offline_notified': True,
@@ -406,8 +410,8 @@ def test_recovery_eligible_when_previously_offline_notified(ch, main_module):
     assert ch._camera_recovery_notification_eligible('cam-1') is True
 
 
-def test_recovery_ineligible_when_not_previously_offline_notified(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_recovery_ineligible_when_not_previously_offline_notified(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': True,
         'offline_since': None,
         'offline_notified': False,
@@ -416,8 +420,8 @@ def test_recovery_ineligible_when_not_previously_offline_notified(ch, main_modul
     assert ch._camera_recovery_notification_eligible('cam-1') is False
 
 
-def test_recovery_ineligible_when_still_offline(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_recovery_ineligible_when_still_offline(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': False,
         'offline_since': time.time() - 600,
         'offline_notified': True,
@@ -426,8 +430,8 @@ def test_recovery_ineligible_when_still_offline(ch, main_module):
     assert ch._camera_recovery_notification_eligible('cam-1') is False
 
 
-def test_recovery_ineligible_when_already_recovery_notified(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_recovery_ineligible_when_already_recovery_notified(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': True,
         'offline_since': None,
         'offline_notified': True,
@@ -440,46 +444,46 @@ def test_recovery_ineligible_when_already_recovery_notified(ch, main_module):
 # _mark_*_notified -- flag flips
 # ---------------------------------------------------------------------------
 
-def test_mark_camera_offline_notified_sets_flag(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_mark_camera_offline_notified_sets_flag(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': False,
         'offline_since': time.time() - 600,
         'offline_notified': False,
         'recovery_notified': False,
     }
     ch._mark_camera_offline_notified('cam-1')
-    assert main_module._state._camera_health_state['cam-1']['offline_notified'] is True
+    assert app_state._camera_health_state['cam-1']['offline_notified'] is True
 
 
-def test_mark_camera_recovery_notified_sets_flag(ch, main_module):
-    main_module._state._camera_health_state['cam-1'] = {
+def test_mark_camera_recovery_notified_sets_flag(ch, app_state):
+    app_state._camera_health_state['cam-1'] = {
         'online': True,
         'offline_since': None,
         'offline_notified': True,
         'recovery_notified': False,
     }
     ch._mark_camera_recovery_notified('cam-1')
-    assert main_module._state._camera_health_state['cam-1']['recovery_notified'] is True
+    assert app_state._camera_health_state['cam-1']['recovery_notified'] is True
 
 
-def test_marks_no_op_on_missing_state(ch, main_module):
+def test_marks_no_op_on_missing_state(ch, app_state):
     """No-raise on missing state -- the mark helper should swallow silently."""
     ch._mark_camera_offline_notified('nonexistent-camera')
     ch._mark_camera_recovery_notified('nonexistent-camera')
-    assert 'nonexistent-camera' not in main_module._state._camera_health_state
+    assert 'nonexistent-camera' not in app_state._camera_health_state
 
 
 # ---------------------------------------------------------------------------
 # _deliver_camera_offline_notification -- push + email + mark
 # ---------------------------------------------------------------------------
 
-def test_deliver_short_circuits_when_disabled(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_short_circuits_when_disabled(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     push_calls, email_calls = stub_delivery_services
     monkeypatch.setattr(
-        main_module.database, 'get_setting',
+        app_state.database, 'get_setting',
         lambda key: {'enabled': False, 'offline_delay_minutes': 1, 'recipients': []},
     )
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': False,
     }
@@ -487,18 +491,18 @@ def test_deliver_short_circuits_when_disabled(ch, main_module, monkeypatch, stub
     assert push_calls == []
     assert email_calls == []
     # No mark when disabled (the cluster only marks AFTER delivery attempt).
-    assert main_module._state._camera_health_state['cam-1']['offline_notified'] is False
+    assert app_state._camera_health_state['cam-1']['offline_notified'] is False
 
 
-def test_deliver_fires_push_only_when_only_push_enabled(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_fires_push_only_when_only_push_enabled(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     push_calls, email_calls = stub_delivery_services
     monkeypatch.setattr(
-        main_module.database, 'get_setting',
+        app_state.database, 'get_setting',
         lambda key: {'enabled': True, 'offline_delay_minutes': 10, 'recipients': []},  # offline_alert_settings
     )
     monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': True})
     monkeypatch.setattr(ch, 'effective_email_alert_settings', lambda: {'enabled': False})
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': False,
     }
@@ -506,13 +510,13 @@ def test_deliver_fires_push_only_when_only_push_enabled(ch, main_module, monkeyp
     assert len(push_calls) == 1
     assert push_calls[0] == ('Camera Offline: Front Yard', 'Camera Front Yard (cam-1) has gone offline.')
     assert email_calls == []
-    assert main_module._state._camera_health_state['cam-1']['offline_notified'] is True
+    assert app_state._camera_health_state['cam-1']['offline_notified'] is True
 
 
-def test_deliver_fires_email_with_recipients(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_fires_email_with_recipients(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     push_calls, email_calls = stub_delivery_services
     monkeypatch.setattr(
-        main_module.database, 'get_setting',
+        app_state.database, 'get_setting',
         lambda key: {'enabled': True, 'offline_delay_minutes': 10, 'recipients': ['admin@example.com', 'ops@example.com']},
     )
     monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': False})
@@ -520,7 +524,7 @@ def test_deliver_fires_email_with_recipients(ch, main_module, monkeypatch, stub_
         ch, 'effective_email_alert_settings',
         lambda: {'enabled': True, 'from_address': 'alerts@example.com'},
     )
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': False,
     }
@@ -530,13 +534,13 @@ def test_deliver_fires_email_with_recipients(ch, main_module, monkeypatch, stub_
         ('Camera Offline: Front Yard', {'enabled': True, 'from_address': 'alerts@example.com'}, 'admin@example.com'),
         ('Camera Offline: Front Yard', {'enabled': True, 'from_address': 'alerts@example.com'}, 'ops@example.com'),
     ]
-    assert main_module._state._camera_health_state['cam-1']['offline_notified'] is True
+    assert app_state._camera_health_state['cam-1']['offline_notified'] is True
 
 
-def test_deliver_email_falls_back_to_from_address_when_no_recipients(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_email_falls_back_to_from_address_when_no_recipients(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     push_calls, email_calls = stub_delivery_services
     monkeypatch.setattr(
-        main_module.database, 'get_setting',
+        app_state.database, 'get_setting',
         lambda key: {'enabled': True, 'offline_delay_minutes': 10, 'recipients': []},
     )
     monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': False})
@@ -544,7 +548,7 @@ def test_deliver_email_falls_back_to_from_address_when_no_recipients(ch, main_mo
         ch, 'effective_email_alert_settings',
         lambda: {'enabled': True, 'from_address': 'alerts@example.com'},
     )
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': False,
     }
@@ -554,14 +558,14 @@ def test_deliver_email_falls_back_to_from_address_when_no_recipients(ch, main_mo
     ]
 
 
-def _offline_with_recipients(ch, main_module, monkeypatch, recipients):
+def _offline_with_recipients(ch, app_state, monkeypatch, recipients):
     users = [
         {'id': 1, 'email': 'alice@example.com', 'is_active': 1},
         {'id': 2, 'email': 'bob@example.com', 'is_active': 0},
     ]
-    monkeypatch.setattr(main_module._state, 'auth', type('FakeAuth', (), {'list_users': staticmethod(lambda: users)})())
+    monkeypatch.setattr(app_state, 'auth', type('FakeAuth', (), {'list_users': staticmethod(lambda: users)})())
     monkeypatch.setattr(
-        main_module.database, 'get_setting',
+        app_state.database, 'get_setting',
         lambda key: {'enabled': True, 'offline_delay_minutes': 10, 'recipients': recipients},
     )
     monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': False})
@@ -569,30 +573,30 @@ def _offline_with_recipients(ch, main_module, monkeypatch, recipients):
         ch, 'effective_email_alert_settings',
         lambda: {'enabled': True, 'from_address': 'alerts@example.com'},
     )
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': False,
     }
     ch._deliver_camera_offline_notification('cam-1', 'Front Yard', 'offline')
 
 
-def test_deliver_email_resolves_user_recipients(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_email_resolves_user_recipients(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     """``user:<id>`` recipients go to the user's current address; inactive
     users are skipped."""
     _push_calls, email_calls = stub_delivery_services
-    _offline_with_recipients(ch, main_module, monkeypatch, ['user:1', 'user:2', 'typed@example.com'])
+    _offline_with_recipients(ch, app_state, monkeypatch, ['user:1', 'user:2', 'typed@example.com'])
     assert [to for _subject, _settings, to in email_calls] == ['alice@example.com', 'typed@example.com']
 
 
-def test_deliver_email_no_fallback_when_chosen_users_have_no_address(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_email_no_fallback_when_chosen_users_have_no_address(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     """The From-address fallback is for "nobody configured", not for chosen
     users who are inactive or deleted: then nobody is emailed."""
     _push_calls, email_calls = stub_delivery_services
-    _offline_with_recipients(ch, main_module, monkeypatch, ['user:2', 'user:99'])
+    _offline_with_recipients(ch, app_state, monkeypatch, ['user:2', 'user:99'])
     assert email_calls == []
 
 
-def test_deliver_push_targets_chosen_users_topics(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_push_targets_chosen_users_topics(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     """Offline pushes go to the chosen users' own ntfy topics; with users
     chosen but none able to receive, nothing is pushed."""
     push_calls, _email_calls = stub_delivery_services
@@ -600,15 +604,15 @@ def test_deliver_push_targets_chosen_users_topics(ch, main_module, monkeypatch, 
         {'id': 1, 'ntfy_topic': 'alice-phone', 'is_active': 1},
         {'id': 2, 'ntfy_topic': 'bob-phone', 'is_active': 0},
     ]
-    monkeypatch.setattr(main_module._state, 'auth', type('FakeAuth', (), {'list_users': staticmethod(lambda: users)})())
+    monkeypatch.setattr(app_state, 'auth', type('FakeAuth', (), {'list_users': staticmethod(lambda: users)})())
     monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': True})
     monkeypatch.setattr(ch, 'effective_email_alert_settings', lambda: {'enabled': False})
     for push_recipients in (['user:1', 'user:2'], ['user:2']):
         monkeypatch.setattr(
-            main_module.database, 'get_setting',
+            app_state.database, 'get_setting',
             lambda key, pr=push_recipients: {'enabled': True, 'offline_delay_minutes': 10, 'push_recipients': pr},
         )
-        main_module._state._camera_health_state['cam-1'] = {
+        app_state._camera_health_state['cam-1'] = {
             'online': False, 'offline_since': time.time() - 600,
             'offline_notified': False, 'recovery_notified': False,
         }
@@ -618,25 +622,25 @@ def test_deliver_push_targets_chosen_users_topics(ch, main_module, monkeypatch, 
     ]
 
 
-def test_deliver_recovery_event_uses_online_title(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_deliver_recovery_event_uses_online_title(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     push_calls, _email_calls = stub_delivery_services
     monkeypatch.setattr(
-        main_module.database, 'get_setting',
+        app_state.database, 'get_setting',
         lambda key: {'enabled': True, 'offline_delay_minutes': 10, 'recipients': []},
     )
     monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': True})
     monkeypatch.setattr(ch, 'effective_email_alert_settings', lambda: {'enabled': False})
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': True, 'offline_since': None, 'offline_notified': True, 'recovery_notified': False,
     }
     ch._deliver_camera_offline_notification('cam-1', 'Front Yard', 'recovery')
     assert push_calls == [
         ('Camera Online: Front Yard', 'Camera Front Yard (cam-1) is back online.'),
     ]
-    assert main_module._state._camera_health_state['cam-1']['recovery_notified'] is True
+    assert app_state._camera_health_state['cam-1']['recovery_notified'] is True
 
 
-def test_deliver_push_failure_logs_warning_but_marks_still(ch, main_module, monkeypatch, stub_logger, stub_delivery_services):
+def test_deliver_push_failure_logs_warning_but_marks_still(ch, app_state, monkeypatch, stub_logger, stub_delivery_services):
     push_calls, _ = stub_delivery_services
     diagnostics, warnings = stub_logger
 
@@ -647,12 +651,12 @@ def test_deliver_push_failure_logs_warning_but_marks_still(ch, main_module, monk
             raise RuntimeError('push service unavailable')
     monkeypatch.setattr(ch, 'PushNotificationService', FailingPush)
     monkeypatch.setattr(
-        main_module.database, 'get_setting',
+        app_state.database, 'get_setting',
         lambda key: {'enabled': True, 'offline_delay_minutes': 10, 'recipients': []},
     )
     monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': True})
     monkeypatch.setattr(ch, 'effective_email_alert_settings', lambda: {'enabled': False})
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': False,
     }
@@ -660,14 +664,14 @@ def test_deliver_push_failure_logs_warning_but_marks_still(ch, main_module, monk
     ch._deliver_camera_offline_notification('cam-1', 'Front Yard', 'offline')
     assert len(warnings) == 1
     assert 'Push notify failed' in warnings[0][0][0]
-    assert main_module._state._camera_health_state['cam-1']['offline_notified'] is True
+    assert app_state._camera_health_state['cam-1']['offline_notified'] is True
 
 
 # ---------------------------------------------------------------------------
 # _check_cameras_health -- iterates cameras_config snapshot
 # ---------------------------------------------------------------------------
 
-def test_check_cameras_health_iterates_config_snapshot(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_check_cameras_health_iterates_config_snapshot(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     captured_iterations: list[str] = []
 
     # Monkey-patch the helpers to capture which camera_ids are processed.
@@ -688,7 +692,7 @@ def test_check_cameras_health_iterates_config_snapshot(ch, main_module, monkeypa
     assert captured_iterations == ['cam-1', 'cam-2']
 
 
-def test_check_cameras_health_skips_cameras_in_backoff_set_offline(ch, main_module, monkeypatch, stub_delivery_services, stub_logger):
+def test_check_cameras_health_skips_cameras_in_backoff_set_offline(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
     """Cameras with retry_after (in detection backoff) are marked offline
     while backoff is in effect."""
     import app.state as _app_state
@@ -696,48 +700,48 @@ def test_check_cameras_health_skips_cameras_in_backoff_set_offline(ch, main_modu
     monkeypatch.setattr(_app_state, 'cameras_config', [{'id': 'cam-1', 'name': 'Cam One'}])
     monkeypatch.setattr(_app_state, 'live_detection_retry_after', {'cam-1': time.time() + 600})
     ch._check_cameras_health()
-    state = main_module._state._camera_health_state['cam-1']
+    state = app_state._camera_health_state['cam-1']
     assert state['online'] is False
     assert state['offline_since'] is not None
 
 
-def test_check_cameras_health_empty_config_no_op(ch, main_module, monkeypatch):
+def test_check_cameras_health_empty_config_no_op(ch, app_state, monkeypatch):
     """No cameras to iterate -- early exit; state dict stays untouched."""
     import app.state as _app_state
     monkeypatch.setattr(_app_state, 'cameras_config', [])
-    initial_state_keys = list(main_module._state._camera_health_state.keys())
+    initial_state_keys = list(app_state._camera_health_state.keys())
     ch._check_cameras_health()
-    assert list(main_module._state._camera_health_state.keys()) == initial_state_keys
+    assert list(app_state._camera_health_state.keys()) == initial_state_keys
 
 
 # ---------------------------------------------------------------------------
 # State isolation: per-camera-id state must NOT leak
 # ---------------------------------------------------------------------------
 
-def test_state_isolation_per_camera_id(ch, main_module):
+def test_state_isolation_per_camera_id(ch, app_state):
     """Mutating camera 'A' must not affect camera 'B' state."""
-    main_module._state._camera_health_state['A'] = {
+    app_state._camera_health_state['A'] = {
         'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': False,
     }
-    main_module._state._camera_health_state['B'] = {
+    app_state._camera_health_state['B'] = {
         'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': False,
     }
     ch._update_camera_health('A', False)
-    assert main_module._state._camera_health_state['A']['online'] is False
-    assert main_module._state._camera_health_state['B']['online'] is True  # unaffected
-    assert main_module._state._camera_health_state['B']['offline_since'] is None
+    assert app_state._camera_health_state['A']['online'] is False
+    assert app_state._camera_health_state['B']['online'] is True  # unaffected
+    assert app_state._camera_health_state['B']['offline_since'] is None
 
 
 # ---------------------------------------------------------------------------
 # Lock discipline under concurrency
 # ---------------------------------------------------------------------------
 
-def test_lock_discipline_concurrent_updates_no_corruption(ch, main_module):
+def test_lock_discipline_concurrent_updates_no_corruption(ch, app_state):
     """8 threads concurrently toggling one camera_id's online flag must
     produce a non-corrupted final state. The threading.Lock around the
     state-dict mutation guarantees no dictionary or key is in flight
     while another thread inspects it."""
-    main_module._state._camera_health_state['race-cam'] = {
+    app_state._camera_health_state['race-cam'] = {
         'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': False,
     }
 
@@ -755,17 +759,17 @@ def test_lock_discipline_concurrent_updates_no_corruption(ch, main_module):
         for f in futures:
             f.result()
     assert errors == [], f'lock discipline broke: {errors}'
-    state = main_module._state._camera_health_state['race-cam']
+    state = app_state._camera_health_state['race-cam']
     # Final online flag must be a real bool (never mid-write garbage).
     assert isinstance(state['online'], bool)
     # offline_since is either None (when last transition was online) or a float >= 0.
     assert state['offline_since'] is None or isinstance(state['offline_since'], (int, float))
 
 
-def test_lock_discipline_concurrent_mark_no_key_error(ch, main_module):
+def test_lock_discipline_concurrent_mark_no_key_error(ch, app_state):
     """8 threads concurrently calling `_mark_*_notified` for an existing
     state should not raise a KeyError mid-transit."""
-    main_module._state._camera_health_state['mark-cam'] = {
+    app_state._camera_health_state['mark-cam'] = {
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': True,
     }
@@ -785,7 +789,7 @@ def test_lock_discipline_concurrent_mark_no_key_error(ch, main_module):
     for t in threads:
         t.join()
     assert errors == [], f'lock discipline broke: {errors}'
-    state = main_module._state._camera_health_state['mark-cam']
+    state = app_state._camera_health_state['mark-cam']
     assert state['offline_notified'] is True
     assert state['recovery_notified'] is True
 
@@ -794,24 +798,24 @@ def test_lock_discipline_concurrent_mark_no_key_error(ch, main_module):
 # Property-style sanity tests (captures the high-level invariants)
 # ---------------------------------------------------------------------------
 
-def test_state_machine_invariant_offline_to_offline_does_not_change_offline_since(ch, main_module):
+def test_state_machine_invariant_offline_to_offline_does_not_change_offline_since(ch, app_state):
     """Idempotent offline update must NOT increment / reset offline_since."""
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': False, 'offline_since': 1000.0,
         'offline_notified': True, 'recovery_notified': False,
     }
-    initial_offline_since = main_module._state._camera_health_state['cam-1']['offline_since']
+    initial_offline_since = app_state._camera_health_state['cam-1']['offline_since']
     ch._update_camera_health('cam-1', False)
-    assert main_module._state._camera_health_state['cam-1']['offline_since'] == initial_offline_since
+    assert app_state._camera_health_state['cam-1']['offline_since'] == initial_offline_since
 
 
-def test_state_machine_recovers_only_after_offline(ch, main_module):
+def test_state_machine_recovers_only_after_offline(ch, app_state):
     """A camera that's already online must NOT trigger a recovery state change."""
-    main_module._state._camera_health_state['cam-1'] = {
+    app_state._camera_health_state['cam-1'] = {
         'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': True,  # prior false recovery
     }
     ch._update_camera_health('cam-1', True)
-    state = main_module._state._camera_health_state['cam-1']
+    state = app_state._camera_health_state['cam-1']
     assert state['online'] is True
     # No transition -> recovery_notified stays as before (no spurious changes).
     assert state['recovery_notified'] is True

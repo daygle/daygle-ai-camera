@@ -702,20 +702,20 @@ def test_recordings_timeline_returns_camera_day_segments(tmp_path, monkeypatch):
         ended_at = f'{target_day}T08:15:12+00:00'
         _login(admin)
 
-        import app.main as main_module
+        import app.state as app_state
 
         file_path = tmp_path / 'data' / 'recordings' / 'timeline-test.mp4'
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_bytes(b'not-a-real-video')
 
-        event_id = add_event(main_module.database,
+        event_id = add_event(app_state.database,
             created_at=started_at,
             source='camera',
             snapshot_path=None,
             detections=[{'label': 'person', 'confidence': 0.99, 'box': {'x': 0.1, 'y': 0.2, 'width': 0.3, 'height': 0.4}}],
             metadata={'camera_id': 'camera-1', 'camera_name': 'Primary Camera'},
         )
-        recording_id = main_module.database.add_recording(
+        recording_id = app_state.database.add_recording(
             event_id=event_id,
             camera_id='camera-1',
             started_at=started_at,
@@ -731,14 +731,14 @@ def test_recordings_timeline_returns_camera_day_segments(tmp_path, monkeypatch):
 
         motion_started_at = f'{target_day}T08:30:00+00:00'
         motion_ended_at = f'{target_day}T08:30:10+00:00'
-        motion_event_id = add_event(main_module.database,
+        motion_event_id = add_event(app_state.database,
             created_at=motion_started_at,
             source='camera',
             snapshot_path=None,
             detections=[{'label': 'person', 'confidence': 0.88, 'box': {'x': 0.15, 'y': 0.25, 'width': 0.2, 'height': 0.25}}],
             metadata={'camera_id': 'camera-1', 'camera_name': 'Primary Camera'},
         )
-        motion_recording_id = main_module.database.add_recording(
+        motion_recording_id = app_state.database.add_recording(
             event_id=motion_event_id,
             camera_id='camera-1',
             started_at=motion_started_at,

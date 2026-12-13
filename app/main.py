@@ -4,7 +4,7 @@ import logging
 import logging.handlers
 import subprocess  # noqa: F401 -- tests monkeypatch via main.subprocess
 import threading  # noqa: F401 -- tests monkeypatch via main.threading.Thread
-import app.state as _state
+import app.state as state
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.alerts import AlertEngine
-from app.auth import AuthService, utc_now  # noqa: F401 -- utc_now used as main.utc_now() in tests
+from app.auth import AuthService
 from app.database import EventDatabase
 from app.detector import create_detector
 from app.email_alerts import EmailAlertService  # noqa: F401 -- tests monkeypatch via main.EmailAlertService
@@ -113,13 +113,11 @@ def _suppress_uvicorn_request_noise() -> None:
 _configure_file_logging()
 _suppress_uvicorn_request_noise()
 config = load_settings()
-_state.config = config
+state.config = config
 auth_config = config.get('auth', {})
-_state.auth_config = auth_config
+state.auth_config = auth_config
 
 # Singletons are None until _startup() runs (called from lifespan or test bootstrap).
-database: Any = None
-storage: Any = None
 recording_service: Any = None
 auth: Any = None
 alerts: Any = None
@@ -134,11 +132,11 @@ def _startup() -> None:
     test monkeypatches applied after the first call are preserved when the
     lifespan also calls this.
     """
-    global database, storage, recording_service, auth, alerts
-    if _state.database is not None:
+    global recording_service, auth, alerts
+    if state.database is not None:
         return
     database = EventDatabase(config['storage']['database'])
-    _state.database = database
+    state.database = database
     persisted_tunnel = database.get_setting('cloudflare_tunnel')
     tunnel_store = CloudflareTunnelSecretStore(config['storage']['database'])
     tunnel_settings = resolve_cloudflare_tunnel_settings(
@@ -146,17 +144,17 @@ def _startup() -> None:
         persisted_tunnel,
         persisted_token=tunnel_store.read(),
     )
-    _state.cloudflare_tunnel_manager = CloudflareTunnelManager(tunnel_settings)
-    _state.camera_config = {}
-    _state.cameras_config = []
-    _state.camera_instances = {}
-    _state.camera = None
+    state.cloudflare_tunnel_manager = CloudflareTunnelManager(tunnel_settings)
+    state.camera_config = {}
+    state.cameras_config = []
+    state.camera_instances = {}
+    state.camera = None
     storage = Storage({**config, 'storage': effective_storage_config()})
-    _state.storage = storage
+    state.storage = storage
     recording_service = RecordingService({**config, 'storage': effective_storage_config(), 'recording': effective_recording_config()})
-    _state.recording_service = recording_service
+    state.recording_service = recording_service
     auth = AuthService(config['storage']['database'], effective_auth_config())
-    _state.auth = auth
+    state.auth = auth
     # Publish camera configuration and instances before constructing the
     # detector. INT8 quantization runs during detector construction, so this
     # ordering lets its camera-aware calibration sample real frames on the
@@ -170,26 +168,26 @@ def _startup() -> None:
     except Exception as exc:  # noqa: BLE001 - never block start-up on a profile migration
         _logger.warning('Camera profile migration failed: %s', exc)
     cameras_config = effective_cameras_config()
-    _state.cameras_config = cameras_config
+    state.cameras_config = cameras_config
     camera_config = cameras_config[0] if cameras_config else {}
-    _state.camera_config = camera_config
+    state.camera_config = camera_config
     camera_instances = create_camera_instances(cameras_config)
-    _state.camera_instances = camera_instances
-    _state.camera = camera_instances[camera_config['id']] if camera_config else None
-    _state.detector = create_detector(effective_ai_config())
-    _state.last_detector_error = getattr(_state.detector, 'unavailable_reason', None)
+    state.camera_instances = camera_instances
+    state.camera = camera_instances[camera_config['id']] if camera_config else None
+    state.detector = create_detector(effective_ai_config())
+    state.last_detector_error = getattr(state.detector, 'unavailable_reason', None)
     from app.detector import create_face_detector
-    _state.face_detector = create_face_detector(effective_ai_config())
-    _state.last_face_detector_error = getattr(_state.face_detector, 'unavailable_reason', None) if _state.face_detector else None
+    state.face_detector = create_face_detector(effective_ai_config())
+    state.last_face_detector_error = getattr(state.face_detector, 'unavailable_reason', None) if state.face_detector else None
     alerts = AlertEngine([])
-    _state.alerts = alerts
-    _state.recording_service.diagnostic_callback = log_camera_diagnostic
+    state.alerts = alerts
+    state.recording_service.diagnostic_callback = log_camera_diagnostic
 
 
 @asynccontextmanager
 async def app_lifespan(_app: FastAPI):
     _startup()
-    removed = _state.database.cleanup_incomplete_recordings()
+    removed = state.database.cleanup_incomplete_recordings()
     if removed:
         _logger.info(f'Cleaned up {len(removed)} incomplete recording(s) from previous session')
     # Reclaim what a crashed session left behind: render/transcode intermediates
@@ -199,8 +197,8 @@ async def app_lifespan(_app: FastAPI):
     try:
         from app.recording_files import sweep_orphaned_recording_artifacts
         swept = sweep_orphaned_recording_artifacts(
-            _state.recording_service.recordings_dir,
-            referenced_paths=_state.database.recording_file_paths(),
+            state.recording_service.recordings_dir,
+            referenced_paths=state.database.recording_file_paths(),
         )
         if swept['files_deleted'] or swept['staging_dirs']:
             _logger.info(
@@ -237,12 +235,12 @@ async def app_lifespan(_app: FastAPI):
             _logger.warning('Periodic false-positive purge failed', exc_info=True)
         # Expired sessions, old login attempts, camera-log rows and the
         # face-recognition retention purges. Each step is best effort.
-        if _state.auth is not None:
-            _state.auth.cleanup_expired_sessions()
+        if state.auth is not None:
+            state.auth.cleanup_expired_sessions()
 
-    _state.database.start_maintenance(callback=_run_periodic_retention)
+    state.database.start_maintenance(callback=_run_periodic_retention)
     apply_sound_settings()
-    tunnel_manager = _state.cloudflare_tunnel_manager
+    tunnel_manager = state.cloudflare_tunnel_manager
     if tunnel_manager is not None and tunnel_manager.autostart:
         try:
             tunnel_manager.start()
@@ -256,16 +254,16 @@ async def app_lifespan(_app: FastAPI):
         stop_live_alert_monitor()
         stop_profile_monitor()
         stop_sound_monitor()
-        _state.recording_service.stop_prebuffer_workers()
-        _state.recording_service.stop_all_continuous_recordings()
+        state.recording_service.stop_prebuffer_workers()
+        state.recording_service.stop_all_continuous_recordings()
         # All pool submitters are stopped. Shut bounded pools before database
         # teardown, allowing active deliveries a brief completion window and
         # abandoning any excess queue safely.
         shutdown_pools(timeout=POSTPROCESS_SHUTDOWN_TIMEOUT_SECONDS)
-        if _state.database is not None:
-            _state.database.stop_maintenance()
-        if _state.cloudflare_tunnel_manager is not None:
-            _state.cloudflare_tunnel_manager.stop()
+        if state.database is not None:
+            state.database.stop_maintenance()
+        if state.cloudflare_tunnel_manager is not None:
+            state.cloudflare_tunnel_manager.stop()
 
 
 app = FastAPI(title='Daygle AI Camera', lifespan=app_lifespan)
