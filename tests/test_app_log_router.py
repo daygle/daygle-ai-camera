@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -17,9 +18,7 @@ def _request() -> SimpleNamespace:
 
 def _expected_since_until(date_from, date_to, tz_offset_minutes):
     start, end = local_day_bounds_to_utc(date_from, date_to, tz_offset_minutes)
-    # journalctl gets absolute ``@<epoch>`` bounds; ``--until`` steps back one
-    # second to stay half-open against the exclusive next-day boundary.
-    return ['--since', f'@{int(start.timestamp())}', '--until', f'@{int(end.timestamp()) - 1}']
+    return ['--since', f'@{int(start.timestamp())}', '--until', f'@{int(end.timestamp()) - 1}.999999']
 
 
 def test_application_log_passes_date_range_to_journalctl() -> None:
@@ -69,6 +68,19 @@ def test_application_log_resolves_dates_in_viewer_timezone() -> None:
     # The viewer's local days map to earlier UTC instants than the UTC-day case.
     assert command[-4:] == _expected_since_until('2026-01-10', '2026-01-12', -600)
     assert command[-4:] != _expected_since_until('2026-01-10', '2026-01-12', None)
+
+
+def test_application_log_resolves_dst_transition_day() -> None:
+    with patch.dict(get_app_log.__globals__, {'require_admin': MagicMock()}), \
+         patch('app.api.app_log_router.subprocess.run', return_value=SimpleNamespace(stdout='')) as run:
+        get_app_log(
+            _request(), lines=200, date_from='2026-03-08', date_to='2026-03-08',
+            tz_offset_minutes=300, tz_end_offset_minutes=240,
+        )
+
+    start = int(datetime(2026, 3, 8, 5, tzinfo=UTC).timestamp())
+    end = int(datetime(2026, 3, 9, 4, tzinfo=UTC).timestamp())
+    assert run.call_args.args[0][-4:] == ['--since', f'@{start}', '--until', f'@{end - 1}.999999']
 
 
 @pytest.mark.parametrize('field, value', [

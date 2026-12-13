@@ -74,6 +74,7 @@ function requireElements(ids) {
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for later scripts
 function startPageInterval(fn, intervalMs) {
   if (typeof fn !== 'function' || !(intervalMs > 0)) return null;
+  if (_dayglePagePollers.has(fn)) return _dayglePagePollers.get(fn);
   _dayglePagePollers.set(fn, setInterval(() => _runDayglePagePoller(fn), intervalMs));
   if (!_daygleVisibilityBound) {
     _daygleVisibilityBound = true;
@@ -96,7 +97,6 @@ function stopPageInterval(fn) {
   if (handle === undefined) return false;
   clearInterval(handle);
   _dayglePagePollers.delete(fn);
-  _dayglePollerBusy.delete(fn);
   return true;
 }
 
@@ -1621,16 +1621,13 @@ function normalizeEmailList(value) {
   return source.map((recipient) => String(recipient).trim()).filter(Boolean);
 }
 
-// Normalise a push-recipient list (``user:<id>`` references picked on the
-// Alerts page). Mirror of app.utils.normalize_push_recipients: trimmed,
-// non-empty, de-duplicated. Every behaviour-rule normaliser below must carry
-// this field through, because the Zones save re-sends the whole zone: an
-// omitted key reaches the backend as null, which normalises to [] and clears
-// the recipients the operator picked on Alerts.
+// Preserve user references chosen on Alerts when Zones re-sends the whole rule.
 function normalizePushRecipients(value) {
-  return Array.isArray(value)
-    ? [...new Set(value.map((entry) => String(entry).trim()).filter(Boolean))]
-    : [];
+  const refs = normalizeEmailList(value).flatMap((entry) => {
+    const match = USER_RECIPIENT_RE.exec(entry);
+    return match ? [`user:${BigInt(match[1])}`] : [];
+  });
+  return [...new Set(refs)];
 }
 
 // ─── Recipient picker (Alerts page, Settings > camera offline) ─────────────

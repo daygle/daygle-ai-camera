@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 from datetime import date, datetime, UTC
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -240,6 +241,9 @@ def get_app_log(
         None, ge=-840, le=840,
         description="Browser Date.getTimezoneOffset(); resolves date_from/date_to in the viewer's local day. Omit for UTC days.",
     ),
+    tz_end_offset_minutes: Annotated[int | None, Query(
+        ge=-840, le=840, description="Browser timezone offset at midnight after date_to.",
+    )] = None,
 ):
     require_admin(request)
     parsed_from, parsed_to = _log_date_range(date_from, date_to)
@@ -250,6 +254,7 @@ def get_app_log(
         parsed_from.isoformat() if parsed_from else None,
         parsed_to.isoformat() if parsed_to else None,
         tz_offset_minutes,
+        end_offset_minutes=tz_end_offset_minutes,
     )
     # Keep user-controlled pagination out of the subprocess argument list.
     # The query parameter is applied to the parsed entries below instead.
@@ -264,8 +269,8 @@ def get_app_log(
         cmd += ['--since', f'@{int(start.timestamp())}']
     if end:
         # ``end`` is the exclusive next-day boundary; journalctl ``--until`` is
-        # inclusive, so step back one second to keep the window half-open.
-        cmd += ['--until', f'@{int(end.timestamp()) - 1}']
+        # inclusive at microsecond precision.
+        cmd += ['--until', f'@{int(end.timestamp()) - 1}.999999']
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
         entries: list[dict] = []

@@ -224,10 +224,17 @@ async function loadEntries() {
   }
   const params = new URLSearchParams({ lines: 200 });
   if (level) params.set('level', level);
-  if (dateFrom) params.set('date_from', dateFrom);
-  if (dateTo) params.set('date_to', dateTo);
-  // Resolve the date filter against the viewer's local day (matches /timeline).
-  if (dateFrom || dateTo) params.set('tz_offset_minutes', String(new Date().getTimezoneOffset()));
+  if (dateFrom) {
+    params.set('date_from', dateFrom);
+    const start = new Date(dateFrom + 'T00:00:00');
+    params.set('tz_offset_minutes', String(start.getTimezoneOffset()));
+  }
+  if (dateTo) {
+    params.set('date_to', dateTo);
+    const end = new Date(dateTo + 'T00:00:00');
+    end.setDate(end.getDate() + 1);
+    params.set('tz_end_offset_minutes', String(end.getTimezoneOffset()));
+  }
   loadEntriesSeq += 1;
   const seq = loadEntriesSeq;
   try {

@@ -269,7 +269,7 @@ def recordings_timeline(
         # A hand-edited or restored database can carry a non-numeric value
         # here; one bad setting must not turn the whole timeline into a 500.
         pre_event_seconds = max(0, int(rec_config.get('pre_event_seconds', 5)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         pre_event_seconds = 5
     return {
         'camera': selected_camera,

@@ -23,13 +23,11 @@ No FastAPI imports, so it is unit-testable.
 from __future__ import annotations
 
 import collections
-import contextlib
 import json
 import logging
 import os
 import re
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -521,7 +519,12 @@ class OllamaManager:
         env_args = []
         if target and target.get('sha256') and target['version'] != PINNED_VERSION:
             env_args = ['env', f'DAYGLE_OLLAMA_VERSION={target["version"]}', f'DAYGLE_OLLAMA_SHA256={target["sha256"]}']
-        command = self._privileged([*env_args, 'bash', str(self.install_script)])
+        # Run the timeout with the installer's privileges so it can stop the
+        # whole process group even when Daygle launches the installer via sudo.
+        command = self._privileged([
+            *env_args, 'timeout', '--signal=KILL', str(INSTALL_TIMEOUT_SECONDS),
+            'bash', str(self.install_script),
+        ])
         logger.info('Installing Ollama: %s', ' '.join(command))
         ok = False
         error = None
@@ -529,47 +532,18 @@ class OllamaManager:
             process = self._popen(
                 command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 text=True, bufsize=1, cwd=str(BASE_DIR),
-                # Own session/process group, so the timeout watchdog below can
-                # stop the script's children too (see ``_kill_at_deadline``).
-                start_new_session=True,
             )
-            deadline = time.monotonic() + INSTALL_TIMEOUT_SECONDS
-
-            # The deadline cannot be enforced from the read loop: a hung script
-            # that prints nothing blocks the next read indefinitely, so the
-            # install (and the "running" state the page polls) would never
-            # end. A watchdog kills the child once the deadline passes, even
-            # while it is silent.
-            def _kill_at_deadline() -> None:
-                # Kill the whole process group: killing only bash leaves the
-                # downloader it started (curl, sudo) holding the stdout pipe
-                # open, so the read loop below would stay blocked anyway.
-                with contextlib.suppress(OSError, AttributeError):
-                    if hasattr(os, 'killpg'):
-                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-                    else:
-                        process.kill()
-
-            watchdog = threading.Timer(INSTALL_TIMEOUT_SECONDS, _kill_at_deadline)
-            watchdog.daemon = True
-            watchdog.start()
-            try:
+            with process.stdout:
                 for line in process.stdout:
                     line = line.rstrip()
                     if line:
                         with self._lock:
                             self._install_log.append(line)
                         logger.info('ollama install: %s', line)
-            finally:
-                watchdog.cancel()
-            try:
-                returncode = process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                returncode = -1
-                error = 'The install script did not stop after the timeout.'
-            if error is None and time.monotonic() > deadline:
+            returncode = process.wait()
+            if returncode in (124, 137, -9):
                 error = f'Install timed out after {INSTALL_TIMEOUT_SECONDS // 60} minutes.'
-            elif error is None:
+            else:
                 ok = returncode == 0
                 if not ok:
                     error = self._install_failure_message(returncode)

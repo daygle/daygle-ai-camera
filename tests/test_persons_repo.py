@@ -156,6 +156,17 @@ def test_purge_face_identities_strips_old_events_only(tmp_path):
     assert 'face_identities' in _event_metadata(db, recent_id)
 
 
+def test_purge_face_identities_handles_legacy_nonfinite_metadata(tmp_path):
+    db = _db(tmp_path)
+    event_id = add_event(
+        db, created_at='2020-01-01T00:00:00+00:00', source='rtsp', snapshot_path=None,
+        detections=[], metadata={'face_identities': {'unknown': 1}, 'score': float('nan')},
+    )
+
+    assert db.purge_face_identities(older_than='2021-01-01T00:00:00+00:00') == 1
+    assert set(_event_metadata(db, event_id)) == {'score'}
+
+
 def test_purge_face_identities_noop_without_matches(tmp_path):
     db = _db(tmp_path)
     add_event(db,

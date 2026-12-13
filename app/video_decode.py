@@ -58,10 +58,7 @@ def _run(command: list[str], timeout: float = 5.0) -> str | None:
 def probe_gpu_decode(*, refresh: bool = False) -> dict[str, bool]:
     """``{'ffmpeg_cuda': ..., 'nvidia_gpu': ...}``, cached for a few minutes."""
     with _lock:
-        # ``_probe['at']`` is checked first on purpose: it is 0.0 until the
-        # first probe, and ``time.monotonic()`` can be below the TTL on a host
-        # that recently booted, which would otherwise return the empty result.
-        if not refresh and _probe['at'] and time.monotonic() - float(_probe['at']) < _PROBE_TTL_SECONDS:
+        if not refresh and time.monotonic() - float(_probe['at']) < _PROBE_TTL_SECONDS and _probe['at']:
             return {'ffmpeg_cuda': bool(_probe['ffmpeg_cuda']), 'nvidia_gpu': bool(_probe['nvidia_gpu'])}
     ffmpeg = shutil.which('ffmpeg')
     hwaccels = _run([ffmpeg, '-hide_banner', '-hwaccels']) if ffmpeg else None

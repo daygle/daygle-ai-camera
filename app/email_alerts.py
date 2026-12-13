@@ -125,8 +125,8 @@ class EmailAlertService:
         invalid_recipients = [recipient for recipient in recipients if not _is_header_safe_address(recipient)]
         if invalid_recipients:
             logger.warning(
-                'Skipping %d email recipient(s) with an invalid address for event %s: %s',
-                len(invalid_recipients), event_id, ', '.join(repr(recipient) for recipient in invalid_recipients),
+                'Skipping %d email recipient(s) with an invalid address for event %s',
+                len(invalid_recipients), event_id,
             )
             recipients = [recipient for recipient in recipients if _is_header_safe_address(recipient)]
             if not recipients:
@@ -589,7 +589,7 @@ class EmailAlertService:
             # diagnostic for the per-recipient error capture.
             cm.__exit__(None, None, None)
             raise EmailAlertError(f'SMTP disconnect during retry: {disconnect_exc}') from disconnect_exc
-        except (smtplib.SMTPException, OSError) as exc:
+        except (smtplib.SMTPException, OSError, MessageError) as exc:
             # Other network-layer failure on the new session --
             # ``SMTPRecipientsRefused`` (recipient blocked but the
             # underlying connection stays alive and reusable for the

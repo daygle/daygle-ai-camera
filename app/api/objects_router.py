@@ -102,7 +102,7 @@ def update_object_settings(request: Request, db=Depends(get_database), payload: 
     for label, raw_minutes in raw_still.items():
         try:
             minutes = float(raw_minutes)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(
                 status_code=400,
                 detail=f"still_alerts['{label}'] must be a number of minutes (>= 1) or 0 to disable.",

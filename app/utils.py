@@ -90,6 +90,8 @@ def local_day_bounds_to_utc(
     day_from: str | None,
     day_to: str | None,
     tz_offset_minutes: int | None,
+    *,
+    end_offset_minutes: int | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Convert an inclusive ``[day_from, day_to]`` range of *calendar days* -- as
     the user sees them in their browser timezone -- into a half-open
@@ -101,6 +103,8 @@ def local_day_bounds_to_utc(
     UTC+10 is ``-600`` and UTC-5 is ``+300``. ``None`` keeps the legacy UTC-day
     boundary. This mirrors the ``/api/recordings/timeline`` endpoint so every
     day-window filter in the app agrees on where a day starts and ends.
+    When a range spans a clock change, pass the next midnight's offset as
+    ``end_offset_minutes`` to resolve the end independently.
     """
     tz = UTC if tz_offset_minutes is None else timezone(timedelta(minutes=-tz_offset_minutes))
     start: datetime | None = None
@@ -110,7 +114,8 @@ def local_day_bounds_to_utc(
         start = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(UTC)
     if day_to:
         d = date.fromisoformat(day_to) + timedelta(days=1)
-        end = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(UTC)
+        end_tz = tz if end_offset_minutes is None else timezone(timedelta(minutes=-end_offset_minutes))
+        end = datetime(d.year, d.month, d.day, tzinfo=end_tz).astimezone(UTC)
     return start, end
 
 

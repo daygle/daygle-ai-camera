@@ -343,9 +343,9 @@ def _normalize_still_alert_minutes(value: Any) -> int | None:
     """Coerce a raw still-alert threshold to whole minutes, or ``None`` if off."""
     try:
         minutes = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    if not minutes or minutes < _STILL_ALERT_MIN_MINUTES:
+    if not math.isfinite(minutes) or minutes < _STILL_ALERT_MIN_MINUTES:
         return None
     minutes = int(round(minutes))
     return max(_STILL_ALERT_MIN_MINUTES, min(_STILL_ALERT_MAX_MINUTES, minutes))

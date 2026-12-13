@@ -3,6 +3,7 @@ app/api/ollama_router.py)."""
 from __future__ import annotations
 
 import io
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -169,7 +170,26 @@ def test_install_runs_script_and_reports_failure(tmp_path, monkeypatch):
     assert install['error'] == 'checksum mismatch for x; nothing was installed.'
     assert install['log'][0] == '>>> Downloading'
     # Not root: the script goes through non-interactive sudo, with no arguments.
-    assert FakePopen.calls == [['sudo', '-n', 'bash', str(tmp_path / 'install_ollama.sh')]]
+    assert FakePopen.calls == [[
+        'sudo', '-n', 'timeout', '--signal=KILL', str(om.INSTALL_TIMEOUT_SECONDS),
+        'bash', str(tmp_path / 'install_ollama.sh'),
+    ]]
+
+
+@pytest.mark.skipif(not shutil.which('timeout'), reason='requires the system timeout command')
+@pytest.mark.parametrize('script', ['sleep 30 & wait', 'exec > /dev/null 2>&1; sleep 30'])
+def test_install_timeout_stops_silent_processes(tmp_path, monkeypatch, script):
+    _mock_systemd(monkeypatch)
+    monkeypatch.setattr(om, 'INSTALL_TIMEOUT_SECONDS', 1)
+    manager = _manager(tmp_path)
+    manager.install_script.write_text(f'#!/bin/bash\n{script}\n', encoding='utf-8')
+
+    manager.start_install()
+    _wait(lambda: not manager.status()['install']['running'])
+
+    install = manager.status()['install']
+    assert install['ok'] is False
+    assert 'Install timed out' in install['error']
 
 
 def test_service_action_validates_and_runs_systemctl(tmp_path, monkeypatch):
@@ -368,6 +388,7 @@ def test_newer_release_is_offered_and_installed_with_its_checksum(tmp_path, monk
     manager.start_install()
     _wait(lambda: not manager.status()['install']['running'])
     assert FakePopen.calls == [['env', 'DAYGLE_OLLAMA_VERSION=0.41.0', f'DAYGLE_OLLAMA_SHA256={"ab" * 32}',
+                                'timeout', '--signal=KILL', str(om.INSTALL_TIMEOUT_SECONDS),
                                 'bash', str(tmp_path / 'install_ollama.sh')]]
 
 
