@@ -42,6 +42,31 @@ def test_recording_probe_and_conversion_restrict_nested_resources(tmp_path, monk
         assert command[command.index('-use_absolute_path') + 1] == '0'
 
 
+def test_mp4_has_video_stream_reprobes_path_when_ffprobe_appears_later(tmp_path, monkeypatch):
+    """A late ffprobe install must be used, not the import-time cache.
+
+    ``_FFPROBE`` is None when the module is imported without ffmpeg on PATH
+    (a fresh install). If ffmpeg is then installed from Settings >
+    Dependencies, the stream check must pick it up: before the fix it fell
+    back to "any non-empty file has video" for the rest of the process.
+    """
+    clip = tmp_path / 'clip.mp4'
+    clip.write_bytes(b'video')
+    calls = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout='h264', stderr='')
+
+    monkeypatch.setattr(mu, '_FFPROBE', None)
+    monkeypatch.setattr(mu.shutil, 'which', lambda name: '/usr/bin/ffprobe' if name == 'ffprobe' else None)
+    monkeypatch.setattr(mu.subprocess, 'run', run)
+
+    assert mu.mp4_has_video_stream(clip) is True
+    assert calls, 'the late-installed ffprobe was not probed'
+    assert calls[0][0] == '/usr/bin/ffprobe'
+
+
 def test_recording_input_formats_do_not_apply_mov_options_to_other_containers():
     for filename, demuxer in [('clip.mkv', 'matroska'), ('clip.webm', 'matroska'), ('clip.avi', 'avi')]:
         options = mu._recording_input_options(Path(filename))

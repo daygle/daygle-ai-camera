@@ -10,25 +10,14 @@ Routes:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth_gates import require_admin
 from app.deps import get_database
-from app.request_helpers import SQLITE_MAX_INT, parse_log_date, write_audit_log
+from app.request_helpers import SQLITE_MAX_INT, validate_log_date_range, write_audit_log
 from app.utils import local_day_bounds_to_utc
 
 router = APIRouter()
-
-
-def _validate_date_range(date_from: str | None, date_to: str | None) -> tuple[str | None, str | None]:
-    parsed_from = parse_log_date(date_from, 'date_from')
-    parsed_to = parse_log_date(date_to, 'date_to')
-    if parsed_from and parsed_to and parsed_from > parsed_to:
-        raise HTTPException(status_code=400, detail='date_from must not be after date_to.')
-    return (
-        parsed_from.isoformat() if parsed_from else None,
-        parsed_to.isoformat() if parsed_to else None,
-    )
 
 
 @router.get('/api/ai-log')
@@ -49,7 +38,7 @@ def list_ai_log(
     db=Depends(get_database),
 ):
     require_admin(request)
-    date_from, date_to = _validate_date_range(date_from, date_to)
+    date_from, date_to = validate_log_date_range(date_from, date_to)
     # Resolve the requested calendar days in the viewer's timezone so the
     # window matches what they selected (mirrors /api/camera-log).
     start, end = local_day_bounds_to_utc(date_from, date_to, tz_offset_minutes)
