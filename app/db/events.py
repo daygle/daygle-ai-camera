@@ -15,9 +15,8 @@ from app.db.library_filters import (
 )
 from app.db.false_positives import event_false_positive_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
+from app.db.batching import batched as _batched
 from app.utils import _normalize_iso_to_utc, parse_json_object
-
-_SQLITE_BATCH_SIZE = 400
 
 
 def _motion_fraction(detection: dict[str, Any]) -> float | None:
@@ -41,10 +40,6 @@ _EVENT_RECORDING_LINKS = """
         WHERE ah.event_id = e.id AND ah.recording_id = r.id
     )
 """
-
-
-def _batched(values: list[int]) -> list[list[int]]:
-    return [values[index:index + _SQLITE_BATCH_SIZE] for index in range(0, len(values), _SQLITE_BATCH_SIZE)]
 
 
 class EventsMixin:

@@ -6,13 +6,12 @@ import sqlite3
 from datetime import datetime, timedelta, UTC
 from typing import Any
 
+from app.db.batching import batched as _batched
 from app.db.false_positives import recording_false_positive_filter, recording_false_positive_status
 from app.db.library_filters import recording_face_condition, recording_query_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
 from app.media_utils import recording_playback_sidecar_path, safe_storage_path
 from app.utils import _normalize_iso_to_utc, parse_json_object
-
-_SQLITE_BATCH_SIZE = 400
 
 
 def _recording_false_positive(recording: dict[str, Any]) -> dict[str, Any] | None:
@@ -23,10 +22,6 @@ def _recording_false_positive(recording: dict[str, Any]) -> dict[str, Any] | Non
     if primary and all(event.get('id') != primary.get('id') for event in events):
         events.append({**primary, 'detections': recording.get('detections') or []})
     return recording_false_positive_status(events)
-
-
-def _batched(values: list[int]) -> list[list[int]]:
-    return [values[index:index + _SQLITE_BATCH_SIZE] for index in range(0, len(values), _SQLITE_BATCH_SIZE)]
 
 
 class RecordingsMixin:
