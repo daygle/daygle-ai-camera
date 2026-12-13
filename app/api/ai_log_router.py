@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.auth_gates import require_admin
 from app.deps import get_database
-from app.request_helpers import parse_log_date, write_audit_log
+from app.request_helpers import SQLITE_MAX_INT, parse_log_date, write_audit_log
 from app.utils import local_day_bounds_to_utc
 
 router = APIRouter()
@@ -35,7 +35,7 @@ def _validate_date_range(date_from: str | None, date_to: str | None) -> tuple[st
 def list_ai_log(
     request: Request,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=SQLITE_MAX_INT),
     camera_id: str | None = None,
     event_type: str | None = None,
     severity: str | None = None,

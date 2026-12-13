@@ -22,7 +22,7 @@ from app.config_facades import (
 )
 from app.deps import get_auth_enabled, get_database, get_detector
 from app.detector import DetectorUnavailableError
-from app.request_helpers import write_audit_log, _read_uploaded_image
+from app.request_helpers import SQLITE_MAX_INT, write_audit_log, _read_uploaded_image
 from app.utils import _parse_iso_datetime
 from app.alert_dispatch import compute_minimum_rule_confidence
 from app.profile_presets import list_presets
@@ -64,7 +64,7 @@ def _redact_alerts_block(alerts: dict) -> dict:
 def list_audit_log(
     request: Request,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=SQLITE_MAX_INT),
     action: str | None = None,
     username: str | None = None,
     resource: str | None = None,

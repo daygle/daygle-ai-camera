@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from app import alert_outbox
 from app.auth_gates import require_admin
 from app.deps import get_database
-from app.request_helpers import write_audit_log
+from app.request_helpers import DbRowId, write_audit_log
 
 router = APIRouter()
 
@@ -29,7 +29,7 @@ def list_alert_outbox(request: Request):
 
 
 @router.post('/api/alerts/outbox/{row_id}/retry')
-async def retry_alert_outbox_entry(request: Request, row_id: int, db=Depends(get_database)):
+async def retry_alert_outbox_entry(request: Request, row_id: DbRowId, db=Depends(get_database)):
     require_admin(request)
     # A delivery attempt can take a couple of seconds when the server is still
     # down, so keep it off the event loop.

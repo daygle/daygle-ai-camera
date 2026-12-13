@@ -297,7 +297,11 @@ class SlidingWindowRateLimiter:
         self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = {}
         self._global_evict_interval = max(0.0, float(global_evict_interval))
-        self._last_global_evict = 0.0
+        # Same reason as ``IPRateLimiter``: ``time.monotonic()`` has an
+        # arbitrary epoch, so start below every possible reading to sweep on
+        # the first call. ``0.0`` skipped the sweep for the first interval on
+        # a freshly booted host (uptime < interval).
+        self._last_global_evict = -math.inf
 
     def is_rate_limited(self, key: str) -> bool:
         with self._lock:

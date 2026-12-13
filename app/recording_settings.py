@@ -220,11 +220,18 @@ def normalize_camera_detection_profiles(
         if profile_source is None and not has_profiles:
             profile_source = legacy_values
         profile_source = {**legacy_values, **(profile_source or {})}
-        profiles[mode] = {
-            key: _normalize_profile_motion_value(key, profile_source.get(key))
-            for key in CAMERA_MOTION_PROFILE_FIELDS
-            if profile_source.get(key) is not None and _normalize_profile_motion_value(key, profile_source.get(key)) is not None
-        }
+        # Normalise each field once: the old comprehension ran the (clamping)
+        # normaliser twice per field - once to test it and once to store it -
+        # on every settings read of every camera.
+        normalized_profile: dict[str, Any] = {}
+        for key in CAMERA_MOTION_PROFILE_FIELDS:
+            raw_value = profile_source.get(key)
+            if raw_value is None:
+                continue
+            normalized_value = _normalize_profile_motion_value(key, raw_value)
+            if normalized_value is not None:
+                normalized_profile[key] = normalized_value
+        profiles[mode] = normalized_profile
     result = {
         'active': active,
         'source': automation_source,

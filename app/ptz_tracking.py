@@ -193,7 +193,9 @@ def normalize_auto_track_settings(raw: Any) -> dict[str, Any]:
     def _float(key: str, low: float, high: float) -> float:
         try:
             value = float(raw.get(key, DEFAULTS[key]))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            # OverflowError: a JSON integer too large for a float (or ``inf``
+            # from a restored backup) is malformed input, not a server error.
             value = DEFAULTS[key]
         if value != value:  # NaN
             value = DEFAULTS[key]
@@ -201,7 +203,8 @@ def normalize_auto_track_settings(raw: Any) -> dict[str, Any]:
 
     try:
         speed = int(raw.get('speed', DEFAULTS['speed']))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # int(inf) raises OverflowError; keep the documented default.
         speed = DEFAULTS['speed']
     labels = normalize_label_list(raw['labels']) if 'labels' in raw else list(DEFAULTS['labels'])
     return {

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from app.auth import utc_now
-
 
 
 # Where an enrolled face came from, read off ``person_faces.source_snapshot``:
@@ -240,27 +238,23 @@ class PersonsMixin:
         count) is removed once the event ages past the retention window, while
         the event itself and its detections are kept. Returns the number of
         events anonymised.
+
+        One statement instead of a read-parse-write loop: a large library can
+        hold many thousands of aged events, and the previous per-row UPDATE ran
+        once per matching row inside a single write transaction. ``json_type``
+        keeps the same two guards as before - a malformed metadata blob is left
+        alone (``json_remove`` would raise on it) and only rows that actually
+        carry a top-level ``face_identities`` key are rewritten.
         """
-        purged = 0
         with self.write_slot(), self.connect() as db:
-            rows = db.execute(
-                "SELECT id, metadata FROM events "
-                "WHERE created_at < ? AND metadata LIKE '%face_identities%'",
+            cursor = db.execute(
+                "UPDATE events SET metadata = json_remove(metadata, '$.face_identities') "
+                "WHERE created_at < ? "
+                "AND json_valid(metadata) "
+                "AND json_type(metadata, '$.face_identities') IS NOT NULL",
                 (older_than,),
-            ).fetchall()
-            for row in rows:
-                try:
-                    metadata = json.loads(row['metadata'] or '{}')
-                except (TypeError, ValueError):
-                    continue
-                if isinstance(metadata, dict) and 'face_identities' in metadata:
-                    metadata.pop('face_identities', None)
-                    db.execute(
-                        "UPDATE events SET metadata = ? WHERE id = ?",
-                        (json.dumps(metadata), row['id']),
-                    )
-                    purged += 1
-        return purged
+            )
+            return int(cursor.rowcount or 0)
 
     def count_person_faces(self, *, model: str | None = None) -> int:
         with self.connect() as db:

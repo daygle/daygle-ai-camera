@@ -52,6 +52,18 @@ def _encode_ntfy_header(value: str) -> str:
     return value
 
 
+def _log_target(server_url: str) -> str:
+    """Server origin (scheme + host) for log lines.
+
+    The full publish URL ends in the ntfy topic, which is a shared secret:
+    anyone who knows it can publish to, or subscribe to, that topic. Logging
+    the URL therefore leaked the topic into app.log (and into backups of it),
+    so only the origin is logged.
+    """
+    parsed = urllib.parse.urlsplit(server_url)
+    return f'{parsed.scheme}://{parsed.netloc}' if parsed.netloc else server_url
+
+
 class PushNotificationService:
     def __init__(self, settings: dict[str, Any]) -> None:
         self.settings = settings
@@ -141,6 +153,7 @@ class PushNotificationService:
         # Percent-encode the topic: a space or reserved character would otherwise
         # produce an invalid request line that http.client rejects.
         url = f"{server_url}/{urllib.parse.quote(topic, safe='')}"
+        log_target = _log_target(server_url)
         headers: dict[str, str] = {
             "Title": _encode_ntfy_header(title),
             "Priority": priority,
@@ -168,13 +181,13 @@ class PushNotificationService:
                     logger.warning(
                         'ntfy push delivery failed (attempt %d/%d): server=%s status=%s %s; '
                         'retrying in %.1fs',
-                        attempt, attempts, url, exc.code, exc.reason, delay,
+                        attempt, attempts, log_target, exc.code, exc.reason, delay,
                     )
                     alert_retry.sleep_before_retry(attempt)
                     continue
                 logger.warning(
                     'ntfy push delivery failed: server=%s status=%s reason=%s',
-                    url, exc.code, exc.reason,
+                    log_target, exc.code, exc.reason,
                 )
                 error_type = PushNotificationUnavailable if retryable else PushNotificationError
                 raise error_type(f"ntfy server returned {exc.code}: {exc.reason}") from exc
@@ -187,12 +200,12 @@ class PushNotificationService:
                     logger.warning(
                         'ntfy push delivery failed (attempt %d/%d): server=%s exc=%s: %s; '
                         'retrying in %.1fs',
-                        attempt, attempts, url, type(exc).__name__, exc, delay,
+                        attempt, attempts, log_target, type(exc).__name__, exc, delay,
                     )
                     alert_retry.sleep_before_retry(attempt)
                     continue
                 logger.warning(
                     'ntfy push delivery failed: server=%s exc=%s: %s',
-                    url, type(exc).__name__, exc,
+                    log_target, type(exc).__name__, exc,
                 )
                 raise PushNotificationUnavailable(str(exc)) from exc

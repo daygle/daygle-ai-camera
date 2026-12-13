@@ -524,7 +524,9 @@ async function pollAlertOutbox() {
     // A demoted account keeps its session but loses admin: stop asking rather
     // than failing every tick. Transient errors leave the poller running.
     if (String(error?.message || '').includes('Admin access required')) {
-      window.clearInterval(alertOutboxPoller);
+      // stopPageInterval (not clearInterval): it also drops the callback from
+      // the shared poller set, so a tab refocus cannot run it again.
+      stopPageInterval(pollAlertOutbox);
       alertOutboxPoller = null;
       renderAlertOutbox(null);
     }

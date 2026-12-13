@@ -101,12 +101,24 @@ function formatEntryTime(iso) {
   }
 }
 
+// The calendar day a row falls on IN THE VIEWER'S TIMEZONE. The server sends
+// ``timestamp`` as a UTC ISO string while the date filter is a local calendar
+// date (loadEntries sends tz_offset_minutes for the same reason), so slicing
+// the raw string compared a UTC day against a local one: a UTC+10 operator
+// filtering "from today" lost every local-morning row, whose UTC timestamp
+// still reads as yesterday.
+function localDateKey(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso || '').slice(0, 10);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 function isRowVisible(tr) {
   const lvl = tr.dataset.level || 'INFO';
   if (activeLevel && !(LEVEL_SETS[activeLevel] || LEVEL_ORDER).includes(lvl)) return false;
   if (activeSource && tr.dataset.source !== activeSource) return false;
   if (activeSearch && !(tr.dataset.msg || '').includes(activeSearch)) return false;
-  const dateKey = (tr.dataset.timestamp || '').slice(0, 10);
+  const dateKey = tr.dataset.timestamp ? localDateKey(tr.dataset.timestamp) : '';
   if (activeDateFrom && (!dateKey || dateKey < activeDateFrom)) return false;
   if (activeDateTo && (!dateKey || dateKey > activeDateTo)) return false;
   return true;

@@ -326,4 +326,10 @@ def pool_stats() -> dict[str, Any]:
             pool for pool in (_clip_pool, _enrichment_pool, _notification_pool, _verification_pool)
             if pool is not None
         ]
-    return {pool.stats()['name']: pool.stats() for pool in pools}
+    # One snapshot per pool: the old comprehension called ``stats()`` twice,
+    # taking the pool lock twice and mixing two different instants.
+    stats_by_pool: dict[str, Any] = {}
+    for pool in pools:
+        snapshot = pool.stats()
+        stats_by_pool[snapshot['name']] = snapshot
+    return stats_by_pool

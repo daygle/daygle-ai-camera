@@ -44,6 +44,7 @@ import app.state as _state
 from app.camera_config import normalize_camera_id, normalize_camera_settings
 from app.settings import DEFAULT_CONFIG
 from app.runtime_config import cached_snapshot
+from app.utils import normalize_shadow_suppression as _normalize_shadow_suppression
 
 
 def _database_setting(key: str) -> Any:
@@ -60,19 +61,6 @@ def _database_setting(key: str) -> Any:
     return db.get_setting(key)
 
 
-# Source of truth for the live-config defaults. Kept as a module
-# constant (not module-level on main.py) because it is purely a
-# default-set under the extract's responsibility; promoting it out of
-# the function body makes it greppable + trivially overridable in a
-# future Phase-17+ test.
-def _normalize_shadow_suppression(value: Any) -> str:
-    """Return the canonical persisted value for the tri-state shadow setting."""
-    if isinstance(value, bool):
-        return 'on' if value else 'off'
-    normalized = str(value or '').strip().lower()
-    return normalized if normalized in {'on', 'off', 'auto'} else 'on'
-
-
 DEFAULT_RECORDING_CONFIG: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG['recording'])
 DEFAULT_SYSTEM_CONFIG: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG['system'])
 DEFAULT_STORAGE_CONFIG: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG['storage'])
@@ -81,6 +69,11 @@ DEFAULT_EMAIL_ALERT_SETTINGS: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG['ale
 DEFAULT_PUSH_NOTIFICATION_SETTINGS: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG['alerts']['push_notification'])
 
 
+# Source of truth for the live-config defaults. Kept as a module
+# constant (not module-level on main.py) because it is purely a
+# default-set under the extract's responsibility; promoting it out of
+# the function body makes it greppable + trivially overridable in a
+# future Phase-17+ test.
 DEFAULT_LIVE_CONFIG: dict[str, Any] = {
     'snapshot_refresh_ms': 500,
     'detection_status_refresh_ms': 2000,

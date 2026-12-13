@@ -74,17 +74,33 @@ function requireElements(ids) {
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for later scripts
 function startPageInterval(fn, intervalMs) {
   if (typeof fn !== 'function' || !(intervalMs > 0)) return null;
-  _dayglePagePollers.add(fn);
+  _dayglePagePollers.set(fn, setInterval(() => _runDayglePagePoller(fn), intervalMs));
   if (!_daygleVisibilityBound) {
     _daygleVisibilityBound = true;
     // Bound lazily on the first poller so utils.js stays loadable in contexts
     // without a document (the node:test sandboxes).
     document.addEventListener('visibilitychange', _resumeDayglePagePollers);
   }
-  return setInterval(() => _runDayglePagePoller(fn), intervalMs);
+  return _dayglePagePollers.get(fn);
 }
 
-const _dayglePagePollers = new Set();
+// stopPageInterval(fn) is the counterpart of startPageInterval(fn, ms).
+// clearInterval alone stops the timer but leaves `fn` in the shared poller
+// set, so the visibilitychange handler still ran it once on the next refocus.
+// A page that stops polling on purpose (settings.js after an admin demotion)
+// therefore kept issuing one request per refocus forever; removing `fn` from
+// the set is what makes the stop stick.
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for later scripts
+function stopPageInterval(fn) {
+  const handle = _dayglePagePollers.get(fn);
+  if (handle === undefined) return false;
+  clearInterval(handle);
+  _dayglePagePollers.delete(fn);
+  _dayglePollerBusy.delete(fn);
+  return true;
+}
+
+const _dayglePagePollers = new Map();
 let _daygleVisibilityBound = false;
 
 // Tracks pollers whose current tick has not settled yet. A poll that takes
@@ -113,7 +129,7 @@ function _runDayglePagePoller(fn) {
 
 function _resumeDayglePagePollers() {
   if (document.hidden) return;
-  for (const fn of _dayglePagePollers) _runDayglePagePoller(fn);
+  for (const fn of _dayglePagePollers.keys()) _runDayglePagePoller(fn);
 }
 
 // ─── Incremental list rendering (Item 15) ──────────────────────────────────
@@ -1605,6 +1621,18 @@ function normalizeEmailList(value) {
   return source.map((recipient) => String(recipient).trim()).filter(Boolean);
 }
 
+// Normalise a push-recipient list (``user:<id>`` references picked on the
+// Alerts page). Mirror of app.utils.normalize_push_recipients: trimmed,
+// non-empty, de-duplicated. Every behaviour-rule normaliser below must carry
+// this field through, because the Zones save re-sends the whole zone: an
+// omitted key reaches the backend as null, which normalises to [] and clears
+// the recipients the operator picked on Alerts.
+function normalizePushRecipients(value) {
+  return Array.isArray(value)
+    ? [...new Set(value.map((entry) => String(entry).trim()).filter(Boolean))]
+    : [];
+}
+
 // ─── Recipient picker (Alerts page, Settings > camera offline) ─────────────
 // Email and push recipients are picked from the system's users rather than
 // typed in. A ticked user is stored as ``user:<id>`` and the server looks up
@@ -1857,6 +1885,10 @@ function normalizeTripwire(raw) {
     email_enabled: normalizeRuleBoolean(raw.email_enabled, false),
     email_recipients: normalizeEmailList(raw.email_recipients),
     push_enabled: normalizeRuleBoolean(raw.push_enabled, false),
+    // Push recipients chosen on the Alerts page. Mirrors
+    // app.zone_schema.normalize_zone_tripwire; dropping it here would clear
+    // them on the next Zones save.
+    push_recipients: normalizePushRecipients(raw.push_recipients),
     // Notify quiet-hours window (edited on the Alerts page). Preserved here so
     // a Zones save can't drop delivery settings made on Alerts; the backend
     // re-normalises to zero-padded HH:MM.
@@ -1913,6 +1945,7 @@ function normalizeLoiter(raw) {
     email_enabled: normalizeRuleBoolean(raw.email_enabled, false),
     email_recipients: normalizeEmailList(raw.email_recipients),
     push_enabled: normalizeRuleBoolean(raw.push_enabled, false),
+    push_recipients: normalizePushRecipients(raw.push_recipients),
     notify_start: tripwireHhmm(raw.notify_start),
     notify_end: tripwireHhmm(raw.notify_end),
   };
@@ -1943,6 +1976,7 @@ function normalizeTime(raw) {
     email_enabled: normalizeRuleBoolean(raw.email_enabled, false),
     email_recipients: normalizeEmailList(raw.email_recipients),
     push_enabled: normalizeRuleBoolean(raw.push_enabled, false),
+    push_recipients: normalizePushRecipients(raw.push_recipients),
     notify_start: tripwireHhmm(raw.notify_start),
     notify_end: tripwireHhmm(raw.notify_end),
   };
@@ -1976,6 +2010,7 @@ function normalizeActivity(raw) {
     email_enabled: normalizeRuleBoolean(raw.email_enabled, false),
     email_recipients: normalizeEmailList(raw.email_recipients),
     push_enabled: normalizeRuleBoolean(raw.push_enabled, false),
+    push_recipients: normalizePushRecipients(raw.push_recipients),
     notify_start: tripwireHhmm(raw.notify_start),
     notify_end: tripwireHhmm(raw.notify_end),
   };
@@ -2006,9 +2041,6 @@ function normalizeCoPresence(raw) {
   let cooldown = Number.parseInt(raw.cooldown_seconds, 10);
   if (raw.cooldown_seconds == null || !Number.isFinite(cooldown)) cooldown = 60;
   cooldown = Math.max(0, cooldown);
-  const pushRecipients = Array.isArray(raw.push_recipients)
-    ? [...new Set(raw.push_recipients.map((entry) => String(entry).trim()).filter(Boolean))]
-    : [];
   return {
     enabled: normalizeRuleBoolean(raw.enabled, true),
     name: String(raw.name || 'Co-presence').trim() || 'Co-presence',
@@ -2020,7 +2052,7 @@ function normalizeCoPresence(raw) {
     email_enabled: normalizeRuleBoolean(raw.email_enabled, false),
     email_recipients: normalizeEmailList(raw.email_recipients),
     push_enabled: normalizeRuleBoolean(raw.push_enabled, false),
-    push_recipients: pushRecipients,
+    push_recipients: normalizePushRecipients(raw.push_recipients),
     notify_start: tripwireHhmm(raw.notify_start),
     notify_end: tripwireHhmm(raw.notify_end),
     suppress_object_alerts: normalizeRuleBoolean(raw.suppress_object_alerts, false),

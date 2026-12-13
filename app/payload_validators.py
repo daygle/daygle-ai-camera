@@ -132,6 +132,7 @@ from app.utils import (
     default_camera_detection_settings,
     normalize_bool_setting,
     normalize_ptz_motion_detection,
+    normalize_shadow_suppression as _normalize_shadow_suppression,
 )
 from app.video_decode import normalize_video_decode
 from app.zone_schema import normalize_label_list, normalize_monitoring_zones
@@ -140,7 +141,7 @@ from app.zone_schema import normalize_label_list, normalize_monitoring_zones
 def _int_field(payload: dict[str, Any], field: str, default: int, minimum: int, maximum: int) -> int:
     try:
         value = int(payload.get(field, default))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail=f'{field} must be an integer.') from exc
     if value < minimum or value > maximum:
         raise HTTPException(status_code=400, detail=f'{field} must be between {minimum} and {maximum}.')
@@ -161,25 +162,6 @@ _CAMERA_MOTION_FRACTION_BOUNDS: dict[str, tuple[float, float]] = {
     'motion_scale_fraction': (0.001, 1.0),
     'motion_background_alpha': (0.001, 0.5),
 }
-
-
-def _normalize_shadow_suppression(value: Any, default: str = 'on') -> str:
-    """Normalize the tri-state shadow-suppression setting to 'on'/'off'/'auto'.
-
-    Legacy persisted bools migrate (True -> 'on', False -> 'off'); HTML-form
-    strings are lowercased; anything unrecognised falls back to ``default`` so a
-    stale value can never silently disable a valid mode.
-    """
-    if isinstance(value, bool):
-        return 'on' if value else 'off'
-    text = str(value if value is not None else '').strip().lower()
-    if text in {'on', 'off', 'auto'}:
-        return text
-    if text in {'true', '1', 'yes', 'enabled'}:
-        return 'on'
-    if text in {'false', '0', 'no', 'disabled'}:
-        return 'off'
-    return default
 
 
 def _coerce_camera_motion_override(flat_key: str, value: Any) -> int | float:
@@ -217,7 +199,7 @@ def validate_alert_email_settings(payload: dict[str, Any]) -> dict[str, Any]:
     )
     try:
         updated['port'] = int(updated.get('port') or 587)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='SMTP port must be an integer.') from exc
     if not 1 <= updated['port'] <= 65535:
         raise HTTPException(status_code=400, detail='SMTP port must be between 1 and 65535.')
@@ -349,7 +331,7 @@ def validate_camera_settings(payload: dict[str, Any], current: dict[str, Any] | 
             continue
         try:
             _location_value = float(_raw_location)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail=f'{_location_key} must be a number.') from exc
         if not _low <= _location_value <= _high:
             raise HTTPException(status_code=400, detail=f'{_location_key} must be between {_low} and {_high}.')
@@ -364,7 +346,7 @@ def validate_camera_settings(payload: dict[str, Any], current: dict[str, Any] | 
         # unreachable because raw_fps is present and positive in this branch.
         try:
             fps_val = int(raw_fps)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail='fps must be an integer.') from exc
         if fps_val < 1 or fps_val > 120:
             raise HTTPException(status_code=400, detail='fps must be between 1 and 120.')
@@ -380,7 +362,7 @@ def validate_camera_settings(payload: dict[str, Any], current: dict[str, Any] | 
     else:
         try:
             stale_val = int(raw_stale)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail='stale_frame_grabs must be an integer.') from exc
         if stale_val < 0 or stale_val > 20:
             raise HTTPException(status_code=400, detail='stale_frame_grabs must be between 0 and 20.')
@@ -450,14 +432,14 @@ def validate_camera_settings(payload: dict[str, Any], current: dict[str, Any] | 
             if _v is None:
                 continue  # cleared - omit from updated
             # Ignore malformed explicit motion overrides.
-            with contextlib.suppress(TypeError, ValueError):
+            with contextlib.suppress(TypeError, ValueError, OverflowError):
                 updated[_flat_key] = _coerce_camera_motion_override(_flat_key, _v)
         elif not _flat_in_payload:
             # Payload has no motion keys at all - preserve stored override
             _cur_v = current.get(_flat_key)
             if _cur_v is not None:
                 # Preserve the stored value when it is malformed.
-                with contextlib.suppress(TypeError, ValueError):
+                with contextlib.suppress(TypeError, ValueError, OverflowError):
                     updated[_flat_key] = _coerce_camera_motion_override(_flat_key, _cur_v)
 
     # Per-camera background-engine overrides (motion_algorithm / motion_denoise /
@@ -701,7 +683,7 @@ def validate_auth_settings(payload: dict[str, Any]) -> dict[str, Any]:
     merged = {**current, **payload}
     try:
         session_timeout_hours = float(merged.get('session_timeout_hours', 12))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='session_timeout_hours must be a number.') from exc
     # ``not <= / >=`` also rejects NaN, which slips past plain ``<``/``>``
     # comparisons and would crash AuthService (timedelta) on every restart.
@@ -709,13 +691,13 @@ def validate_auth_settings(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail='session_timeout_hours must be between 0.25 and 720.')
     try:
         rate_limit_base_delay = float(merged.get('rate_limit_base_delay', 2.0))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='rate_limit_base_delay must be a number.') from exc
     if not 0.5 <= rate_limit_base_delay <= 60.0:
         raise HTTPException(status_code=400, detail='rate_limit_base_delay must be between 0.5 and 60.')
     try:
         rate_limit_max_delay = float(merged.get('rate_limit_max_delay', 300.0))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='rate_limit_max_delay must be a number.') from exc
     if not 5 <= rate_limit_max_delay <= 3600:
         raise HTTPException(status_code=400, detail='rate_limit_max_delay must be between 5 and 3600.')
@@ -783,7 +765,7 @@ def validate_live_settings(payload: dict[str, Any]) -> dict[str, Any]:
     object_detection_ai_near_miss = normalize_bool_setting(merged.get('object_detection_ai_near_miss'), False)
     try:
         detection_interval_seconds = float(merged.get('detection_interval_seconds', 0.5))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='detection_interval_seconds must be a number.') from exc
     if not 0.1 <= detection_interval_seconds <= 10:
         raise HTTPException(status_code=400, detail='detection_interval_seconds must be between 0.1 and 10.')
@@ -791,19 +773,19 @@ def validate_live_settings(payload: dict[str, Any]) -> dict[str, Any]:
     # pinned to "every cycle" (0.1) or decoupled entirely (10).
     try:
         face_detection_interval_seconds = float(merged.get('face_detection_interval_seconds', 1.0))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='face_detection_interval_seconds must be a number.') from exc
     if not 0.1 <= face_detection_interval_seconds <= 10:
         raise HTTPException(status_code=400, detail='face_detection_interval_seconds must be between 0.1 and 10.')
     try:
         event_debounce_seconds = float(merged.get('event_debounce_seconds', 10.0))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='event_debounce_seconds must be a number.') from exc
     if not 0 <= event_debounce_seconds <= 300:
         raise HTTPException(status_code=400, detail='event_debounce_seconds must be between 0 and 300.')
     try:
         motion_object_grace_seconds = float(merged.get('motion_object_grace_seconds', 3.0))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='motion_object_grace_seconds must be a number.') from exc
     # Chained so NaN (every comparison false) is rejected too.
     if not 0 <= motion_object_grace_seconds <= 10:
@@ -817,19 +799,19 @@ def validate_live_settings(payload: dict[str, Any]) -> dict[str, Any]:
     motion_pixel_threshold = _int_field(merged, 'motion_pixel_threshold', 30, 1, 255)
     try:
         motion_gate_fraction = float(merged.get('motion_gate_fraction', 0.005))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='motion_gate_fraction must be a number.') from exc
     if not 0.0001 <= motion_gate_fraction <= 0.5:
         raise HTTPException(status_code=400, detail='motion_gate_fraction must be between 0.0001 and 0.5.')
     try:
         motion_scale_fraction = float(merged.get('motion_scale_fraction', 0.03))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='motion_scale_fraction must be a number.') from exc
     if not 0.001 <= motion_scale_fraction <= 1.0:
         raise HTTPException(status_code=400, detail='motion_scale_fraction must be between 0.001 and 1.0.')
     try:
         motion_background_alpha = float(merged.get('motion_background_alpha', 0.05))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='motion_background_alpha must be a number.') from exc
     if not 0.001 <= motion_background_alpha <= 0.5:
         raise HTTPException(status_code=400, detail='motion_background_alpha must be between 0.001 and 0.5.')
@@ -847,7 +829,7 @@ def validate_live_settings(payload: dict[str, Any]) -> dict[str, Any]:
     # below 1.0 -- a pixel-perfect match every cycle would confirm nothing.
     try:
         detection_confirm_iou = float(merged.get('detection_confirm_iou', 0.0))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='detection_confirm_iou must be a number.') from exc
     if not 0.0 <= detection_confirm_iou <= 0.9:
         raise HTTPException(status_code=400, detail='detection_confirm_iou must be between 0.0 and 0.9.')
@@ -856,7 +838,7 @@ def validate_live_settings(payload: dict[str, Any]) -> dict[str, Any]:
     # wait for Confirm Frames.
     try:
         detection_confirm_skip_confidence = float(merged.get('detection_confirm_skip_confidence', 0.0))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='detection_confirm_skip_confidence must be a number.') from exc
     if not 0.0 <= detection_confirm_skip_confidence <= 1.0:
         raise HTTPException(status_code=400, detail='detection_confirm_skip_confidence must be between 0.0 and 1.0.')

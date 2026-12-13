@@ -23,11 +23,13 @@ No FastAPI imports, so it is unit-testable.
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -527,20 +529,47 @@ class OllamaManager:
             process = self._popen(
                 command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 text=True, bufsize=1, cwd=str(BASE_DIR),
+                # Own session/process group, so the timeout watchdog below can
+                # stop the script's children too (see ``_kill_at_deadline``).
+                start_new_session=True,
             )
             deadline = time.monotonic() + INSTALL_TIMEOUT_SECONDS
-            for line in process.stdout:
-                line = line.rstrip()
-                if line:
-                    with self._lock:
-                        self._install_log.append(line)
-                    logger.info('ollama install: %s', line)
-                if time.monotonic() > deadline:
-                    process.kill()
-                    error = f'Install timed out after {INSTALL_TIMEOUT_SECONDS // 60} minutes.'
-                    break
-            returncode = process.wait(timeout=30)
-            if error is None:
+
+            # The deadline cannot be enforced from the read loop: a hung script
+            # that prints nothing blocks the next read indefinitely, so the
+            # install (and the "running" state the page polls) would never
+            # end. A watchdog kills the child once the deadline passes, even
+            # while it is silent.
+            def _kill_at_deadline() -> None:
+                # Kill the whole process group: killing only bash leaves the
+                # downloader it started (curl, sudo) holding the stdout pipe
+                # open, so the read loop below would stay blocked anyway.
+                with contextlib.suppress(OSError, AttributeError):
+                    if hasattr(os, 'killpg'):
+                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                    else:
+                        process.kill()
+
+            watchdog = threading.Timer(INSTALL_TIMEOUT_SECONDS, _kill_at_deadline)
+            watchdog.daemon = True
+            watchdog.start()
+            try:
+                for line in process.stdout:
+                    line = line.rstrip()
+                    if line:
+                        with self._lock:
+                            self._install_log.append(line)
+                        logger.info('ollama install: %s', line)
+            finally:
+                watchdog.cancel()
+            try:
+                returncode = process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                returncode = -1
+                error = 'The install script did not stop after the timeout.'
+            if error is None and time.monotonic() > deadline:
+                error = f'Install timed out after {INSTALL_TIMEOUT_SECONDS // 60} minutes.'
+            elif error is None:
                 ok = returncode == 0
                 if not ok:
                     error = self._install_failure_message(returncode)

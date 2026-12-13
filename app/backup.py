@@ -897,9 +897,17 @@ def purge_recordings_by_policy(*, force: bool = False) -> dict[str, Any]:
     files_deleted = 0
     for recording in purged:
         file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
-        if file_path is not None and file_path.exists() and file_path.is_file():
-            bytes_deleted += file_path.stat().st_size
-            files_deleted += 1
+        if file_path is None:
+            continue
+        # The purge rows are already gone from the database at this point, so a
+        # file that vanishes between the checks and the stat (another delete, a
+        # concurrent sweep) must not raise: that aborted retention before
+        # ``delete_recording_files``/``_sweep_orphans_after_retention`` ran and
+        # left the remaining media on disk with no row pointing at it.
+        with contextlib.suppress(OSError):
+            if file_path.is_file():
+                bytes_deleted += file_path.stat().st_size
+                files_deleted += 1
     delete_recording_files(purged)
     # Remove events whose only media was the recordings just purged, then
     # age out older frameless/snapshot-only events. The database methods keep

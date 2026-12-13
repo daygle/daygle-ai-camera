@@ -8,7 +8,6 @@ cache after every write.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -30,8 +29,6 @@ from app.label_groups import (
     rename_group_references,
 )
 from app.request_helpers import read_json_object, write_audit_log
-
-logger = logging.getLogger('daygle.ai.detection')
 
 router = APIRouter()
 

@@ -9,9 +9,8 @@ page can render one row per class.
 
 from __future__ import annotations
 
+import math
 from typing import Any
-
-import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -28,8 +27,6 @@ from app.object_settings import (
     overlay_box_colors,
 )
 from app.request_helpers import admin_json_object, write_audit_log
-
-logger = logging.getLogger('daygle.ai.detection')
 
 router = APIRouter()
 
@@ -110,7 +107,9 @@ def update_object_settings(request: Request, db=Depends(get_database), payload: 
                 status_code=400,
                 detail=f"still_alerts['{label}'] must be a number of minutes (>= 1) or 0 to disable.",
             ) from None
-        if minutes < 0:
+        # NaN/inf pass the ``< 0`` check and then raise in the settings
+        # normaliser (``int(round(nan))``), which surfaced as an HTTP 500.
+        if not math.isfinite(minutes) or minutes < 0:
             raise HTTPException(
                 status_code=400,
                 detail=f"still_alerts['{label}'] must be a number of minutes (>= 1) or 0 to disable.",
