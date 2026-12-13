@@ -8,7 +8,6 @@ detection entry points (``queue_live_stream_alerts``,
 
 from __future__ import annotations
 import logging
-import math
 import threading
 import time
 from pathlib import Path
@@ -27,6 +26,15 @@ from app.camera_health import _check_cameras_health
 from app.camera_instance import read_ingest_frame
 from app.config_facades import effective_ai_config, effective_email_alert_settings, effective_face_recognition_config, effective_live_config
 from app.live_snapshot import build_event_thumbnail
+from app.live_detection_reasons import (
+    FAINT_LOG_FLOOR,  # noqa: F401 -- re-exported: tests read live_monitor.FAINT_LOG_FLOOR
+    _no_object_match_reason,
+    _below_threshold_object_reason,
+    _faint_log_floor,
+    _split_faint_detections,
+    _faint_log_entries,
+)
+from app.live_face_alerts import _new_known_face_alerts, _new_unknown_face_alerts
 from app.detection_state import (
     clear_frame_motion_state,
     confirm_motion_detections,
@@ -137,7 +145,6 @@ from app.recording_extension import (
 )
 from app.backup import purge_camera_diagnostics_by_policy, purge_ai_diagnostics_by_policy
 from app.utils import build_stream_url, normalize_bool_setting, normalize_ptz_motion_detection
-from app.zone_schema import label_matches
 from app.motion_object_priority import (
     DEFAULT_GRACE_SECONDS as MOTION_OBJECT_DEFAULT_GRACE_SECONDS,
     MAX_GRACE_SECONDS as MOTION_OBJECT_MAX_GRACE_SECONDS,
@@ -176,173 +183,20 @@ from app.zone_detection import (
 logger = logging.getLogger('daygle.ai.cameras')
 
 
-def _no_object_match_reason(
-    detections: list[dict[str, Any]],
-    raw_labels: list[str],
-    monitored_zones: list[dict[str, Any]],
-) -> str:
-    """Explain why detections produced no zone-rule match, for the live status.
-
-    Distinguishes the two very different cases the old catch-all "outside
-    monitored zones" message conflated:
-    - a detection is geometrically *inside* a monitored zone but no enabled
-      object rule matched it (e.g. a full-frame zone with no enabled ``car``
-      rule) -> name the object and point at the zone's Object Rules;
-    - the detection is genuinely outside every zone area;
-    - nothing was detected at all.
-    """
-    inside_zone = bool(monitored_zones) and any(
-        detection_matches_zone(d, z) for d in detections for z in monitored_zones
-    )
-    if inside_zone:
-        labels = ', '.join(sorted({str(d.get('label')) for d in detections if d.get('label')})) or 'object'
-        return f'in a zone, but no enabled rule matched {labels} (check the zone Object Rules)'
-    if raw_labels:
-        return 'outside your zone areas'
-    return 'No detections matched this camera and its zone areas.'
 
 
-def _below_threshold_object_reason(
-    detections: list[dict[str, Any]],
-    monitored_zones: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    """Return a sound-style diagnostic for an object below its zone threshold."""
-    candidates: list[dict[str, Any]] = []
-    for detection in detections:
-        label = str(detection.get('label') or '').strip().lower()
-        if not label:
-            continue
-        try:
-            confidence = float(detection.get('confidence'))
-        except (TypeError, ValueError):
-            continue
-        for zone in monitored_zones:
-            if not detection_matches_zone(detection, zone):
-                continue
-            matching_rules = [
-                rule for rule in zone.get('object_rules') or []
-                if rule.get('enabled', True)
-                and str(rule.get('label') or '').strip().lower() != 'motion'
-                and label_matches(label, rule.get('label'))
-            ]
-            if not matching_rules:
-                continue
-            thresholds: list[float] = []
-            for rule in matching_rules:
-                try:
-                    thresholds.append(float(rule.get('min_confidence', 0.5) or 0.5))
-                except (TypeError, ValueError):
-                    thresholds.append(0.5)
-            if thresholds and not any(confidence >= threshold for threshold in thresholds):
-                candidates.append({
-                    'code': 'below_threshold',
-                    'label': label,
-                    'confidence': round(max(0.0, confidence), 3),
-                    'threshold': round(min(thresholds), 3),
-                })
-    if not candidates:
-        return None
-    return max(candidates, key=lambda item: item['confidence'])
 
 
-# Faint detections for the recording detection log: the detector is asked down
-# to this confidence, and whatever lands under the real floor is logged as
-# dropped ("Below the detection minimum") instead of silently never existing.
-# Only watched labels in watched zones are logged, at most FAINT_LOG_MAX per
-# cycle, strongest first, so a bush that looks 20% like a person does not
-# flood the log.
-FAINT_LOG_FLOOR = 0.20
-FAINT_LOG_MAX = 5
 
 
-def _faint_log_floor(detect_floor: float) -> float:
-    """Confidence to ask the detector for: the log floor, unless the real one is lower."""
-    return min(float(detect_floor), FAINT_LOG_FLOOR)
 
 
-def _split_faint_detections(
-    detections: list[dict[str, Any]], detect_floor: float,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """``(kept, faint)``: faint detections scored under ``detect_floor``.
-
-    Stamp the full-frame pass on both lists for the recording detection log.
-    """
-    floor = float(detect_floor)
-    kept: list[dict[str, Any]] = []
-    faint: list[dict[str, Any]] = []
-    for det in detections:
-        try:
-            confidence = float(det.get('confidence') or 0)
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            continue
-        if not math.isfinite(confidence):
-            continue
-        det = {**det, 'detector_pass': 'full_frame'}
-        if confidence < floor:
-            faint.append({
-                **det,
-                'reason': f'Below the detection minimum ({confidence:.2f} < {floor:.2f})',
-            })
-        else:
-            kept.append(det)
-    return kept, faint
 
 
-def _faint_log_entries(early_dropped: list[dict[str, Any]], settings: dict[str, Any]) -> list[dict[str, Any]]:
-    """Keep only the faint detections worth logging (see FAINT_LOG_FLOOR);
-    Second Look rejections pass through untouched."""
-    faint = []
-    others = []
-    for det in early_dropped:
-        if str(det.get('reason') or '').startswith('Below the detection minimum'):
-            faint.append(det)
-        else:
-            others.append(det)
-    if not faint:
-        return early_dropped
-    watched = filter_detections_for_camera(faint, settings)
-    watched.sort(key=lambda det: float(det.get('confidence') or 0), reverse=True)
-    return others + watched[:FAINT_LOG_MAX]
 
 
-def _new_known_face_alerts(
-    camera_id: str, matches: list[dict[str, Any]], *, absence: float, recording_id: int | None,
-) -> list[dict[str, Any]]:
-    """Keep one alert per person rule that is NEW in view (presence-gated)."""
-    counts: dict[str, int] = {}
-    for match in matches:
-        key = f"person:{match.get('face_rule_id') or match.get('rule_name') or ''}"
-        counts[key] = counts.get(key, 0) + 1
-    new = observe_presence(camera_id, counts, absence=absence, recording_id=recording_id)
-    alerts: list[dict[str, Any]] = []
-    for match in matches:
-        key = f"person:{match.get('face_rule_id') or match.get('rule_name') or ''}"
-        if key in new:
-            new.discard(key)
-            alerts.append(match)
-    return alerts
 
 
-def _new_unknown_face_alerts(
-    camera_id: str, matches: list[dict[str, Any]], *, absence: float, recording_id: int | None,
-) -> list[dict[str, Any]]:
-    """Keep the unknown-face rules whose stranger count in view went up.
-
-    Each unknown rule alerts when a stranger appears, and again only when more
-    strangers are in view together than before.
-    """
-    counts: dict[str, int] = {}
-    for match in matches:
-        for rule_id in match.get('face_rule_ids') or []:
-            counts[f'unknown-face:{rule_id}'] = counts.get(f'unknown-face:{rule_id}', 0) + 1
-    new = observe_presence(camera_id, counts, absence=absence, recording_id=recording_id)
-    alerts: list[dict[str, Any]] = []
-    for match in matches:
-        fired = [rule_id for rule_id in match.get('face_rule_ids') or [] if f'unknown-face:{rule_id}' in new]
-        if fired:
-            new.difference_update(f'unknown-face:{rule_id}' for rule_id in fired)
-            alerts.append({**match, 'face_rule_ids': fired})
-    return alerts
 
 
 def _parse_motion_override(raw_value: Any, fallback: Any, flat_key: str) -> Any:
