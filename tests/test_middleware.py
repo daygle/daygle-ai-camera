@@ -94,7 +94,7 @@ def test_public_paths_serve_without_session_or_admin(tmp_path, monkeypatch):
     the passthrough, an unauthenticated browser would deadlock before ever
     reaching the setup wizard.
 
-    Body-text invariants are asserted by ``_setup_admin`` in tests/test_api.py;
+    Body-text invariants are asserted by ``_setup_admin`` in tests/support.py;
     here we only assert that the routes serve 200 without redirecting, which
     is the property the middleware contract is responsible for.
     """

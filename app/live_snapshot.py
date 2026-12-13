@@ -1,14 +1,8 @@
-"""Live-snapshot rendering helpers extracted from ``app/main.py`` (Phase-25).
+"""Live-snapshot rendering helpers.
 
 ``render_live_snapshot_jpeg_overlay`` is pure: it takes JPEG bytes plus
-detections and returns annotated JPEG bytes, using inline ``cv2`` / ``numpy``
-imports and no module-level state in ``app.main``.
-
-The module was carved out as the lowest-risk first move in main.py's
-ongoing extraction work (the project already splits
-``camera_config`` / ``config_facades`` / ``ai_settings`` /
-``payload_validators`` / ``zone_schema`` / ``zone_detection`` /
-``camera_health`` modules).
+detections and returns annotated JPEG bytes. It uses inline ``cv2`` /
+``numpy`` imports and holds no module-level state.
 """
 
 from __future__ import annotations

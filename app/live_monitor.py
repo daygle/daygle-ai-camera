@@ -1,8 +1,9 @@
 """Live-alert-monitor lifecycle and live-stream detection helpers.
 
-Phase-32: lifecycle cluster (run_live_alert_monitor_once, live_alert_monitor_loop, etc.)
-Phase-K: live-stream detection entry points (queue_live_stream_alerts,
-         _encode_frame_jpeg, process_live_stream_alerts)
+The module owns the monitor thread (``run_live_alert_monitor_once``,
+``live_alert_monitor_loop`` and their start/stop pair) and the live-stream
+detection entry points (``queue_live_stream_alerts``,
+``process_live_stream_alerts`` and the frame encoding between them).
 """
 
 from __future__ import annotations
@@ -746,7 +747,7 @@ def stop_live_alert_monitor() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Phase-K: live-stream detection entry points
+# Live-stream detection entry points
 # ---------------------------------------------------------------------------
 
 def _encode_frame_jpeg(image: Any) -> bytes:

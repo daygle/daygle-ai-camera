@@ -1,8 +1,10 @@
-"""Media / ffmpeg-ffprobe utility cluster extracted from ``app/main.py`` (Phase-H).
+"""FFmpeg and ffprobe media utilities for recordings.
 
-Pure helpers that wrap ``ffprobe`` and ``ffmpeg`` subprocesses and sidecar-path
-helpers for recording files.  No runtime state (locks, singletons, or DB) is
-needed; all dependencies are resolved from the local filesystem and stdlib.
+Helpers that wrap ``ffprobe`` and ``ffmpeg`` subprocesses and compute sidecar
+paths for recording files. No database or settings state is needed; the module
+keeps only small in-process caches (probe results, per-clip conversion locks)
+and a bounded background pre-conversion queue. Dependencies are the local
+filesystem and the standard library.
 
 Exported symbols:
 * ``recording_playback_sidecar_path`` - ``.h264-audio.mp4`` sidecar path
@@ -594,9 +596,14 @@ def _preconvert_worker() -> None:
 
 
 def mp4_has_video_stream(file_path: Path) -> bool:
-    if not _FFPROBE:
+    # Re-probe the PATH rather than relying only on the value cached at import
+    # time: ffmpeg can be installed after the process starts (Settings >
+    # Dependencies), and without this the check silently degraded to "a
+    # non-empty file counts as playable" for the rest of the process lifetime.
+    ffprobe = _FFPROBE or shutil.which('ffprobe')
+    if not ffprobe:
         return file_path.exists() and file_path.stat().st_size > 0
-    command = [_FFPROBE, '-v', 'error', *_recording_input_options(file_path), '-select_streams', 'v:0',
+    command = [ffprobe, '-v', 'error', *_recording_input_options(file_path), '-select_streams', 'v:0',
                '-show_entries', 'stream=codec_name',
                '-of', 'default=noprint_wrappers=1:nokey=1', str(file_path)]
     try:

@@ -1,8 +1,8 @@
-"""Camera diagnostics helper extracted from ``app/main.py`` (Phase-D).
+"""Camera diagnostics.
 
-Records operational camera/recording diagnostic events to the database.
-Best-effort - never raises into the calling path so recording and detection
-threads can't be broken by a logging failure.
+Records operational camera and recording diagnostic events to the database.
+Best effort: it never raises into the calling path, so a logging failure
+cannot break a recording or detection thread.
 """
 
 from __future__ import annotations

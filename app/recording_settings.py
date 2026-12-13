@@ -1,51 +1,24 @@
-"""Recording / PTZ / sound setting helpers extracted from ``app/main.py`` (Phase-19).
+"""Per-camera detection-profile, recording, PTZ and sound normalisers.
 
-The 4 helpers shipped here cluster around normalizing the *detection
-sub-block* of a camera's settings payload -- specifically the
-``recording``, ``ptz``, and ``sound`` sub-dicts that ``camera_config.normalize_camera_settings``
-threads together with the ``detection`` defaults. They were originally
-siblings on ``app/main.py`` and reach the same cross-cuts
-(``main.normalize_bool_setting``, ``main.normalize_email_recipients``,
-``main.SOUND_CLASSES``, ``main.DEFAULT_RULES``) as bare names; Phase-19
-extracts them into this module while preserving identical behaviour,
-using the **hybrid-pattern template** introduced in Phase-16
-(``app/auth_gates.py``) and re-applied in Phase-17
-(``app/config_facades.py``) and Phase-18 (``app/camera_config.py``):
+- ``effective_camera_live_settings`` -- the effective live settings for one
+  camera.
+- ``normalize_camera_detection_profiles`` /
+  ``normalize_camera_profiles_with_legacy`` -- day/night detection-profile
+  normalisation, including legacy single-profile settings.
+- ``apply_active_camera_detection_profile`` -- flattens the active profile
+  into the effective camera settings.
+- ``normalize_camera_recording_settings`` -- coerces ``settings['recording']``
+  into a stable schema (the ``continuous`` flag).
+- ``normalize_camera_ptz_settings`` -- PTZ protocol plus the four integer
+  fields (``http_port``, ``port``, ``address``, ``speed``) with range
+  clamping.
+- ``_normalize_camera_sound_settings`` -- rebuilds a per-class sound rule
+  list from raw config, applying confidence and cooldown clamping plus the
+  email and push flags.
 
-- Cluster functions reach ``main.<attr>`` at *call time* (NOT import
-  time) for their cross-module dependencies, so they continue to work
-  seamlessly when ``app/main.py`` is partially loaded during the
-  Pool A rebind loop.
-- The Pool A from-import rebinds live at the TOP of ``app/main.py``
-  (alphabetically sorted, right after the existing camera_config +
-  config_facades rebind blocks) so that the eager-evaluation order at
-  module load has ``main.<name>`` wired correctly before any sibling
-  body evaluates.
-
-Cluster membership:
-
-- ``normalize_camera_recording_settings`` -- single-key normaliser
-  (``continuous``) used by ``normalize_camera_settings`` to coerce
-  ``settings['recording']`` into a stable schema.
-- ``normalize_camera_ptz_settings`` -- PTZ protocol + 4 integer field
-  clampers (``http_port``, ``port``, ``address``, ``speed``) with
-  nested ``_int`` helper for range-bounded coercion.
-- ``_normalize_camera_sound_settings`` -- the heaviest helper in the
-  cluster (28 lines); rebuilds a per-class rule list from raw sound
-  config, interpolating the SOUND_CLASSES / DEFAULT_RULES constants
-  from ``app.sound_detector`` re-exposed via ``main`` and applying
-  confidence_threshold + cooldown_seconds clamping + email / push
-  notification flags.
-
-These helpers are reached almost exclusively via
-``app/camera_config.py::normalize_camera_settings`` (Phase-18), which
-already wires the calls through ``main.<attr>`` to defeat the
-circular-import gate. The only other internal callers in ``app/main.py``
-are ``camera_event_recording_config`` (the ``continuous`` flag
-during event recording orchestration) and ``validate_camera_settings``
-(the post-normalization shape validator) -- both inside function
-bodies, so the top-of-file Pool A rebind fires before any of them
-evaluates.
+Called chiefly by ``app.camera_config.normalize_camera_settings``. Sound
+constants come from :mod:`app.sound_detector`, coercion helpers from
+:mod:`app.utils`.
 """
 
 from __future__ import annotations

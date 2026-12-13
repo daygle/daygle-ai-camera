@@ -1,10 +1,11 @@
-"""Request-level helpers extracted from app/main.py.
+"""Request-level helpers shared by the API routers.
 
-These helpers were previously defined in app/main.py alongside the FastAPI
-application. Moving them here lets router files import them directly without
-going through the ``import app.main as main`` hybrid pattern.
+Bounded body readers, strict JSON parsing, audit-log writing with credential
+redaction, the log date-filter parser and range check, and the SQLite id
+annotation.
 
-The functions do NOT import app.main - they use direct imports only.
+Every helper takes its dependencies as arguments or from the request, and the
+module does not import the FastAPI application.
 """
 from __future__ import annotations
 
@@ -69,6 +70,23 @@ def parse_log_date(raw: str | None, field_name: str) -> date | None:
         return datetime.strptime(raw, '%Y-%m-%d').date()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f'{field_name} must be a valid date.') from exc
+
+
+def validate_log_date_range(date_from: str | None, date_to: str | None) -> tuple[str | None, str | None]:
+    """Validate a log date filter pair, returning normalised ISO dates.
+
+    Shared by the camera-log and AI-log routes: both take the same
+    ``date_from`` / ``date_to`` query fields and reject a reversed range the
+    same way.
+    """
+    parsed_from = parse_log_date(date_from, 'date_from')
+    parsed_to = parse_log_date(date_to, 'date_to')
+    if parsed_from and parsed_to and parsed_from > parsed_to:
+        raise HTTPException(status_code=400, detail='date_from must not be after date_to.')
+    return (
+        parsed_from.isoformat() if parsed_from else None,
+        parsed_to.isoformat() if parsed_to else None,
+    )
 
 
 def _redact_audit_details(details: Any) -> Any:
@@ -248,8 +266,8 @@ def write_audit_log(
 ) -> None:
     """Write a single audit-log row.
 
-    Unlike the original app/main.py version, *database* is an explicit parameter
-    so callers do not need to reach through the module-level singleton.
+    *database* is an explicit parameter, so callers do not need to reach
+    through the module-level singleton.
 
     The ``details`` dict is passed through ``_redact_audit_details`` BEFORE the
     INSERT so credentials (SMTP password, ntfy token, API keys, etc.) never

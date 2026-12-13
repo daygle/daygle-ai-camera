@@ -1,71 +1,18 @@
-"""Live-detection state helpers extracted from ``app/main.py`` (Phase-26).
+"""Live-detection state: history, motion models and the confirmation gate.
 
-The four helpers shipped here cluster around the **live-detection monitor's
-in-memory bookkeeping** that runs once per active camera:
+This module owns the in-memory bookkeeping of a detection cycle:
 
-- the per-camera detection-history deques (``live_detection_history`` +
-  ``live_detection_history_lock``) under Phase-26 ownership,
-- the per-camera adaptive-background motion model
-  (``_frame_motion_prev`` + ``_frame_motion_last_frame`` + striped locks + ``_frame_motion_error_cameras``)
-  + the four tuning constants (``_MOTION_PIXEL_THRESHOLD`` /
-  ``_MOTION_GATE_FRACTION`` / ``_MOTION_SCALE_FRACTION`` /
-  ``_MOTION_BACKGROUND_ALPHA``) and the two frame-size constants
-  (``app.state._MOTION_FRAME_W`` / ``app.state._MOTION_FRAME_H``) as fallback-only
-  defaults; live camera cycles pass an explicit camera-local size.
+- per-camera detection-history deques (``live_detection_history`` in
+  :mod:`app.state`), read by the playback overlays,
+- the background-subtraction motion engines (MOG2, or the adaptive diff engine
+  when MOG2 is unavailable), their striped per-camera locks and error set,
+- the temporal N-of-M confirmation gate for object detections, and
+- the frame-motion, history and track helpers themselves.
 
-State PRIMITIVES themselves STAY on ``app.main`` (and continue to be
-mutated there by the monitor loop + admin handlers); the new module
-reaches them at call time via Pool C. This mirrors the precedent set
-by :mod:`app.zone_schema` and :mod:`app.zone_detection` (both
-``import app.main as main`` and dereference ``main.<attr>`` inside
-their function bodies). It also keeps two cross-module consumers
-working unchanged:
-
-- :mod:`app.zone_detection` derives zone-pixel geometry from each returned
-  mask's shape.
-  The constants remain on ``app.state`` as defaults for standalone
-  callers; live cycles carry the camera-local size into the engine.
-- ``tests/test_api.py`` reaches ``main.live_detection_history`` /
-  ``main.deque`` / ``main.build_track_from_live_history`` -
-  Phase-26's Pool-A rebind wires these names onto main.py so the
-  tests continue to work without import edits.
-
-**Pool-A rebind (in ``app/main.py``):** ``detect_frame_motion``,
-``record_live_detection_history`` and ``build_track_from_live_history``
-are re-bound as ``main.<name>``.
-
-**Pool-C reach into ``main`` (resolved at call time):**
-
-- ``main.live_detection_history_lock`` -
-  ``record_live_detection_history``, ``build_track_from_live_history``
-- ``main.live_detection_history`` - same two
-- ``app.state._frame_motion_locks`` - ``detect_frame_motion`` and maintenance locks
-- ``main._frame_motion_prev`` - ``detect_frame_motion``
-- ``main._frame_motion_last_frame`` - ``detect_frame_motion``
-- ``main._frame_motion_last_gray`` - ``detect_frame_motion``
-- ``main._frame_motion_error_cameras`` - ``detect_frame_motion``
-- ``app.state._MOTION_FRAME_W`` / ``app.state._MOTION_FRAME_H`` -
-  fallback dimensions when a standalone caller does not provide ``frame_size``
-- ``main._MOTION_PIXEL_THRESHOLD`` / ``main._MOTION_GATE_FRACTION`` /
-  ``main._MOTION_SCALE_FRACTION`` / ``main._MOTION_BACKGROUND_ALPHA`` -
-  ``detect_frame_motion`` defaults (resolved at call time, not as
-  default-arg expressions; see the note below)
-- ``main.effective_live_config`` - ``record_live_detection_history``
-  (sanity-resolves ``detection_history_minutes`` against the
-  configured live settings; tests/callers pass ``live_config``
-  kwargs explicitly so this fallback is purely defensive).
-
-**Default-arg safety on ``detect_frame_motion``.** The original main.py
-signature ``pixel_threshold=_MOTION_PIXEL_THRESHOLD`` (etc.) evaluated
-the constant at function-DEFINITION time. Because ``detect_frame_motion``
-is now defined inside ``app/detection_state.py`` which is imported during
-the Phase-26 rebind loop - BEFORE main.py's body has executed the
-``_MOTION_PIXEL_THRESHOLD`` constant assignment - the bare default
-would resolve to ``NameError`` at import time. Following the
-:mod:`app.zone_detection` precedent (``zone_motion_detections``) the
-defaults become ``None`` and the function body resolves them against
-``main._MOTION_*`` on each call. Real callers (``process_live_stream_alerts``)
-already pass explicit kwargs, so behavior is unchanged for the hot path.
+All mutable state lives in :mod:`app.state` and is reached through the
+``_state`` module object, so the helpers can be imported from any layer
+without importing the FastAPI application. The module does import OpenCV at
+import time.
 """
 
 from __future__ import annotations
@@ -1201,23 +1148,12 @@ def _detect_frame_motion_diff(camera_id: str, image: Any, *, pixel_threshold: fl
     ``image`` may be a BGR numpy array (from ``read_frame``) or JPEG bytes.  When a numpy array is provided the PIL decode is
     skipped, saving ~5-15 ms per cycle.
 
-    Threshold parameters default to module-level constants on ``app.main``
-    (resolved at call time) so operators can tune sensitivity without
-    touching code. Callers that already pass explicit kwargs
-    (e.g. ``process_live_stream_alerts``) are unaffected - this is the
-    same lazy-default pattern :mod:`app.zone_detection` uses for
-    ``zone_motion_detections``.
-
-    Note: the four tuning parameters are typed ``float | None`` rather
-    than ``float`` because the ``None`` default is resolved against
-    ``main._MOTION_*`` at call time, not at function-definition time.
-    Evaluating ``main._MOTION_PIXEL_THRESHOLD`` (or the bare-name
-    ``_MOTION_PIXEL_THRESHOLD``) as the function-default would fire
-    when ``app/detection_state.py`` is imported during main.py's
-    Phase-26 rebind loop, BEFORE the state-primitive block at
-    L376-396 has executed ``_MOTION_PIXEL_THRESHOLD = 30`` on
-    ``app.main``. The ``None`` default is deliberate, matching
-    :mod:`app.zone_detection`'s ``zone_motion_detections`` signature.
+    Threshold parameters default to the camera's live config and, when that
+    is unavailable, to the constants in :mod:`app.state`. They are resolved
+    at call time so operators can tune sensitivity without touching code.
+    Callers that pass explicit kwargs (for example
+    ``process_live_stream_alerts``) are unaffected. The ``None`` defaults are
+    deliberate: they mark a parameter that the function body resolves.
 
     Returns ``(has_motion, frame_confidence, diff_mask, raw_fraction)`` where
     ``diff_mask`` is a boolean (H×W) numpy array indicating which thumbnail

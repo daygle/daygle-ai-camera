@@ -1,4 +1,4 @@
-"""Sound-monitor helpers extracted from ``app/main.py`` (Phase-E).
+"""Sound-monitor helpers.
 
 Cluster membership:
 - ``_sound_status_reason(diagnostics)`` - pick the most-relevant class from a
@@ -13,10 +13,9 @@ State lives in ``app.state``:
 - ``_sound_detectors`` / ``_sound_detectors_lock``
 - ``_sound_statuses`` / ``_sound_statuses_lock``
 
-Pool-C reach (resolved lazily via lazy imports inside function bodies):
-- ``app.main.camera_event_recording_config``
-- ``app.main.build_stream_url``  (transitional; can move to app.utils once
-  main.py's apply_cameras_settings no longer uses it as a bare name)
+Shared dependencies:
+- ``_state.camera_event_recording_config`` (registered at startup)
+- ``app.utils.build_stream_url``
 """
 from __future__ import annotations
 

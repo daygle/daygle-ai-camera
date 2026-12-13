@@ -1,65 +1,22 @@
-"""AI subsystem helpers extracted from ``app/main.py`` (Phase-20).
+"""AI subsystem helpers: model paths, status payloads and settings validation.
 
-The 3 helpers shipped here cluster around the **AI model subsystem**:
-validating incoming AI settings payloads, computing the AI subsystem's
-status payload (model loaded / available / onnx-runtime / mode / errors / model_input_size),
-and shaping the per-request detector status response that the
-``/api/status/ai`` endpoint and the admin dashboard surface.
+The module covers the AI model subsystem:
 
-Like the prior-cluster extractions (``app/auth_gates.py`` Phase-16,
-``app/config_facades.py`` Phase-17, ``app/camera_config.py`` Phase-18,
-``app/recording_settings.py`` Phase-19), these are extracted using the
-**hybrid-pattern template**:
+- ``ai_status_payload`` / ``detector_status`` -- the AI health dict that the
+  ``/api/status/ai`` endpoint and the dashboard surface (active and configured
+  backend, mode, model and detector state, labels, ONNX Runtime availability,
+  last error, active config source).
+- ``validate_ai_settings`` -- payload validator for ``/api/settings/ai`` and
+  the model-download preflight: allowed keys, type coercion, ranges, and
+  ``HTTPException(400)`` on bad input.
+- Model path helpers (``default_model_path``, ``models_dir_file``,
+  ``project_file``, ``is_face_family_model``) and the detector load-state
+  checks (``model_exists``, ``detector_loaded_for``,
+  ``onnx_runtime_installed``, ``active_ai_config_source``).
 
-- Cluster functions reach ``main.<attr>`` at *call time* (NOT import
-  time) for their cross-module dependencies, so they continue to work
-  seamlessly when ``app/main.py`` is partially loaded during the
-  Pool A rebind loop.
-- The Pool A from-import rebinds live at the TOP of ``app/main.py``
-  (alphabetically sorted, in the existing rebind section) so that the
-  eagar-evaluation order at module load has ``main.<name>`` wired
-  correctly before any sibling-body references it as a bare name.
-
-Cluster membership:
-
-- ``ai_status_payload`` -- computes the AI status dict (active_backend,
-  configured_backend, mode, model_loaded, detector_loaded, model_path,
-  model_name, labels_path, model_exists, onnx_runtime_installed,
-  inference_available, error, last_detector_error,
-  active_config_source). The single source of truth for AI
-  subsystem health surfaced by ``/api/status/ai``.
-
-- ``detector_status`` -- wraps ``ai_status_payload`` with the
-  per-request label discovery (``load_labels``), categories from the
-  AI config, and a flat shape with ``available``/``available_labels``
-  keys for the dashboard UI. (Internal callers in main.py reference
-  both ``ai_status_payload`` and ``detector_status`` as bare names; the
-  top-of-file Pool A rebind fires before any of those bodies evaluates.)
-
-- ``validate_ai_settings`` -- the settings-router payload validator.
-  Enforces the allowed-keys allow-list, coerces types (str -> bool
-  for ``enabled``; float-range 0-1 for ``confidence`` /
-  ``iou_threshold``; allowed ``device`` values; non-negative int for
-  ``gpu_mem_limit``), raises
-  ``fastapi.HTTPException(400, ...)`` for any out-of-range input. Used
-  by ``/api/settings/ai`` (POST) and ``/api/settings/ai/download``
-  preflight (via the internal ``_do_download_model`` helper in main.py).
-
-Pool C reach sites (resolved via ``main.<attr>`` at call time):
-
-- ``main.effective_ai_config`` (Phase-17) -- ``ai_status_payload`` and
-  ``validate_ai_settings`` both default to the active AI config when
-  the caller passes ``None`` / a payload-dict respectively.
-- ``main.detector``, ``main.YOLO_MODELS``, ``main.last_detector_error``
-  -- AI subsystem singletons read by ``ai_status_payload``.
-- ``main.detector_loaded_for``, ``main.onnx_runtime_installed``,
-  ``main.model_exists``, ``main.active_ai_config_source`` -- AI
-  subsystem helpers read by ``ai_status_payload``.
-- ``main.config`` -- backend's intial AI settings (categories fallback)
-  read by ``detector_status``.
-- ``main.load_labels`` -- AI labels loader read by ``detector_status``.
-- ``main.HTTPException`` -- raised by ``validate_ai_settings`` for
-  400-level validation errors (imported from ``fastapi`` in main.py).
+Runtime singletons come from :mod:`app.state`; settings from
+:mod:`app.config_facades`. ``validate_ai_settings`` raises FastAPI's
+``HTTPException``; the module does not import the FastAPI application.
 """
 
 from __future__ import annotations

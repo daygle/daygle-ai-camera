@@ -1,8 +1,7 @@
-"""Phase-23 identity + behavior tests for app/zone_detection.py.
+"""Behavior tests for app/zone_detection.py.
 
-Mirrors the Phase-22 test_payload_validators.py pattern: fixture-driven,
-monkeypatch-maintained Pool C dependencies, with one identity test per
-extracted helper (Pool A rebind wiring) and behavior tests covering every
+Follows the tests/test_payload_validators.py pattern: fixture-driven,
+monkeypatch-maintained dependencies, with behavior tests covering every
 public path:
 
 - ``point_in_polygon`` -- 0/1/3+ point cases, even-odd parity check.
@@ -31,10 +30,6 @@ public path:
   already-normalized pass-through, missing dimensions pass-through.
 - ``get_camera_instance`` -- 404 raise, camera_instances lookup,
   HTTPException detail shape.
-
-The cross-router reach audit (23 main.<attr> test_api.py calls) rely on
-the Pool A rebind, so identity tests verify both ``hasattr(main, name)``
-and that the binding points at ``app.zone_detection``.
 """
 from __future__ import annotations
 
@@ -57,16 +52,6 @@ def zd():
     """Module handle -- pure import, no fresh load required."""
     from app import zone_detection as _zd
     return _zd
-
-
-@pytest.fixture
-def main_module():
-    """Main module handle -- assert the rebind wired every export."""
-    import app.main as _main
-    return _main
-
-
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------

@@ -54,9 +54,10 @@ def _stub_database(monkeypatch):
 
     Two cases need covering:
     1. Fresh run: app.main was preloaded but _startup() never ran -> _state.database is None.
-    2. After test_api.py's _load_app() reloads all app.* modules, the module-level
-       config_facades binding in this file becomes stale and points to an old _state
-       instance (database=None). Patch that stale _state too.
+    2. After ``tests/support.py``'s ``_load_app()`` reloads all app.* modules, the
+       module-level ``config_facades`` binding in this file becomes stale and
+       points to an old ``_state`` instance (database=None). Patch that stale
+       ``_state`` too.
     """
     class _StubDb:
         def get_setting(self, key):

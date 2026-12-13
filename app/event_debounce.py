@@ -58,17 +58,16 @@ def clear_live_camera_backoff(camera_id: str) -> None:
 def schedule_live_camera_backoff(camera_id: str, message: str) -> float:
     """Record a per-camera detection failure + apply exponential backoff (max 300s).
 
-    Mirror of ``clear_live_camera_backoff`` (Phase-27) but writes the state
-    instead of clearing it. Lives here (rather than in a new ``camera_backoff``
-    module) because the two helpers share the SAME three state primitives and
-    are called from the same ``_detect_bg`` background closure.
+    Mirror of ``clear_live_camera_backoff`` but writes the state instead of
+    clearing it. It lives here because the two helpers share the same three
+    state primitives and are called from the same background detection
+    closure.
 
-    Pool-C reach (resolved lazily via lazy imports inside function body):
+    Reaches:
     - ``_state._live_backoff_lock``, ``_state.live_detection_failure_count``,
-      ``_state.live_detection_retry_after`` (state primitives owned on state.py)
-    - ``update_live_detection_status`` (Phase-29 rebind from
-      app.detection_status)
-    - ``log_camera_diagnostic`` (top-level helper on main.py at L1265).
+      ``_state.live_detection_retry_after`` (state primitives in app.state)
+    - ``update_live_detection_status`` (imported from app.detection_status)
+    - ``log_camera_diagnostic`` (from app.diagnostics).
     """
     with _state._live_backoff_lock:
         failure_count = _state.live_detection_failure_count.get(camera_id, 0) + 1
