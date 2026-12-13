@@ -521,8 +521,9 @@ class OllamaManager:
             env_args = ['env', f'DAYGLE_OLLAMA_VERSION={target["version"]}', f'DAYGLE_OLLAMA_SHA256={target["sha256"]}']
         # Run the timeout with the installer's privileges so it can stop the
         # whole process group even when Daygle launches the installer via sudo.
+        # TERM lets the script clean up before a forced stop.
         command = self._privileged([
-            *env_args, 'timeout', '--signal=KILL', str(INSTALL_TIMEOUT_SECONDS),
+            *env_args, 'timeout', '--kill-after=5s', str(INSTALL_TIMEOUT_SECONDS),
             'bash', str(self.install_script),
         ])
         logger.info('Installing Ollama: %s', ' '.join(command))
@@ -531,7 +532,7 @@ class OllamaManager:
         try:
             process = self._popen(
                 command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, bufsize=1, cwd=str(BASE_DIR),
+                text=True, bufsize=1, cwd=str(BASE_DIR), start_new_session=True,
             )
             with process.stdout:
                 for line in process.stdout:
