@@ -17,6 +17,7 @@ pytest.importorskip("cv2")
 import app.main as app_main  # noqa: E402  -- break the circular-import gate
 assert app_main is sys.modules["app.main"]
 
+from tests.support import _m  # noqa: E402  -- reload-safe app.state handle
 from tests.test_live_track_ordering import _load_app  # noqa: E402
 
 
@@ -39,12 +40,12 @@ def _camera():
 
 
 def test_cycle_hands_detections_to_the_tracker_and_publishes_status(tmp_path, monkeypatch):
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
     import app.ptz_tracking as pt
 
-    monkeypatch.setattr(main._state, 'detector', _CatDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', _CatDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     monkeypatch.setattr(_lm, 'filter_detections_by_motion_mode', lambda detections, *a, **k: detections)
     # The tracker only takes on a moving object; this cat walks.
@@ -74,6 +75,6 @@ def test_cycle_hands_detections_to_the_tracker_and_publishes_status(tmp_path, mo
     assert pan > 0 and tilt == 0 and zoom == 0
     assert pt.MIN_PULSE_SECONDS <= duration <= pt.MAX_PULSE_SECONDS
 
-    status = main._state.live_detection_status['camera-ptz']['ptz_tracking']
+    status = state.live_detection_status['camera-ptz']['ptz_tracking']
     assert status['state'] == 'tracking' and status['label'] == 'cat'
     pt.reset_auto_tracking()

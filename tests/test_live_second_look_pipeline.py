@@ -17,6 +17,7 @@ pytest.importorskip("cv2")
 import app.main as app_main  # noqa: E402  -- break the circular-import gate
 assert app_main is sys.modules["app.main"]
 
+from tests.support import _m  # noqa: E402  -- reload-safe app.state handle
 from tests.test_live_track_ordering import _load_app  # noqa: E402
 
 
@@ -62,11 +63,11 @@ def _camera(profile: dict) -> dict:
     }
 
 
-def _run(main, monkeypatch, profile):
+def _run(state, monkeypatch, profile):
     import app.live_monitor as _lm
     detector = _NearMissDetector()
-    monkeypatch.setattr(main._state, 'detector', detector)
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', detector)
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     # Keep the person regardless of moving/still classification.
     monkeypatch.setattr(_lm, 'filter_detections_by_motion_mode', lambda detections, *a, **k: detections)
@@ -94,13 +95,13 @@ def test_second_look_off_runs_one_pass_and_logs_the_near_miss_as_faint(tmp_path,
     still below the 0.45 threshold (no person), but the recording's detection
     log now shows it as dropped below the detection minimum."""
     import app.live_monitor as _lm
-    main = _load_app(tmp_path, monkeypatch)
-    main._state.live_detection_history.pop('camera-yard', None)
-    detector, people = _run(main, monkeypatch, {})
+    state = _load_app(tmp_path, monkeypatch)
+    state.live_detection_history.pop('camera-yard', None)
+    detector, people = _run(state, monkeypatch, {})
     assert len(detector.calls) == 1
     assert detector.calls[0][1] == pytest.approx(_lm.FAINT_LOG_FLOOR)
     assert not people  # the 0.35 near-miss is below the threshold
-    history = main._state.live_detection_history.get('camera-yard')
+    history = state.live_detection_history.get('camera-yard')
     assert history and history[-1][1] == []
     assert [(d['label'], d['reason']) for d in history[-1][2]] == [
         ('person', 'Below the detection minimum (0.35 < 0.45)'),
@@ -109,8 +110,8 @@ def test_second_look_off_runs_one_pass_and_logs_the_near_miss_as_faint(tmp_path,
 
 
 def test_second_look_confirms_a_near_miss(tmp_path, monkeypatch):
-    main = _load_app(tmp_path, monkeypatch)
-    detector, people = _run(main, monkeypatch, {'object_detection_second_look': True})
+    state = _load_app(tmp_path, monkeypatch)
+    detector, people = _run(state, monkeypatch, {'object_detection_second_look': True})
     # One full-frame pass (asked down to the log floor, below Second Look's
     # 0.27), then crop + mirrored crop.
     assert len(detector.calls) == 3
@@ -118,14 +119,14 @@ def test_second_look_confirms_a_near_miss(tmp_path, monkeypatch):
     assert all(shape != (720, 1280) for shape, _conf, _mean in detector.calls[1:])
     assert people and people[0].get('second_look') is True
     assert people[0]['confidence'] >= 0.45
-    kept = main._state.live_detection_history['camera-yard'][-1][1]
+    kept = state.live_detection_history['camera-yard'][-1][1]
     assert kept[0]['detector_pass'] == 'full_frame'
     assert kept[0]['second_look'] is True
 
 
 def test_low_light_feeds_the_detector_an_enhanced_copy(tmp_path, monkeypatch):
-    main = _load_app(tmp_path, monkeypatch)
-    detector, _people = _run(main, monkeypatch, {'object_detection_low_light': 'auto'})
+    state = _load_app(tmp_path, monkeypatch)
+    detector, _people = _run(state, monkeypatch, {'object_detection_low_light': 'auto'})
     # The dark 20/255 frame reaches the detector brightened by CLAHE.
     assert detector.calls[0][2] > 21
 

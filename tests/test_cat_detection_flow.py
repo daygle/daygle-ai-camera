@@ -30,6 +30,7 @@ if str(REPO_ROOT) not in sys.path:
 import app.main as app_main  # noqa: E402  -- break the circular-import gate
 assert app_main is sys.modules["app.main"]
 
+from tests.support import _m  # noqa: E402  -- reload-safe app.state handle
 from tests.test_live_track_ordering import _load_app  # noqa: E402
 
 CYCLE_SECONDS = 0.5
@@ -62,14 +63,14 @@ def _drive(tmp_path, monkeypatch, positions, *, rule_label='cat', record=True, l
     """Run one cycle per entry of ``positions``: the cat's box x, None when it
     is out of view, or a list of ``_seen`` detections. Returns per-cycle
     results and the AI-routed alerts."""
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as lm
 
     settings = _camera(rule_label, record=record)
     if rules is not None:
         settings['detection']['zones'][0]['object_rules'] = rules
     if live:
-        main.database.set_setting('live', live, main.utc_now())
+        state.database.set_setting('live', live, _m().utils.utc_now())
     in_view: dict = {'value': []}
 
     class CatDetector:
@@ -80,8 +81,8 @@ def _drive(tmp_path, monkeypatch, positions, *, rule_label='cat', record=True, l
         def detect_image(self, _image, confidence=None):
             return [dict(seen, box=dict(seen['box'])) for seen in in_view['value']]
 
-    monkeypatch.setattr(main._state, 'detector', CatDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', CatDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
 
     def cat_motion(*_args, **_kwargs):
         mask = np.zeros((MASK_H, MASK_W), dtype=bool)
@@ -125,13 +126,13 @@ def _drive(tmp_path, monkeypatch, positions, *, rule_label='cat', record=True, l
         cats = [d for d in final.get('detections') or [] if d.get('label') == 'cat']
         results.append({'event_id': event_id, 'state': final.get('state'), 'cats': cats,
                          'reason': final.get('reason')})
-    return main, settings, results, routed
+    return state, settings, results, routed
 
 
 def test_cat_entering_is_detected_followed_verified_and_alerted_once(tmp_path, monkeypatch):
     # Walks in from the left at 2-6% of the frame per cycle.
     positions = [0.05, 0.07, 0.10, 0.15, 0.21, 0.27]
-    _main, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
+    _state, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
 
     assert results[0]['event_id'] is not None and results[0]['state'] == 'alerted'
     assert all(result['event_id'] is None for result in results[1:]), 'one alert while it stays in view'
@@ -150,7 +151,7 @@ def test_cat_entering_is_detected_followed_verified_and_alerted_once(tmp_path, m
 def test_group_rule_alerts_verifies_the_group_and_is_watched(tmp_path, monkeypatch):
     from app.detection_status import _watched_status_labels
 
-    _main, settings, results, routed = _drive(
+    _state, settings, results, routed = _drive(
         tmp_path, monkeypatch, [0.05, 0.07, 0.09], rule_label='pet', record=False,
     )
     assert results[0]['event_id'] is not None
@@ -166,7 +167,7 @@ def test_cat_that_leaves_and_returns_alerts_again(tmp_path, monkeypatch):
     # extension step): the return is a new sighting.
     away = 100
     positions = [0.05, 0.07] + [None] * away + [0.50, 0.52]
-    _main, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
+    _state, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
     alerted = [index for index, result in enumerate(results) if result['event_id'] is not None]
     assert alerted == [0, 2 + away]
     assert len(routed) == 2
@@ -177,7 +178,7 @@ def test_cat_that_leaves_and_returns_alerts_again(tmp_path, monkeypatch):
 def test_cat_out_of_view_briefly_does_not_alert_again(tmp_path, monkeypatch):
     # Hidden behind a bush for a few cycles: still the same visit.
     positions = [0.05, 0.08, None, None, None, 0.20, 0.23]
-    _main, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
+    _state, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
     assert [result['event_id'] is not None for result in results].count(True) == 1
     assert len(routed) == 1
 
@@ -187,7 +188,7 @@ def test_one_cat_read_as_other_animals_at_night_alerts_once(tmp_path, monkeypatc
     # cycles. Counted by label, an ``animal`` rule alerted once per flip.
     labels = ['cat', 'dog', 'bird', 'cat', 'dog', 'cat']
     frames = [[_seen(label, 0.10 + 0.03 * index)] for index, label in enumerate(labels)]
-    _main, _settings, results, routed = _drive(tmp_path, monkeypatch, frames, rule_label='animal')
+    _state, _settings, results, routed = _drive(tmp_path, monkeypatch, frames, rule_label='animal')
     assert [index for index, result in enumerate(results) if result['event_id'] is not None] == [0]
     assert [[alert['label'] for alert in alerts] for _event, alerts in routed] == [['cat']]
 
@@ -196,14 +197,14 @@ def test_a_real_second_animal_elsewhere_still_alerts(tmp_path, monkeypatch):
     frames = [[_seen('cat', 0.10 + 0.03 * index)] for index in range(3)] + [
         [_seen('cat', 0.19 + 0.03 * index), _seen('dog', 0.80 - 0.03 * index)] for index in range(3)
     ]
-    _main, _settings, results, routed = _drive(tmp_path, monkeypatch, frames, rule_label='animal')
+    _state, _settings, results, routed = _drive(tmp_path, monkeypatch, frames, rule_label='animal')
     assert [index for index, result in enumerate(results) if result['event_id'] is not None] == [0, 3]
     assert [[alert['label'] for alert in alerts] for _event, alerts in routed] == [['cat'], ['dog']]
 
 
 def test_status_names_the_confirmation_wait(tmp_path, monkeypatch):
     live = {'detection_confirm_frames': 2, 'detection_confirm_window': 3}
-    _main, _settings, results, _routed = _drive(tmp_path, monkeypatch, [0.10, 0.13], live=live)
+    _state, _settings, results, _routed = _drive(tmp_path, monkeypatch, [0.10, 0.13], live=live)
     assert results[0]['reason'] == 'Cat: Not confirmed yet (needs 2 of 3 cycles)'
     assert results[1]['event_id'] is not None
 
@@ -237,7 +238,7 @@ def test_cat_the_detector_calls_a_person_alerts_as_a_cat_after_ai_check(tmp_path
     frames = [[_seen('person', 0.10 + 0.03 * index)] for index in range(3)] + [
         [_seen('cat', 0.19 + 0.03 * index)] for index in range(3)
     ]
-    _main, _settings, results, _routed = _drive(
+    _state, _settings, results, _routed = _drive(
         tmp_path, monkeypatch, frames, rules=[_rule('person'), _rule('cat', verify=False)], setup=real_verification,
     )
     assert [index for index, result in enumerate(results) if result['event_id'] is not None] == [0]
@@ -255,7 +256,7 @@ def test_distant_cat_the_detector_catches_every_other_cycle(tmp_path, monkeypatc
         return [seen]
 
     live = {'detection_confirm_frames': 2, 'detection_confirm_window': 3}
-    _main, _settings, results, routed = _drive(tmp_path, monkeypatch, [distant(index) for index in range(12)], live=live)
+    _state, _settings, results, routed = _drive(tmp_path, monkeypatch, [distant(index) for index in range(12)], live=live)
     assert [index for index, result in enumerate(results) if result['event_id'] is not None] == [2]
     assert len(routed) == 1
     assert {result['cats'][0]['track_id'] for result in results if result['cats']} == {1}
@@ -289,7 +290,7 @@ def _dog_reading(count: int) -> list:
 
 def test_cat_the_detector_calls_a_dog_alerts_on_the_models_yes(tmp_path, monkeypatch):
     delivered, calls = [], []
-    _main, _settings, results, _routed = _drive(
+    _state, _settings, results, _routed = _drive(
         tmp_path, monkeypatch, _dog_reading(5), rules=[_rule('cat')],
         setup=_model_replies(monkeypatch, {'reason': 'a cat', 'present': True}, delivered, calls),
     )
@@ -303,7 +304,7 @@ def test_dog_reading_the_model_rejects_or_cannot_check_never_alerts(tmp_path, mo
 
     for reply in ({'reason': 'a dog', 'present': False}, VerificationError('timed out')):
         delivered, calls = [], []
-        _main, _settings, _results, _routed = _drive(
+        _state, _settings, _results, _routed = _drive(
             tmp_path, monkeypatch, _dog_reading(4), rules=[_rule('cat')],
             setup=_model_replies(monkeypatch, reply, delivered, calls),
         )
@@ -311,7 +312,7 @@ def test_dog_reading_the_model_rejects_or_cannot_check_never_alerts(tmp_path, mo
 
 
 def test_dog_reading_is_left_alone_without_ai_check(tmp_path, monkeypatch):
-    _main, _settings, results, routed = _drive(
+    _state, _settings, results, routed = _drive(
         tmp_path, monkeypatch, _dog_reading(3), rules=[_rule('cat', verify=False)],
     )
     assert routed == [] and all(result['event_id'] is None for result in results)
@@ -320,7 +321,7 @@ def test_dog_reading_is_left_alone_without_ai_check(tmp_path, monkeypatch):
 def test_animal_rule_alerts_as_the_kind_the_model_names(tmp_path, monkeypatch):
     delivered, calls = [], []
     frames = [[_seen('bird', 0.10 + 0.03 * index)] for index in range(4)]
-    _main, _settings, results, _routed = _drive(
+    _state, _settings, results, _routed = _drive(
         tmp_path, monkeypatch, frames, rules=[_rule('animal')],
         setup=_model_replies(monkeypatch, {'reason': 'a cat', 'present': True, 'kind': 'cat'}, delivered, calls),
     )
@@ -337,14 +338,14 @@ def test_cat_stepping_out_from_cover_is_followed_and_alerts_on_time(tmp_path, mo
 
     frames = [at(0.50, 0.03), at(0.50, 0.06), at(0.50, 0.09), at(0.51, 0.10), at(0.54, 0.10)]
     live = {'detection_confirm_frames': 2, 'detection_confirm_window': 3}
-    _main, _settings, results, _routed = _drive(tmp_path, monkeypatch, frames, live=live)
+    _state, _settings, results, _routed = _drive(tmp_path, monkeypatch, frames, live=live)
     assert [index for index, result in enumerate(results) if result['event_id'] is not None] == [1]
     assert all(result['cats'] and result['cats'][0]['motion_state'] == 'moving' for result in results)
 
 
 def test_sitting_cat_stays_on_the_live_view_without_alerting(tmp_path, monkeypatch):
     positions = [0.10, 0.14, 0.18] + [0.20] * 12
-    _main, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
+    _state, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
     assert len(routed) == 1
     assert all(result['cats'] for result in results), 'never vanishes from the live view'
     assert results[-1]['cats'][0]['motion_state'] == 'still'
@@ -354,7 +355,7 @@ def test_sitting_cat_stays_on_the_live_view_without_alerting(tmp_path, monkeypat
 def test_sitting_cat_stays_on_clip_playback_display_only(tmp_path, monkeypatch):
     positions = [0.10, 0.14, 0.18] + [0.20] * 8
     start = time.time()
-    _main, _settings, results, _routed = _drive(tmp_path, monkeypatch, positions)
+    _state, _settings, results, _routed = _drive(tmp_path, monkeypatch, positions)
     # Imported after _drive: the test app reloads the app modules.
     from app.detection_state import build_track_from_live_history
     assert results[-1]['cats'][0]['motion_state'] == 'still'
@@ -376,7 +377,7 @@ def test_a_persons_head_read_as_a_cat_never_shows_or_alerts(tmp_path, monkeypatc
                 'box': {'x': 0.433 + dx, 'y': 0.218, 'width': 0.102, 'height': 0.149}}
         return [person, head]
 
-    _main, _settings, results, routed = _drive(
+    _state, _settings, results, routed = _drive(
         tmp_path, monkeypatch, [frame(0.02 * index) for index in range(4)],
         rules=[_rule('cat', verify=False), _rule('person', verify=False)],
     )

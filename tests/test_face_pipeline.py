@@ -152,8 +152,8 @@ def test_late_face_alert_is_not_swallowed_by_the_person_event(tmp_path, monkeypa
     from tests.support import _load_app, _m
 
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
     mods = _m()
+    state = mods.state
     plan = {'face_alert': False}
 
     class FakeDetector:
@@ -164,13 +164,13 @@ def test_late_face_alert_is_not_swallowed_by_the_person_event(tmp_path, monkeypa
         def detect_image(self, _image, confidence=None):
             return [{'label': 'person', 'confidence': 0.9, 'box': {'x': 200, 'y': 120, 'width': 200, 'height': 400}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     monkeypatch.setattr(mods.live_monitor, 'known_face_rules_for_camera', lambda _cam, _dets: [
         {'rule_name': 'Alice', 'face_rule_id': 'alice', 'zone_id': '', 'label': 'face', 'confidence': 0.9,
          'message': 'Alert triggered: Alice detected'},
     ] if plan['face_alert'] else [])
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, mods.utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, mods.utils.utc_now())
     zone = {'id': 'porch', 'name': 'Porch', 'x': 0, 'y': 0, 'width': 1, 'height': 1, 'monitor_motion': False,
             'monitor_objects': True, 'object_rules': [{'label': 'person', 'enabled': True, 'min_confidence': 0.5,
                                                        'cooldown_seconds': 60, 'record_on_detect': True}]}
@@ -191,7 +191,7 @@ def test_late_face_alert_is_not_swallowed_by_the_person_event(tmp_path, monkeypa
     plan['face_alert'] = True
     face_event = cycle(1.0)
     assert face_event is not None, 'the recognised face must not be swallowed by the person event'
-    alerts = [row['rule_name'] for row in main.database.alerts(limit=20)]
+    alerts = [row['rule_name'] for row in state.database.alerts(limit=20)]
     assert 'Alice' in alerts
 
 

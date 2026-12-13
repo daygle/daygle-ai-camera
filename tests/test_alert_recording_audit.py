@@ -33,13 +33,14 @@ class _TwoPeopleDetector:
 def test_two_people_in_one_frame_send_one_alert(tmp_path, monkeypatch):
     np = pytest.importorskip('numpy')
     pytest.importorskip('cv2')
+    from tests.support import _m
     from tests.test_live_track_ordering import _load_app
 
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as _lm
 
-    monkeypatch.setattr(main._state, 'detector', _TwoPeopleDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', _TwoPeopleDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     monkeypatch.setattr(_lm, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
     monkeypatch.setattr(_lm, 'filter_detections_by_motion_mode', lambda detections, *a, **k: detections)
     sent: list[list[dict]] = []
@@ -62,7 +63,7 @@ def test_two_people_in_one_frame_send_one_alert(tmp_path, monkeypatch):
     assert event_id is not None
     [[alert]] = sent
     assert alert['label'] == 'person' and alert['confidence'] == pytest.approx(0.9)
-    rows = [row for row in main.database.alerts(limit=10) if row.get('event_id') == event_id]
+    rows = [row for row in state.database.alerts(limit=10) if row.get('event_id') == event_id]
     assert len(rows) == 1
 
 

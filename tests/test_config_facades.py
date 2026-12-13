@@ -381,7 +381,7 @@ def test_get_camera_config_falls_back_to_camera_config_when_runtime_list_empty(m
 
 
 class _FakeDb:
-    """Minimal double for ``app.main.database`` exposing only ``get_setting``.
+    """Minimal double for ``app.state.database`` exposing only ``get_setting``.
     Returns None for unknown keys (matches the real DB's behavior).
     """
     def __init__(self, settings: dict) -> None:

@@ -19,8 +19,8 @@ from tests.support import _load_app, _m
 def _run(tmp_path, monkeypatch, *, now_hm, notify=('20:00', '06:00'), push=True):
     _load_app(tmp_path, monkeypatch)
     import app.alert_dispatch as alert_dispatch
-    import app.main as main
     mods = _m()
+    state = mods.state
 
     class FakeDetector:
         backend = 'onnx'
@@ -31,15 +31,15 @@ def _run(tmp_path, monkeypatch, *, now_hm, notify=('20:00', '06:00'), push=True)
             return [{'label': 'person', 'confidence': 0.8,
                      'box': {'x': 400, 'y': 200, 'width': 120, 'height': 300}}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     monkeypatch.setattr(alert_dispatch, '_now_hm_in_admin_tz', lambda: now_hm)
     verified = []
     monkeypatch.setattr(
         mods.live_monitor, 'submit_alert_notification_with_verification',
         lambda triggered, event_id, *_a, **_k: verified.append([a['rule_name'] for a in triggered]),
     )
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, mods.utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, mods.utils.utc_now())
     rule = {'label': 'person', 'enabled': True, 'min_confidence': 0.5, 'cooldown_seconds': 30, 'alert_schedules': [{'push_enabled': push, 'email_enabled': False, 'notify_start': notify[0], 'notify_end': notify[1]}]}
     settings = {
         'id': 'driveway', 'name': 'Driveway',
@@ -54,7 +54,7 @@ def _run(tmp_path, monkeypatch, *, now_hm, notify=('20:00', '06:00'), push=True)
         settings, enforce_interval=False,
     )
     assert event_id is not None, 'the detection is still an event outside the window'
-    return main.database.get_event(event_id), verified
+    return state.database.get_event(event_id), verified
 
 
 def test_detection_outside_the_notify_window_is_not_an_alert(tmp_path, monkeypatch):

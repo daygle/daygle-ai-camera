@@ -22,6 +22,7 @@ if str(REPO_ROOT) not in sys.path:
 import app.main as app_main  # noqa: E402  -- break the circular-import gate
 assert app_main is sys.modules['app.main']
 
+from tests.support import _m  # noqa: E402  -- reload-safe app.state handle
 from tests.test_live_track_ordering import _load_app  # noqa: E402
 
 
@@ -43,7 +44,7 @@ def _seen(label, x):
 
 
 def _setup(tmp_path, monkeypatch, model_reply=None):
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.ai_verification as av
     import app.live_monitor as lm
 
@@ -57,8 +58,8 @@ def _setup(tmp_path, monkeypatch, model_reply=None):
         def detect_image(self, image, confidence=None):
             return [dict(d, box=dict(d['box'])) for d in scene.get(image.decode().split(':', 1)[1], [])]
 
-    monkeypatch.setattr(main._state, 'detector', SceneDetector())
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', SceneDetector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
 
     def motion(camera_id, *_args, **_kwargs):
         mask = np.zeros((90, 160), dtype=bool)

@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 import app.main as app_main  # noqa: E402  -- break the circular-import gate
 assert app_main is sys.modules['app.main']
 
+from tests.support import _m  # noqa: E402  -- reload-safe app.state handle
 from tests.test_live_track_ordering import _load_app  # noqa: E402
 
 W, H, MODEL_INPUT = 1280, 720, 640
@@ -74,7 +75,7 @@ class _PixelDetector:
 
 
 def _drive(tmp_path, monkeypatch, scenes, live=None):
-    main = _load_app(tmp_path, monkeypatch)
+    state = _load_app(tmp_path, monkeypatch)
     import app.live_monitor as lm
 
     settings = {'id': 'cam-options', 'name': 'Garden', 'recording': {'continuous': False},
@@ -85,10 +86,10 @@ def _drive(tmp_path, monkeypatch, scenes, live=None):
                                       'alert_schedules': [{'push_enabled': True}]}],
                 }]}}
     if live:
-        main.database.set_setting('live', live, main.utc_now())
+        state.database.set_setting('live', live, _m().utils.utc_now())
     detector = _PixelDetector()
-    monkeypatch.setattr(main._state, 'detector', detector)
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, main.utc_now())
+    monkeypatch.setattr(state, 'detector', detector)
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx'}, _m().utils.utc_now())
     current = {'cats': []}
 
     def motion(*_args, **_kwargs):

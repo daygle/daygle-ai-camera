@@ -104,9 +104,9 @@ def test_follow_window_expires_and_is_per_camera():
 
 def test_live_pipeline_saves_follow_boxes_to_the_track_without_new_events(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
     from app.detection_state import build_track_from_live_history
     mods = _m()
+    state, utils = mods.state, mods.utils
     plan = {'motion': False, 'follow_x': None}
 
     class FakeDetector:
@@ -129,13 +129,13 @@ def test_live_pipeline_saves_follow_boxes_to_the_track_without_new_events(tmp_pa
         return [{'confidence': 0.4, 'motion_fraction': 0.008, 'zone_id': 'street', 'zone_name': 'Street',
                  'box': {'x': plan['follow_x'], 'y': 0.2, 'width': 0.2, 'height': 0.2}, 'motion_follow': True}]
 
-    monkeypatch.setattr(main._state, 'detector', FakeDetector())
+    monkeypatch.setattr(state, 'detector', FakeDetector())
     monkeypatch.setattr(mods.live_monitor, 'zone_motion_detections', zone_motion)
     monkeypatch.setattr(mods.live_monitor, 'zone_motion_follow_detections', follow)
     monkeypatch.setattr(mods.live_monitor, 'confirm_motion_detections', lambda _cam, detections, **_kw: detections)
-    main.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, main.utc_now())
-    main.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, main.utc_now())
-    main.database.set_setting('live', {'motion_object_grace_seconds': 0}, main.utc_now())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, utils.utc_now())
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}, 'still_alerts': {}}, utils.utc_now())
+    state.database.set_setting('live', {'motion_object_grace_seconds': 0}, utils.utc_now())
     camera_id = 'cam-truck'
     motion_follow.forget_camera(camera_id)
     settings = {'id': camera_id, 'name': 'Front', 'detection': {'zones': [ZONE]},
@@ -164,4 +164,4 @@ def test_live_pipeline_saves_follow_boxes_to_the_track_without_new_events(tmp_pa
     track = build_track_from_live_history(camera_id, base - 2, base + motion_follow.FOLLOW_SECONDS + 2)
     xs = [d['box']['x'] for sample in track for d in sample['detections'] if d.get('label') == 'motion']
     assert xs == [0.1, 0.3, 0.5, 0.7]
-    assert [event['id'] for event in main.database.search_events(limit=10)] == [event_id]
+    assert [event['id'] for event in state.database.search_events(limit=10)] == [event_id]

@@ -58,18 +58,15 @@ class _StubDb:
 
 @pytest.fixture(autouse=True)
 def _stub_database(monkeypatch):
-    """Ensure _state.database and main.database are stub objects for tests that
+    """Ensure _state.database is a stub object for tests that
     don't use _load_app (i.e. lifespan has not run and singletons are None).
 
     Individual tests that need specific return values replace _state.database
     with their own stub via monkeypatch.setattr(_state, 'database', ...).
     """
     import app.state as _s
-    import app.main as _m
     if _s.database is None:
-        stub = _StubDb()
-        monkeypatch.setattr(_s, 'database', stub)
-        monkeypatch.setattr(_m, 'database', stub)
+        monkeypatch.setattr(_s, 'database', _StubDb())
 
 
 @pytest.fixture

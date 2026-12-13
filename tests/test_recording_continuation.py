@@ -18,10 +18,10 @@ CONFIG = {'extension_step_seconds': 45, 'post_event_seconds': 15, 'max_clip_seco
 @pytest.fixture()
 def clip(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
-    import app.main as main
     mods = _m()
+    state = mods.state
     now = datetime.now(timezone.utc)
-    recording_id = main.database.add_recording(
+    recording_id = state.database.add_recording(
         event_id=None, camera_id='camera-1',
         started_at=(now - timedelta(seconds=10)).isoformat(), ended_at=now.isoformat(),
         duration_seconds=10.0, file_path=str(tmp_path / 'clip.mp4'), thumbnail_path=None,
@@ -37,11 +37,11 @@ def clip(tmp_path, monkeypatch):
         'last_object_ts': now.timestamp(),
         'extension_runs': [],
     }
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings['camera-1'] = session
-    yield main, mods.recording_extension, session, now.timestamp(), recording_id
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings.pop('camera-1', None)
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings['camera-1'] = session
+    yield state, mods.recording_extension, session, now.timestamp(), recording_id
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings.pop('camera-1', None)
 
 
 def _continue(ext, ts, motion=None, still=None):
@@ -60,7 +60,7 @@ def _still_car(track_id=7):
 
 
 def test_motion_after_the_object_keeps_the_clip_going(clip):
-    main, ext, session, now, recording_id = clip
+    state, ext, session, now, recording_id = clip
     assert _continue(ext, now + 20, motion=_motion()) == recording_id
     # Extended by the post-event time, not the 45s extension step.
     assert session['capture_deadline_ts'] == pytest.approx(now + 35)
@@ -74,9 +74,9 @@ def test_nothing_happening_does_not_extend(clip):
 
 
 def test_motion_never_starts_a_clip(clip):
-    main, ext, _session, now, _rid = clip
-    with main._state.active_rtsp_recordings_lock:
-        main._state.active_rtsp_recordings.pop('camera-1', None)
+    state, ext, _session, now, _rid = clip
+    with state.active_rtsp_recordings_lock:
+        state.active_rtsp_recordings.pop('camera-1', None)
     assert _continue(ext, now + 5, motion=_motion()) is None
 
 
@@ -99,7 +99,7 @@ def test_a_still_object_the_clip_never_followed_does_not_continue_it(clip):
 
 
 def test_extensions_coalesce_into_runs_and_are_stored(clip):
-    main, ext, session, now, recording_id = clip
+    state, ext, session, now, recording_id = clip
     for offset in (1.0, 1.5, 2.0):
         ext.extend_active_rtsp_recording(
             camera_id='camera-1', event_time=datetime.fromtimestamp(now + offset, tz=timezone.utc).isoformat(),
@@ -114,7 +114,7 @@ def test_extensions_coalesce_into_runs_and_are_stored(clip):
     assert [run['reason'] for run in runs] == ['object', 'motion']
     assert runs[0]['label'] == 'car'
     assert runs[0]['end'] == pytest.approx(now + 2.0)
-    stored = main.database.get_recording(recording_id)['extensions']
+    stored = state.database.get_recording(recording_id)['extensions']
     assert [run['reason'] for run in stored['runs']] == ['object', 'motion']
     assert stored['original_end'] == datetime.fromtimestamp(now + 15, tz=timezone.utc).isoformat()
 
@@ -136,8 +136,8 @@ def test_max_clip_duration_still_caps_continuation(clip):
 
 
 def test_recording_rows_parse_extensions_safely(clip):
-    main, _ext, _session, _now, recording_id = clip
-    assert main.database.get_recording(recording_id)['extensions'] is None
-    with main.database.connect() as db:
+    state, _ext, _session, _now, recording_id = clip
+    assert state.database.get_recording(recording_id)['extensions'] is None
+    with state.database.connect() as db:
         db.execute("UPDATE recordings SET extensions = 'not json' WHERE id = ?", (recording_id,))
-    assert main.database.get_recording(recording_id)['extensions'] is None
+    assert state.database.get_recording(recording_id)['extensions'] is None
