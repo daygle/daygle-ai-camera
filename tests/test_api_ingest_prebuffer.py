@@ -1,8 +1,7 @@
 """API integration tests: RTSP ingest workers, prebuffer segments, and clip-duration probing.
 
-Split out of the former monolithic tests/test_api.py; the shared harness
-(LocalClient, _load_app, _server, _login, _setup_admin, …) lives in
-tests/support.py.
+This suite uses the shared harness in tests/support.py
+(LocalClient, _load_app, _server, _login, _setup_admin, …).
 """
 import os
 import subprocess

@@ -16,7 +16,7 @@
    Email/Push alert fires the alert but must not silently force a recording
    when Record is off.
 
-The app-level test reuses the ``_load_app`` pattern from ``tests/test_api.py``
+The app-level test reuses the ``_load_app`` pattern from ``tests/support.py``
 (config.yaml + app-namespace wipe + explicit ``_startup``), while the unit
 tests exercise the extracted modules directly. ``import app.main`` is preloaded
 at module top to break the circular-import gate (same pattern as

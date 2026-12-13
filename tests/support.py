@@ -1,4 +1,4 @@
-"""Shared pytest harness extracted from the former monolithic tests/test_api.py.
+"""Shared pytest harness for the API integration suites (tests/test_api_*.py).
 
 Holds the HTTP client (LocalClient), app-bootstrap (_load_app/_server), and
 fixture helpers imported by the tests/test_api_*.py suites and by

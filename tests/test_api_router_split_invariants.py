@@ -52,11 +52,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# The former monolithic tests/test_api.py was split into tests/support.py
-# (shared harness) + tests/test_api_<theme>.py (themed suites). The invariant
-# walkers below scan the whole set so the main.<attr> and request-path coverage
-# assertions stay enforced across the split. This file (itself matching the
-# test_api_*.py glob) is excluded.
+# The API integration suites are tests/support.py (shared harness) plus the
+# themed tests/test_api_<theme>.py modules. The invariant walkers below scan
+# the whole set so the main.<attr> and request-path coverage assertions stay
+# enforced across those files. This file (itself matching the test_api_*.py
+# glob) is excluded.
 TEST_API_FILES = [
     PROJECT_ROOT / 'tests' / 'support.py',
     *sorted(
@@ -266,9 +266,9 @@ def test_hybrid_pattern_rule_docstring_is_present():
 
 def test_every_request_path_has_a_registered_route(tmp_path, monkeypatch, caplog):
     """Phase-2 invariant. Every literal ``LocalClient.request('<path>', ...)``
-    in ``tests/test_api.py`` must match a registered FastAPI route (matched
-    via Starlette's ``route.path_regex``). This is the assertion that would
-    have caught the e365ec5 regression: that Phase-2 attempt's path-agnostic
+    in the ``tests/test_api_*.py`` suites must match a registered FastAPI
+    route (matched via Starlette's ``route.path_regex``). This is the
+    assertion that would have caught the e365ec5 regression: that Phase-2 attempt's path-agnostic
     splice deleted EVERY ``@app.X(...)`` decorator and left every endpoint
     unrouted.
 
@@ -278,8 +278,9 @@ def test_every_request_path_has_a_registered_route(tmp_path, monkeypatch, caplog
     caplog.set_level(logging.INFO)
     test_paths, ignored = _collect_test_request_paths()
     # Sanity floor against the AST walker going vacuous: a future refactor in
-    # tests/test_api.py could rename `LocalClient.request` and silently start
-    # "passing" 0/0. Fail loudly here so the regression is mechanically visible.
+    # the ``tests/test_api_*.py`` suites could rename `LocalClient.request`
+    # and silently start "passing" 0/0. Fail loudly here so the regression is
+    # mechanically visible.
     assert len(test_paths) > 50, (
         f'AST walker for LocalClient.request(...) found only {len(test_paths)} '
         f'callsites - has the walker gone vacuous? Review any refactor that '
@@ -428,7 +429,7 @@ def test_app_api_imports_in_main_are_consumed():
     in ``app/main.py`` must be consumed somewhere - either as a bare-name
     read in ``app/main.py`` (the ``include_router`` pattern), as
     ``main.<attr>`` *inside* ``app/main.py``, or as ``main.<attr>`` in
-    ``tests/test_api.py`` (the Phase-3 back-compat-alias pattern, e.g.
+    ``tests/test_api_*.py`` (the Phase-3 back-compat-alias pattern, e.g.
     ``main.recording_detail``).
 
     Truly unused imports should be DROPPED to reduce module-load cost on
@@ -440,7 +441,7 @@ def test_app_api_imports_in_main_are_consumed():
     ``from app.api.recordings_router import recording_detail`` after a
     one-off orphan-audit walked only ``app/main.py`` and saw exactly one
     occurrence of ``recording_detail`` (the import itself). It missed
-    that ``tests/test_api.py`` accesses the binding as
+    that the ``tests/test_api_*.py`` suites access the binding as
     ``main.recording_detail(recording_id)``. The resulting 3-test failure
     was caught by ``test_all_main_attr_references_resolve_on_app_main``
     AFTER the bad edit; this invariant catches the same regression class

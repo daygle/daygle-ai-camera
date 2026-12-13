@@ -9,7 +9,8 @@ choose its own IP by sending the header); loopback caller without the header
 returns the loopback direct; non-loopback caller ignores XFF (so a hostile
 client can't spoof its IP).
 
-End-to-end ``require_admin`` HTTP gating is covered in ``tests/test_api.py``.
+End-to-end ``require_admin`` HTTP gating is covered in
+``tests/test_api_auth_settings.py``.
 """
 
 from __future__ import annotations
