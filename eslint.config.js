@@ -271,6 +271,16 @@ const WEB_SHARED_GLOBALS = {
   // on the Zones page. Loaded after zone_detection_cards.js, before zones.js.
   bindObjectRuleControls: 'readonly',
 
+  // web/zone_geometry.js - the zone polygon shape helpers: the full-frame
+  // test, the in-session undo of a shape conversion, rectangle points and the
+  // stored bounds. Loaded after zone_rule_cards.js, before zones.js.
+  isFullFrameZone: 'readonly',
+  convertZoneToFullFrame: 'readonly',
+  restorePreviousZoneShape: 'readonly',
+  undoLastShapeConversion: 'readonly',
+  rectanglePoints: 'readonly',
+  updateZoneBounds: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -286,7 +296,6 @@ const WEB_SHARED_GLOBALS = {
   // declared with `let` here and reassigned by the canvas script;
   // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
   normalizeZone: 'readonly',
-  isFullFrameZone: 'readonly',
   markZoneUnsaved: 'readonly',
   setAddZoneLabel: 'readonly',
   drawingMode: 'writable',

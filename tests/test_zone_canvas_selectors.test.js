@@ -115,3 +115,18 @@ test('the rule binding script loads before zones.js', () => {
   assert.ok(cardsTag < bindingsTag, 'zone_rule_bindings.js must load after zone_detection_cards.js');
   assert.ok(bindingsTag < zonePage, 'zone_rule_bindings.js must load before zones.js');
 });
+
+// The polygon shape helpers moved out of zones.js into web/zone_geometry.js.
+// The zone rows, the Shape toggle, Ctrl+Z and normalizeZone call them, and
+// zone_list.js and zone_canvas_markup.js read isFullFrameZone while they render.
+test('the zone geometry script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const geometryTag = index('zone_geometry.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(geometryTag >= 0, 'zones.html does not load zone_geometry.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(geometryTag < listTag, 'zone_geometry.js must load before zone_list.js: it defines isFullFrameZone');
+  assert.ok(geometryTag < zonePage, 'zone_geometry.js must load before zones.js');
+});
