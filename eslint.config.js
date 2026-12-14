@@ -170,6 +170,16 @@ const WEB_SHARED_GLOBALS = {
   normalizeAlertSchedules: 'readonly',
   ruleToggleCell: 'readonly',
 
+  // web/zone_rule_cards.js - the per-zone rule card markup for the Zones
+  // page (line crossing, co-presence, loitering, unusual time, activity
+  // spike). Loaded after zone_rule_shapes.js, before zones.js.
+  tripwireToggleField: 'readonly',
+  renderTripwireCard: 'readonly',
+  renderCoPresenceCard: 'readonly',
+  renderLoiterCard: 'readonly',
+  renderTimeCard: 'readonly',
+  renderActivityCard: 'readonly',
+
   // web/icons.js - SVG icon registry consumed across pages.
   ICONS: 'readonly',
 
@@ -237,6 +247,10 @@ const WEB_SHARED_GLOBALS = {
   // hooks on the zones page.
   bindZoneDrawing: 'readonly',
   renderZones: 'readonly',
+  // Also read by web/zone_rule_cards.js's "limit to object" pickers. It is
+  // defined here, in the later-loaded script, and only called at render
+  // time, so the load order does not matter.
+  objectGroupLabels: 'readonly',
   syncZoneOverlayToImage: 'readonly',
   updateZonesStats: 'readonly',
 };
