@@ -250,8 +250,16 @@ const WEB_SHARED_GLOBALS = {
   renderDraftPolygon: 'readonly',
   draftPolygon: 'writable',
 
-  // web/zones.js - zone-editor render entry points invoked from live.js
-  // hooks on the zones page.
+  // web/zone_canvas_markup.js - the frame-overlay markup for one zone: its
+  // polygon and label, corner and mid-edge handles, ignore-area boxes and the
+  // tripwire line. Loaded after zone_canvas.js, before zones.js.
+  renderZoneBox: 'readonly',
+  renderTripwireOverlay: 'readonly',
+  renderIgnoreAreaList: 'readonly',
+  // Read by zones.js's remove-spot handler on the zone row.
+  zoneIgnoreAreas: 'readonly',
+
+  // web/zones.js - zone-editor render entry points invoked from live.js  // hooks on the zones page.
   renderZones: 'readonly',
   // Also read by web/zone_rule_cards.js's "limit to object" pickers. It is
   // defined here, in the later-loaded script, and only called at render
@@ -261,6 +269,7 @@ const WEB_SHARED_GLOBALS = {
   // declared with `let` here and reassigned by the canvas script;
   // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
   normalizeZone: 'readonly',
+  isFullFrameZone: 'readonly',
   markZoneUnsaved: 'readonly',
   setAddZoneLabel: 'readonly',
   drawingMode: 'writable',
