@@ -10,9 +10,9 @@
 //
 // markZoneUnsaved runs from every editing script on the page, and only does
 // the DOM work on the first call, so a burst of edits costs one status
-// write. saveZones in web/zones.js reads the flag for the beforeunload guard
-// and for Ctrl/Cmd+S, and calls markZoneSaved and setZoneSaving around its
-// request.
+// write. web/zone_page_events.js reads the flag for the beforeunload guard
+// and for Ctrl/Cmd+S, and saveZones calls markZoneSaved and setZoneSaving
+// around its request.
 
 let hasUnsavedZoneChanges = false;
 

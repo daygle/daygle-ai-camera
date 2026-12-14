@@ -318,3 +318,15 @@ test('the save path script loads before the list and zones.js', () => {
   assert.ok(saveTag < listTag, 'zone_save_path.js must load before zone_list.js');
   assert.ok(saveTag < zonePage, 'zone_save_path.js must load before zones.js');
 });
+
+// The page wiring (the Save buttons, the resize sync and the keyboard
+// shortcuts) moved out of zones.js into web/zone_page_events.js. It reads the
+// globals the other scripts declare, so it loads last on the page.
+test('the page wiring script loads after zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const wiringTag = index('zone_page_events.js');
+  const zonePage = index('zones.js');
+  assert.ok(wiringTag >= 0, 'zones.html does not load zone_page_events.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(zonePage < wiringTag, 'zone_page_events.js must load after zones.js');
+});
