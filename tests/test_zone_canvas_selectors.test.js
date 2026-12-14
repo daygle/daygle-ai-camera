@@ -279,3 +279,24 @@ test('the detect window script loads before the card renderers', () => {
   assert.ok(windowTag < cardsTag, 'zone_detect_window.js must load before zone_detection_cards.js');
   assert.ok(windowTag < zonePage, 'zone_detect_window.js must load before zones.js');
 });
+
+// The card accent colours moved out of zones.js into web/zone_card_colors.js.
+// The first paint needs the shared overlay palette and the settings call, and
+// the rules panel recolours after every render, so it loads between them.
+test('the card colours script loads before the rules panel', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const colorsTag = index('zone_card_colors.js');
+  const overlayTag = index('overlay.js');
+  const liveTag = index('live.js');
+  const panelTag = index('zone_rules_panel.js');
+  const zonePage = index('zones.js');
+  assert.ok(colorsTag >= 0, 'zones.html does not load zone_card_colors.js');
+  assert.ok(overlayTag >= 0, 'zones.html does not load overlay.js');
+  assert.ok(liveTag >= 0, 'zones.html does not load live.js');
+  assert.ok(panelTag >= 0, 'zones.html does not load zone_rules_panel.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(overlayTag < colorsTag, 'zone_card_colors.js must load after overlay.js');
+  assert.ok(liveTag < colorsTag, 'zone_card_colors.js must load after live.js');
+  assert.ok(colorsTag < panelTag, 'zone_card_colors.js must load before zone_rules_panel.js');
+  assert.ok(colorsTag < zonePage, 'zone_card_colors.js must load before zones.js');
+});
