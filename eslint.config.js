@@ -357,6 +357,11 @@ const WEB_SHARED_GLOBALS = {
   // before zone_list.js.
   normalizeZone: 'readonly',
 
+  // web/zone_save_path.js - the rule key lookup and the save request.
+  // Loaded after zone_save_state.js, before zone_list.js.
+  parseZoneRuleKey: 'readonly',
+  saveZones: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -368,10 +373,7 @@ const WEB_SHARED_GLOBALS = {
   // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
   setAddZoneLabel: 'readonly',
   drawingMode: 'writable',
-  // Read by web/zone_row_bindings.js when the per-area Save button is clicked.
-  saveZones: 'readonly',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
-  parseZoneRuleKey: 'readonly',
   expandedZoneRules: 'readonly',
 };
 

@@ -9,7 +9,8 @@
 // in zone_rule_field_bindings.js, the save state in zone_save_state.js, the
 // zone normalization in zone_normalize.js, the rule option lists in
 // zone_rule_options.js, the detect window controls in zone_detect_window.js,
-// and the card accent colours in zone_card_colors.js.
+// the card accent colours in zone_card_colors.js, and the save path in
+// zone_save_path.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -28,35 +29,6 @@ let expandedZoneRules = new Set();
 function setAddZoneLabel(text) {
   const label = liveEls.addZoneBtn?.querySelector('.zone-btn-label');
   if (label) label.textContent = text;
-}
-
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
-function parseZoneRuleKey(value) {
-  const [zoneIndex, ruleIndex] = String(value).split(':').map((part) => Number.parseInt(part, 10));
-  return { zoneIndex, ruleIndex, rule: cameraDetection().zones[zoneIndex]?.object_rules?.[ruleIndex] };
-}
-
-async function saveZones() {
-  try {
-    setZoneSaving(true);
-    cameraDetection().zones.forEach(normalizeZone);
-    await api(`/api/cameras/${encodeURIComponent(selectedCamera.id)}`, { method: 'PUT', body: JSON.stringify(selectedCamera) });
-    const payload = await api('/api/cameras');
-    const cameraId = selectedCamera.id;
-    cameras = payload.cameras || [];
-    setSelectedCamera(cameraId);
-    markZoneSaved();
-    liveEls.status.textContent = 'Zones saved successfully.';
-    window.showToast?.('Zones saved successfully.');
-    await refreshDetectionStatus();
-  } catch (error) {
-    // Skip UI updates if api() triggered a 401 redirect
-    if (window.daygleAuth?.redirecting) return;
-    liveEls.status.textContent = error.message;
-    window.showToast?.(error.message, true);
-  } finally {
-    setZoneSaving(false);
-  }
 }
 
 document.getElementById('saveZonesBtnHeader')?.addEventListener('click', saveZones);
