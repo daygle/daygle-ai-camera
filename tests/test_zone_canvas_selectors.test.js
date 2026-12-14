@@ -210,3 +210,21 @@ test('the rule field bindings script loads before the list and zones.js', () => 
   assert.ok(fieldsTag < listTag, 'zone_rule_field_bindings.js must load before zone_list.js');
   assert.ok(fieldsTag < zonePage, 'zone_rule_field_bindings.js must load before zones.js');
 });
+
+// The save and unsaved state moved out of zones.js into web/zone_save_state.js.
+// Every editing script marks the page unsaved, so the script loads before the
+// list and zones.js, which read the flag for beforeunload and Ctrl/Cmd+S.
+test('the save state script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const saveTag = index('zone_save_state.js');
+  const fieldsTag = index('zone_rule_field_bindings.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(saveTag >= 0, 'zones.html does not load zone_save_state.js');
+  assert.ok(fieldsTag >= 0, 'zones.html does not load zone_rule_field_bindings.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(fieldsTag < saveTag, 'zone_save_state.js must load after zone_rule_field_bindings.js');
+  assert.ok(saveTag < listTag, 'zone_save_state.js must load before zone_list.js');
+  assert.ok(saveTag < zonePage, 'zone_save_state.js must load before zones.js');
+});
