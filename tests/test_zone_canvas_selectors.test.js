@@ -76,3 +76,15 @@ test('the canvas script loads after live.js and before zones.js', () => {
   assert.ok(markupTag >= 0, 'zones.html does not load zone_canvas_markup.js');
   assert.ok(markupTag < zonePage, 'zone_canvas_markup.js must load before zones.js: renderZones calls renderZoneBox');
 });
+
+// renderZones moved out of zones.js into web/zone_list.js. live.js and
+// zone_canvas.js call it, and zones.js's binders call renderObjectDetectionRules,
+// so every one of them needs zone_list.js on the page.
+test('the zone list script loads before zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(listTag < zonePage, 'zone_list.js must load before zones.js');
+});
