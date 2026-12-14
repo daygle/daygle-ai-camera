@@ -130,3 +130,17 @@ test('the zone geometry script loads before the list and zones.js', () => {
   assert.ok(geometryTag < listTag, 'zone_geometry.js must load before zone_list.js: it defines isFullFrameZone');
   assert.ok(geometryTag < zonePage, 'zone_geometry.js must load before zones.js');
 });
+
+// The rule state helpers moved out of zones.js into web/zone_rule_helpers.js.
+// The card renderers, the binders and zones.js's normalizeZone all call them.
+test('the zone rule helpers load before the card renderers and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const helpersTag = index('zone_rule_helpers.js');
+  const cardsTag = index('zone_detection_cards.js');
+  const zonePage = index('zones.js');
+  assert.ok(helpersTag >= 0, 'zones.html does not load zone_rule_helpers.js');
+  assert.ok(cardsTag >= 0, 'zones.html does not load zone_detection_cards.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(helpersTag < cardsTag, 'zone_rule_helpers.js must load before zone_detection_cards.js');
+  assert.ok(helpersTag < zonePage, 'zone_rule_helpers.js must load before zones.js');
+});
