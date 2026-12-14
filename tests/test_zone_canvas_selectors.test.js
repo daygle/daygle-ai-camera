@@ -300,3 +300,21 @@ test('the card colours script loads before the rules panel', () => {
   assert.ok(colorsTag < panelTag, 'zone_card_colors.js must load before zone_rules_panel.js');
   assert.ok(colorsTag < zonePage, 'zone_card_colors.js must load before zones.js');
 });
+
+// The save path moved out of zones.js into web/zone_save_path.js. The zone rows
+// and the rule binders call saveZones and parseZoneRuleKey, and zones.js wires
+// its Save buttons to saveZones, so the script loads before all of them.
+test('the save path script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const saveTag = index('zone_save_path.js');
+  const stateTag = index('zone_save_state.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(saveTag >= 0, 'zones.html does not load zone_save_path.js');
+  assert.ok(stateTag >= 0, 'zones.html does not load zone_save_state.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(stateTag < saveTag, 'zone_save_path.js must load after zone_save_state.js');
+  assert.ok(saveTag < listTag, 'zone_save_path.js must load before zone_list.js');
+  assert.ok(saveTag < zonePage, 'zone_save_path.js must load before zones.js');
+});
