@@ -3,8 +3,9 @@
 // in zone_canvas_markup.js, the pointer code in zone_canvas.js, the zone list
 // in zone_list.js, the object/motion/face cards in zone_detection_cards.js,
 // their event wiring in zone_rule_bindings.js, the polygon shape helpers in
-// zone_geometry.js, the rule state helpers in zone_rule_helpers.js, and the
-// frame and overlay view helpers in zone_frame_view.js.
+// zone_geometry.js, the rule state helpers in zone_rule_helpers.js, the
+// frame and overlay view helpers in zone_frame_view.js, and the rules panel
+// in zone_rules_panel.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -78,6 +79,7 @@ function objectGroupLabels() {
   return (labelGroupNames || []).map((name) => ({ value: name, label: titleCase(name) }));
 }
 
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_rules_panel.js
 function objectRuleOptions(selectedLabel) {
   const groupLabels = objectGroupLabels();
   const groupValues = new Set(groupLabels.map((group) => group.value));
@@ -136,46 +138,6 @@ Promise.all([overlayBoxColorsReady, zoneGroupBoxColorsReady]).then(() => {
   // A slow settings response must preserve any input the operator is editing.
   applyZoneCardColors(document.getElementById('objectDetectionRules'));
 });
-
-function renderObjectDetectionRules() {
-  const container = document.getElementById('objectDetectionRules');
-  if (!container) return;
-  if (!selectedCamera) { container.innerHTML = ''; return; }
-  const zones = cameraDetection().zones;
-  if (!zones.length) {
-    container.innerHTML = '<p class="muted empty-message">No Zone Areas configured. Draw an area above first.</p>';
-    return;
-  }
-  container.innerHTML = zones.map((zone, zoneIndex) => {
-    zone.object_rules = normalizeObjectRules(zone);
-    const zoneName = escapeHtml(zone.name || `Zone ${zoneIndex + 1}`);
-    const addOptions = objectRuleOptions('');
-    // One card list per area: object classes first (each with its own colour),
-    // then Motion, Face, Line Crossing and the behavioural cards - all sharing
-    // the same card shape.
-    return `
-      <div class="zone-object-rules" data-zone-rules-for="${zoneIndex}">
-        <div class="zone-rules-header">
-          <div class="zone-name-card"><span class="zone-name-kicker">Area</span><strong>${zoneName}</strong></div>
-          <label class="zone-rule-add">
-            <span class="zone-rule-add-label">Add Object</span>
-            <select data-add-zone-rule="${zoneIndex}" class="rule-add-select" aria-label="Add an object to ${zoneName}">${addOptions}</select>
-          </label>
-        </div>
-        ${renderObjectRules(zone, zoneIndex)}
-        ${renderMotionCard(zone, zoneIndex)}
-        ${renderFaceCard(zone, zoneIndex)}
-        ${renderTripwireCard(zone, zoneIndex)}
-        ${renderCoPresenceCard(zone, zoneIndex)}
-        ${renderLoiterCard(zone, zoneIndex)}
-        ${renderTimeCard(zone, zoneIndex)}
-        ${renderActivityCard(zone, zoneIndex)}
-        ${renderAiTagsCard(zone, zoneIndex)}
-      </div>`;
-  }).join('');
-  applyZoneCardColors(container);
-  bindObjectRuleControls();
-}
 
 function parseZoneRuleKey(value) {
   const [zoneIndex, ruleIndex] = String(value).split(':').map((part) => Number.parseInt(part, 10));

@@ -315,6 +315,11 @@ const WEB_SHARED_GLOBALS = {
   updateZonesStats: 'readonly',
   updateSelectionStyles: 'readonly',
 
+  // web/zone_rules_panel.js - the per-area rules panel: the area header, the
+  // Add Object picker and the card list. Loaded after the card scripts,
+  // before zone_list.js and zones.js.
+  renderObjectDetectionRules: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -335,8 +340,10 @@ const WEB_SHARED_GLOBALS = {
   drawingMode: 'writable',
   // Called by web/zone_list.js when it rebuilds the zone rows, and by the
   // rule-card binders above.
-  renderObjectDetectionRules: 'readonly',
   bindZoneControls: 'readonly',
+  // Read by web/zone_rules_panel.js when it renders the panel.
+  objectRuleOptions: 'readonly',
+  applyZoneCardColors: 'readonly',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
   parseZoneRuleKey: 'readonly',
   bindRuleFields: 'readonly',
