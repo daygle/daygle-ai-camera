@@ -330,6 +330,14 @@ const WEB_SHARED_GLOBALS = {
   // shape limits and their panel toggle. Loaded after zone_row_bindings.js.
   bindRuleFields: 'readonly',
 
+  // web/zone_save_state.js - the dirty flag and the save controls: the
+  // unsaved banner, the per-area Save reveal and the busy state. Loaded
+  // after zone_rule_field_bindings.js, before zone_list.js.
+  hasUnsavedZoneChanges: 'writable',
+  markZoneUnsaved: 'readonly',
+  markZoneSaved: 'readonly',
+  setZoneSaving: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -345,7 +353,6 @@ const WEB_SHARED_GLOBALS = {
   // declared with `let` here and reassigned by the canvas script;
   // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
   normalizeZone: 'readonly',
-  markZoneUnsaved: 'readonly',
   setAddZoneLabel: 'readonly',
   drawingMode: 'writable',
   // Read by web/zone_row_bindings.js when the per-area Save button is clicked.

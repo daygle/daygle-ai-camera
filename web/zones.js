@@ -4,8 +4,9 @@
 // in zone_list.js, the object/motion/face cards in zone_detection_cards.js,
 // their event wiring in zone_rule_bindings.js, the polygon shape helpers in
 // zone_geometry.js, the rule state helpers in zone_rule_helpers.js, the
-// frame and overlay view helpers in zone_frame_view.js, and the rules panel
-// in zone_rules_panel.js.
+// frame and overlay view helpers in zone_frame_view.js, the rules panel in
+// zone_rules_panel.js, the zone rows in zone_row_bindings.js, the rule fields
+// in zone_rule_field_bindings.js, and the save state in zone_save_state.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -143,38 +144,6 @@ Promise.all([overlayBoxColorsReady, zoneGroupBoxColorsReady]).then(() => {
 function parseZoneRuleKey(value) {
   const [zoneIndex, ruleIndex] = String(value).split(':').map((part) => Number.parseInt(part, 10));
   return { zoneIndex, ruleIndex, rule: cameraDetection().zones[zoneIndex]?.object_rules?.[ruleIndex] };
-}
-
-let hasUnsavedZoneChanges = false;
-
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
-function markZoneUnsaved() {
-  if (hasUnsavedZoneChanges) return;
-  hasUnsavedZoneChanges = true;
-  const btn = document.getElementById('saveZonesBtnHeader');
-  if (btn) btn.style.display = '';
-  liveEls.status.textContent = 'Unsaved changes - click Save Zones to apply.';
-  liveEls.status.classList.add('has-unsaved');
-  // Reveal the per-area Save buttons while there is something to save.
-  liveEls.zoneList?.classList.add('has-unsaved');
-}
-
-function markZoneSaved() {
-  hasUnsavedZoneChanges = false;
-  const btn = document.getElementById('saveZonesBtnHeader');
-  if (btn) btn.style.display = 'none';
-  liveEls.status.classList.remove('has-unsaved');
-  liveEls.zoneList?.classList.remove('has-unsaved');
-}
-
-// Disable every Save control (header button, the detection-scope Save Zones
-// button, and each per-area Save button) while a save is in flight. Look the
-// buttons up live from the DOM so a missing one is simply skipped instead of
-// throwing.
-function setZoneSaving(saving) {
-  document.querySelectorAll('#saveZonesBtnHeader, #saveZonesBtn, [data-save-zone]').forEach((btn) => {
-    btn.disabled = saving;
-  });
 }
 
 async function saveZones() {
