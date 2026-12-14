@@ -8,8 +8,8 @@
 // zone_rules_panel.js, the zone rows in zone_row_bindings.js, the rule fields
 // in zone_rule_field_bindings.js, the save state in zone_save_state.js, the
 // zone normalization in zone_normalize.js, the rule option lists in
-// zone_rule_options.js, and the detect window controls in
-// zone_detect_window.js.
+// zone_rule_options.js, the detect window controls in zone_detect_window.js,
+// and the card accent colours in zone_card_colors.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -29,29 +29,6 @@ function setAddZoneLabel(text) {
   const label = liveEls.addZoneBtn?.querySelector('.zone-btn-label');
   if (label) label.textContent = text;
 }
-
-let zoneGroupBoxColors = {};
-
-function applyZoneCardColors(container) {
-  container?.querySelectorAll('[data-zone-card-label]').forEach((card) => {
-    const label = card.dataset.zoneCardLabel;
-    // Group rules use their own colour. Individual detections use the shared
-    // palette where the server has already resolved group inheritance.
-    const groupColor = zoneGroupBoxColors[label];
-    const color = /^#[0-9a-f]{6}$/i.test(groupColor || '') ? groupColor : overlayColorForDetection({ label });
-    card.style.setProperty('--zone-card-accent', color);
-  });
-}
-
-const zoneGroupBoxColorsReady = Promise.resolve(window.daygleAuthReady)
-  .then(() => api('/api/settings/objects'))
-  .then((settings) => { zoneGroupBoxColors = settings?.group_box_colors || {}; })
-  .catch(() => { /* the shared overlay palette still applies */ });
-
-Promise.all([overlayBoxColorsReady, zoneGroupBoxColorsReady]).then(() => {
-  // A slow settings response must preserve any input the operator is editing.
-  applyZoneCardColors(document.getElementById('objectDetectionRules'));
-});
 
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function parseZoneRuleKey(value) {

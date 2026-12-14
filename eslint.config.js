@@ -324,6 +324,11 @@ const WEB_SHARED_GLOBALS = {
   updateZonesStats: 'readonly',
   updateSelectionStyles: 'readonly',
 
+  // web/zone_card_colors.js - the card accent colours: the group colours
+  // from the Objects settings, the shared palette fallback and the first
+  // paint. Loaded after overlay.js and live.js.
+  applyZoneCardColors: 'readonly',
+
   // web/zone_rules_panel.js - the per-area rules panel: the area header, the
   // Add Object picker and the card list. Loaded after the card scripts,
   // before zone_list.js and zones.js.
@@ -365,8 +370,6 @@ const WEB_SHARED_GLOBALS = {
   drawingMode: 'writable',
   // Read by web/zone_row_bindings.js when the per-area Save button is clicked.
   saveZones: 'readonly',
-  // Read by web/zone_rules_panel.js when it renders the panel.
-  applyZoneCardColors: 'readonly',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
   parseZoneRuleKey: 'readonly',
   expandedZoneRules: 'readonly',
