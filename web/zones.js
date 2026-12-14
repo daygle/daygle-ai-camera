@@ -7,8 +7,9 @@
 // frame and overlay view helpers in zone_frame_view.js, the rules panel in
 // zone_rules_panel.js, the zone rows in zone_row_bindings.js, the rule fields
 // in zone_rule_field_bindings.js, the save state in zone_save_state.js, the
-// zone normalization in zone_normalize.js, and the rule option lists in
-// zone_rule_options.js.
+// zone normalization in zone_normalize.js, the rule option lists in
+// zone_rule_options.js, and the detect window controls in
+// zone_detect_window.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -27,26 +28,6 @@ let expandedZoneRules = new Set();
 function setAddZoneLabel(text) {
   const label = liveEls.addZoneBtn?.querySelector('.zone-btn-label');
   if (label) label.textContent = text;
-}
-
-// Detect From / Detect Until for a zone rule. Outside the window the rule
-// neither records nor alerts; "Any time" (or equal ends) means always.
-function detectWindowSelect(value, key, field) {
-  const options = ['<option value="">Any Time</option>'];
-  for (let hour = 0; hour < 24; hour += 1) for (let minute = 0; minute < 60; minute += 15) {
-    const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-    options.push(`<option value="${time}"${time === value ? ' selected' : ''}>${time}</option>`);
-  }
-  if (value && !options.some((option) => option.includes(`"${value}"`))) options.push(`<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}</option>`);
-  return `<select class="zone-detect-window" data-zone-detect-window="${key}" data-window-field="${field}">${options.join('')}</select>`;
-}
-
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_detection_cards.js
-function detectWindowFields(rule, key, lower) {
-  const title = `Only record and alert on ${lower} between these times. Any time = always.`;
-  return `
-    <label class="zone-detect-field" title="${escapeHtml(title)}"><span class="zone-detect-field-label">Detect From</span>${detectWindowSelect(rule?.active_start, key, 'active_start')}</label>
-    <label class="zone-detect-field" title="${escapeHtml(title)}"><span class="zone-detect-field-label">Detect Until</span>${detectWindowSelect(rule?.active_end, key, 'active_end')}</label>`;
 }
 
 let zoneGroupBoxColors = {};

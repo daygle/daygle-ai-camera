@@ -264,3 +264,18 @@ test('the rule options script loads before the rules panel', () => {
   assert.ok(optionsTag < panelTag, 'zone_rule_options.js must load before zone_rules_panel.js');
   assert.ok(optionsTag < zonePage, 'zone_rule_options.js must load before zones.js');
 });
+
+// The detect window selects moved out of zones.js into web/zone_detect_window.js.
+// The card renderers build them, so the script loads before the cards and
+// zones.js.
+test('the detect window script loads before the card renderers', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const windowTag = index('zone_detect_window.js');
+  const cardsTag = index('zone_detection_cards.js');
+  const zonePage = index('zones.js');
+  assert.ok(windowTag >= 0, 'zones.html does not load zone_detect_window.js');
+  assert.ok(cardsTag >= 0, 'zones.html does not load zone_detection_cards.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(windowTag < cardsTag, 'zone_detect_window.js must load before zone_detection_cards.js');
+  assert.ok(windowTag < zonePage, 'zone_detect_window.js must load before zones.js');
+});

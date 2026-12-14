@@ -1,4 +1,4 @@
-// Zone rule detect window on the Zones page (web/zones.js and
+// Zone rule detect window on the Zones page (web/zone_detect_window.js and
 // web/zone_rule_shapes.js).
 //
 // The detect window (Detect From / Detect Until) belongs to the rule, not to
@@ -16,9 +16,10 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(path.resolve(here, '../web/zones.js'), 'utf8');
+const windowSource = readFileSync(path.resolve(here, '../web/zone_detect_window.js'), 'utf8');
 // The rule shapes (normalizeAlertSchedules and the shared On/Off pill) live in
-// their own script; detectWindowSelect stays in zones.js.
+// their own script; the detect window selects live in
+// web/zone_detect_window.js.
 const shapeSource = readFileSync(path.resolve(here, '../web/zone_rule_shapes.js'), 'utf8');
 
 function slice(text, startMarker, endMarker) {
@@ -35,7 +36,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(`${slice(shapeSource, 'function normalizeAlertSchedules(', '// Shared On/Off pill')}
-${slice(source, 'function detectWindowSelect(', 'let zoneGroupBoxColors')}
+${windowSource.slice(windowSource.indexOf('function detectWindowSelect('))}
 globalThis.normalizeAlertSchedules = normalizeAlertSchedules;
 globalThis.detectWindowFields = detectWindowFields;`, sandbox);
 
