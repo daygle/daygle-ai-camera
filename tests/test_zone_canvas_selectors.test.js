@@ -192,3 +192,21 @@ test('the zone row bindings script loads before the list and zones.js', () => {
   assert.ok(rowsTag < listTag, 'zone_row_bindings.js must load before zone_list.js');
   assert.ok(rowsTag < zonePage, 'zone_row_bindings.js must load before zones.js');
 });
+
+// The rule field bindings moved out of zones.js into
+// web/zone_rule_field_bindings.js. The card binders call them after a render, so
+// the script loads after zone_row_bindings.js, before zone_list.js and zones.js.
+test('the rule field bindings script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const fieldsTag = index('zone_rule_field_bindings.js');
+  const rowsTag = index('zone_row_bindings.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(fieldsTag >= 0, 'zones.html does not load zone_rule_field_bindings.js');
+  assert.ok(rowsTag >= 0, 'zones.html does not load zone_row_bindings.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(rowsTag < fieldsTag, 'zone_rule_field_bindings.js must load after zone_row_bindings.js');
+  assert.ok(fieldsTag < listTag, 'zone_rule_field_bindings.js must load before zone_list.js');
+  assert.ok(fieldsTag < zonePage, 'zone_rule_field_bindings.js must load before zones.js');
+});
