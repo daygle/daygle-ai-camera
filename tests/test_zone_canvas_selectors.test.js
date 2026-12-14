@@ -88,3 +88,15 @@ test('the zone list script loads before zones.js', () => {
   assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
   assert.ok(listTag < zonePage, 'zone_list.js must load before zones.js');
 });
+
+// The object, motion and face cards moved out of zones.js into
+// web/zone_detection_cards.js. renderObjectDetectionRules (in zones.js) calls
+// them, and the card binders look up the controls they build.
+test('the detection card script loads before zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const cardsTag = index('zone_detection_cards.js');
+  const zonePage = index('zones.js');
+  assert.ok(cardsTag >= 0, 'zones.html does not load zone_detection_cards.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(cardsTag < zonePage, 'zone_detection_cards.js must load before zones.js');
+});
