@@ -3,13 +3,15 @@
 // in zone_canvas_markup.js, the pointer code in zone_canvas.js, the zone list
 // in zone_list.js, the object/motion/face cards in zone_detection_cards.js,
 // their event wiring in zone_rule_bindings.js, the polygon shape helpers in
-// zone_geometry.js, and the rule state helpers in zone_rule_helpers.js.
+// zone_geometry.js, the rule state helpers in zone_rule_helpers.js, and the
+// frame and overlay view helpers in zone_frame_view.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
 //   api, cameraDetection, refreshFrame, refreshDetectionStatus,
 //   CLOSE_DRAFT_DISTANCE_PX.
 
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 let selectedZoneIndex = null;
 let drawingMode = false;
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_rule_bindings.js
@@ -65,59 +67,6 @@ function normalizeZone(zone) {
   else if ('activity_spike' in zone) delete zone.activity_spike;
   updateZoneBounds(zone);
   return zone;
-}
-
-function visibleImageRect() {
-  const frameRect = liveEls.frame.getBoundingClientRect();
-  const naturalWidth = liveEls.frame.naturalWidth || selectedCamera?.width || 16;
-  const naturalHeight = liveEls.frame.naturalHeight || selectedCamera?.height || 9;
-  const imageRatio = naturalWidth / naturalHeight;
-  const frameRatio = frameRect.width / frameRect.height;
-  let width = frameRect.width;
-  let height = frameRect.height;
-  let left = frameRect.left;
-  let top = frameRect.top;
-  if (frameRatio > imageRatio) {
-    width = height * imageRatio;
-    left += (frameRect.width - width) / 2;
-  } else {
-    height = width / imageRatio;
-    top += (frameRect.height - height) / 2;
-  }
-  return { left, top, width, height };
-}
-
-function syncZoneOverlayToImage() {
-  if (!liveEls.zoneOverlay || !liveEls.frameWrap || !liveEls.frame) return;
-  const wrapRect = liveEls.frameWrap.getBoundingClientRect();
-  const imageRect = visibleImageRect();
-  liveEls.zoneOverlay.style.left = `${imageRect.left - wrapRect.left}px`;
-  liveEls.zoneOverlay.style.top = `${imageRect.top - wrapRect.top}px`;
-  liveEls.zoneOverlay.style.width = `${imageRect.width}px`;
-  liveEls.zoneOverlay.style.height = `${imageRect.height}px`;
-}
-
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_list.js
-function updateZonesStats() {
-  if (!selectedCamera) return;
-  const detection = cameraDetection();
-  const zones = detection.zones || [];
-  // The "N areas" label beside the zone list is the only counter the page has;
-  // the old stat cards (zone count, rule count, camera name) are gone from
-  // zones.html, so their lookups were dead hooks writing nowhere.
-  const zonesListCount = document.getElementById('zonesListCount');
-  if (zonesListCount) {
-    zonesListCount.textContent = `${zones.length} area${zones.length === 1 ? '' : 's'}`;
-  }
-}
-
-function updateSelectionStyles() {
-  liveEls.zoneOverlay?.querySelectorAll('.monitor-zone-polygon, .zone-label, .zone-ignore-area').forEach((element) => {
-    element.classList.toggle('selected', Number(element.dataset.zoneIndex) === selectedZoneIndex);
-  });
-  liveEls.zoneList?.querySelectorAll('[data-select-zone]').forEach((row) => {
-    row.classList.toggle('selected', Number(row.dataset.selectZone) === selectedZoneIndex);
-  });
 }
 
 // Umbrella group labels: a single rule that matches ANY member class. The
