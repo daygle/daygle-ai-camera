@@ -291,6 +291,10 @@ const WEB_SHARED_GLOBALS = {
   // Read by zones.js's remove-spot handler on the zone row.
   zoneIgnoreAreas: 'readonly',
 
+  // web/zone_detect_window.js - the Detect From and Detect Until selects for
+  // a zone rule. Loaded after utils.js, before the card renderers.
+  detectWindowFields: 'readonly',
+
   // web/zone_detection_cards.js - the object, motion and face cards for one
   // zone, built on every render. Loaded after zone_rule_cards.js, before
   // zones.js.
@@ -366,10 +370,6 @@ const WEB_SHARED_GLOBALS = {
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
   parseZoneRuleKey: 'readonly',
   expandedZoneRules: 'readonly',
-  // Read by web/zone_detection_cards.js when it builds the object, motion and
-  // face cards: the detect window fields, plus the rule helpers that live in
-  // web/zone_rule_helpers.js.
-  detectWindowFields: 'readonly',
 };
 
 export default [
