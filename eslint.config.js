@@ -180,6 +180,33 @@ const WEB_SHARED_GLOBALS = {
   renderTimeCard: 'readonly',
   renderActivityCard: 'readonly',
 
+  // web/zone_rule_helpers.js - the per-zone rule state helpers: motion
+  // trigger presets, the object/face rule lookup and defaults, the size and
+  // shape limits, and normalizeObjectRules. Loaded after zone_rule_cards.js,
+  // before the card renderers and zones.js.
+  defaultObjectRule: 'readonly',
+  optionalFraction: 'readonly',
+  BOX_AREA_MIN: 'readonly',
+  BOX_AREA_MAX: 'readonly',
+  motionRuleOf: 'readonly',
+  ensureMotionRule: 'readonly',
+  setMotionTrigger: 'readonly',
+  motionTriggerPreset: 'readonly',
+  effectiveMotionTrigger: 'readonly',
+  motionConfirmCycles: 'readonly',
+  MOTION_TRIGGER_PRESETS: 'readonly',
+  MOTION_TRIGGER_MIN: 'readonly',
+  MOTION_TRIGGER_MAX: 'readonly',
+  DEFAULT_MOTION_TRIGGER: 'readonly',
+  faceRuleOf: 'readonly',
+  ensureFaceRule: 'readonly',
+  objectBoxLimits: 'readonly',
+  objectBoxLimitCount: 'readonly',
+  openObjectLimitPanels: 'readonly',
+  BOX_ASPECT_MIN: 'readonly',
+  BOX_ASPECT_MAX: 'readonly',
+  normalizeObjectRules: 'readonly',
+
   // web/icons.js - SVG icon registry consumed across pages.
   ICONS: 'readonly',
 
@@ -306,31 +333,13 @@ const WEB_SHARED_GLOBALS = {
   renderObjectDetectionRules: 'readonly',
   bindZoneControls: 'readonly',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
-  defaultObjectRule: 'readonly',
   parseZoneRuleKey: 'readonly',
   bindRuleFields: 'readonly',
-  ensureMotionRule: 'readonly',
-  setMotionTrigger: 'readonly',
-  ensureFaceRule: 'readonly',
-  DEFAULT_MOTION_TRIGGER: 'readonly',
   expandedZoneRules: 'readonly',
   // Read by web/zone_detection_cards.js when it builds the object, motion and
-  // face cards: the rule helpers, the size/shape limits and the open-panel
-  // state that keeps a limits panel open across a re-render.
-  motionRuleOf: 'readonly',
-  effectiveMotionTrigger: 'readonly',
-  motionTriggerPreset: 'readonly',
-  motionConfirmCycles: 'readonly',
-  MOTION_TRIGGER_PRESETS: 'readonly',
-  MOTION_TRIGGER_MIN: 'readonly',
-  MOTION_TRIGGER_MAX: 'readonly',
-  faceRuleOf: 'readonly',
+  // face cards: the detect window fields, plus the rule helpers that live in
+  // web/zone_rule_helpers.js.
   detectWindowFields: 'readonly',
-  normalizeObjectRules: 'readonly',
-  objectBoxLimitCount: 'readonly',
-  openObjectLimitPanels: 'readonly',
-  BOX_ASPECT_MIN: 'readonly',
-  BOX_ASPECT_MAX: 'readonly',
 };
 
 export default [

@@ -1,5 +1,5 @@
 // The live motion meter (web/live.js) and the zone editor's motion trigger
-// (web/zones.js).
+// (web/zone_rule_helpers.js, split out of web/zones.js).
 //
 // Each motion zone is reported as the share of ITS OWN pixels that changed,
 // next to the trigger it was set to, so the bar and the setting use the same
@@ -22,6 +22,7 @@ import vm from 'node:vm';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const liveSource = readFileSync(path.resolve(here, '../web/live.js'), 'utf8');
 const zonesSource = readFileSync(path.resolve(here, '../web/zones.js'), 'utf8');
+const ruleHelpersSource = readFileSync(path.resolve(here, '../web/zone_rule_helpers.js'), 'utf8');
 const liveHtml = readFileSync(path.resolve(here, '../web/live.html'), 'utf8');
 const settingsHtml = readFileSync(path.resolve(here, '../web/settings.html'), 'utf8');
 
@@ -40,8 +41,8 @@ function loadHelpers() {
   };
   vm.createContext(sandbox);
   const meter = slice(liveSource, 'const MOTION_QUIET_FRACTION', '// True when the camera has at least one enabled motion zone');
-  const fraction = slice(zonesSource, 'function optionalFraction', '// "Trigger when X% of this zone moves" presets.');
-  const trigger = slice(zonesSource, '// "Trigger when X% of this zone moves" presets.', '// Update only the label text on the Draw polygon button');
+  const fraction = slice(ruleHelpersSource, 'function optionalFraction', '// "Trigger when X% of this zone moves" presets.');
+  const trigger = slice(ruleHelpersSource, '// "Trigger when X% of this zone moves" presets.', '// Motion is stored as a plain object rule');
   vm.runInContext(`${meter}\n${fraction}\n${trigger}\nthis.api = { formatMotionShare, overallMotionZoneState, motionZoneMeterHtml, effectiveMotionTrigger, setMotionTrigger, motionTriggerPreset, motionConfirmCycles };`, sandbox);
   return sandbox.api;
 }
