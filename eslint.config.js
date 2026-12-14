@@ -259,8 +259,13 @@ const WEB_SHARED_GLOBALS = {
   // Read by zones.js's remove-spot handler on the zone row.
   zoneIgnoreAreas: 'readonly',
 
-  // web/zones.js - zone-editor render entry points invoked from live.js  // hooks on the zones page.
+  // web/zone_list.js - the zone list rows for the Zones page, built from the
+  // current zones on every render. Loaded after zone_canvas_markup.js, before
+  // zones.js.
   renderZones: 'readonly',
+
+  // web/zones.js - zone-editor render entry points invoked from live.js hooks
+  // on the zones page and from web/zone_list.js.
   // Also read by web/zone_rule_cards.js's "limit to object" pickers. It is
   // defined here, in the later-loaded script, and only called at render
   // time, so the load order does not matter.
@@ -275,6 +280,10 @@ const WEB_SHARED_GLOBALS = {
   drawingMode: 'writable',
   syncZoneOverlayToImage: 'readonly',
   updateZonesStats: 'readonly',
+  // Called by web/zone_list.js when it rebuilds the zone rows, and by the
+  // rule-card binders above.
+  renderObjectDetectionRules: 'readonly',
+  bindZoneControls: 'readonly',
 };
 
 export default [
