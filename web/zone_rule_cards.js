@@ -1,11 +1,11 @@
-// Zone rule cards for the Zones page, split out of web/zones.js: the card
+// Zone rule cards for the Zones page, split out of web/zone_page_events.js: the card
 // markup for the per-zone behaviour rules (line crossing, co-presence,
 // loitering, unusual time and activity spike) - the segmented direction
 // control, the label chips and pickers, the editable body of each card, and
 // the card shell itself.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_rule_shapes.js and before web/zones.js (see web/zones.html), and
+// web/zone_rule_shapes.js and before web/zone_page_events.js (see web/zones.html), and
 // shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js. The rule
 // shapes (tripwireOf, ensureTripwire, ...) live in web/zone_rule_shapes.js;
@@ -81,7 +81,7 @@ function tripwireBody(wire, zoneIndex) {
 
 // Per-zone line-crossing card, rendered under the detection table. Off by
 // default; enabling it seeds a line across the zone to drag into position.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderTripwireCard(zone, zoneIndex) {
   const wire = tripwireOf(zone);
   const enabled = Boolean(wire && wire.enabled !== false);
@@ -140,7 +140,7 @@ function coPresenceBody(rule, zoneIndex) {
 // Per-zone co-presence card, rendered under the line-crossing card. Off by
 // default; enabling it lets the operator pick the objects that must be seen
 // together (e.g. Person + Pet for "a person and a cat or dog").
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderCoPresenceCard(zone, zoneIndex) {
   const rule = coPresenceOf(zone);
   const enabled = Boolean(rule && rule.enabled !== false);
@@ -195,7 +195,7 @@ function loiterBody(rule, zoneIndex) {
 
 // Per-zone loitering card, rendered under the line-crossing card. Off by
 // default; enabling it starts learning the zone's normal dwell.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderLoiterCard(zone, zoneIndex) {
   const rule = loiterOf(zone);
   const enabled = Boolean(rule && rule.enabled !== false);
@@ -247,7 +247,7 @@ function timeBody(rule, zoneIndex) {
 
 // Per-zone unusual time-of-day card, rendered under the loitering card. Off by
 // default; enabling it starts learning the zone's normal active hours.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderTimeCard(zone, zoneIndex) {
   const rule = timeOf(zone);
   const enabled = Boolean(rule && rule.enabled !== false);
@@ -300,7 +300,7 @@ function activityBody(rule, zoneIndex) {
 }
 
 // Per-zone activity-spike card, rendered under the unusual-time card.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderActivityCard(zone, zoneIndex) {
   const rule = activityOf(zone);
   const enabled = Boolean(rule && rule.enabled !== false);

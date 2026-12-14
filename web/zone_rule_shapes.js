@@ -1,10 +1,10 @@
-// Rule shapes for the Zones page, split out of web/zones.js: the per-zone
+// Rule shapes for the Zones page, split out of web/zone_page_events.js: the per-zone
 // behaviour rules (tripwire, co-presence, AI tag alert, loiter, unusual time
 // and activity spike), their alert schedules, and the shared On/Off pill used
 // by every detection table.
 //
 // This is a classic script with no bundler: it loads after web/utils.js and
-// before web/zones.js (see web/zones.html) and shares its names through the
+// before web/zone_page_events.js (see web/zones.html) and shares its names through the
 // page globals, exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js. The pure geometry/normalisation
 // helpers stay in web/utils.js; these functions locate and materialise the
@@ -24,7 +24,7 @@ function tripwireOf(zone) {
 // Turn a tripwire on: reuse the existing one (re-enabling it) or seed a fresh
 // one with a default line spanning the zone, which the user then drags into
 // place on the footage.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function ensureTripwire(zone) {
   const existing = tripwireOf(zone);
   if (existing) {
@@ -63,7 +63,7 @@ function coPresenceOf(zone) {
   return zone && zone.co_presence && typeof zone.co_presence === 'object' ? zone.co_presence : null;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function ensureCoPresence(zone) {
   const existing = coPresenceOf(zone);
   if (existing) {
@@ -109,7 +109,7 @@ function aiTagsOf(zone) {
   return zone && zone.ai_tags && typeof zone.ai_tags === 'object' ? zone.ai_tags : null;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function ensureAiTags(zone) {
   const existing = aiTagsOf(zone);
   if (existing) {
@@ -131,7 +131,7 @@ function ensureAiTags(zone) {
   return zone.ai_tags;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function normalizeAiTagInput(value) {
   return String(value || '').toLowerCase().replace(/_/g, ' ').split(/\s+/).filter(Boolean).join(' ');
 }
@@ -173,7 +173,7 @@ function aiTagsBody(rule, zoneIndex) {
     </div>`;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderAiTagsCard(zone, zoneIndex) {
   const rule = aiTagsOf(zone);
   const enabled = Boolean(rule && rule.enabled !== false);
@@ -191,7 +191,7 @@ function loiterOf(zone) {
   return zone && zone.loiter && typeof zone.loiter === 'object' ? zone.loiter : null;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function ensureLoiter(zone) {
   const existing = loiterOf(zone);
   if (existing) {
@@ -223,7 +223,7 @@ function timeOf(zone) {
   return zone && zone.time_of_day && typeof zone.time_of_day === 'object' ? zone.time_of_day : null;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function ensureTime(zone) {
   const existing = timeOf(zone);
   if (existing) {
@@ -251,7 +251,7 @@ function activityOf(zone) {
   return zone && zone.activity_spike && typeof zone.activity_spike === 'object' ? zone.activity_spike : null;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function ensureActivity(zone) {
   const existing = activityOf(zone);
   if (existing) {
@@ -275,7 +275,7 @@ function ensureActivity(zone) {
   return zone.activity_spike;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function normalizeAlertSchedules(rule) {
   const source = Array.isArray(rule.alert_schedules) && rule.alert_schedules.length
     ? rule.alert_schedules

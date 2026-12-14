@@ -1,10 +1,10 @@
 // The per-zone rule state helpers for the Zones page, split out of
-// web/zones.js: the motion trigger presets and their clamping, the object
+// web/zone_page_events.js: the motion trigger presets and their clamping, the object
 // and face rule lookup and defaults, the optional object size/shape limits
 // and normalizeObjectRules.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_rule_cards.js and before the card renderers and web/zones.js
+// web/zone_rule_cards.js and before the card renderers and web/zone_page_events.js
 // (see web/zones.html). It shares its names through the page globals,
 // exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js.
@@ -157,17 +157,17 @@ function objectBoxLimits(rule) {
   return { min_box_area: minArea, max_box_area: maxArea, min_aspect_ratio: minAspect, max_aspect_ratio: maxAspect };
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js and the card scripts
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts and the card scripts
 function objectBoxLimitCount(rule) {
   return ['min_box_area', 'max_box_area', 'min_aspect_ratio', 'max_aspect_ratio'].filter((key) => rule[key] != null).length;
 }
 
 // Size & Shape panels the operator has open, keyed by "zoneIndex:rule id", so a
 // re-render (toggling Detect, editing a value) does not snap them shut.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js and the card scripts
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts and the card scripts
 const openObjectLimitPanels = new Set();
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js and the card scripts
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts and the card scripts
 function normalizeObjectRules(zone) {
   if (Array.isArray(zone.object_rules) && zone.object_rules.length) {
     return zone.object_rules.map((rule, ruleIndex) => ({ ...defaultObjectRule(rule?.label), ...rule, id: rule?.id || `${String(rule?.label || 'rule').trim().toLowerCase()}-${ruleIndex + 1}` }))

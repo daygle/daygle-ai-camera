@@ -1,19 +1,19 @@
 // The camera-frame and overlay view helpers for the Zones page, split out of
-// web/zones.js: the visible image rectangle inside the frame (letterboxing
+// web/zone_page_events.js: the visible image rectangle inside the frame (letterboxing
 // included), the overlay position and size, the area counter beside the zone
 // list, and the selected-row and selected-shape classes.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_geometry.js and before web/zone_list.js and web/zones.js (see
+// web/zone_geometry.js and before web/zone_list.js (see
 // web/zones.html). It shares its names through the page globals, exactly as
 // before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.
 //
 // syncZoneOverlayToImage and updateZonesStats run on every render (from
-// web/zone_list.js and web/zones.js), on window resize and after a camera
-// refresh in web/live.js. updateSelectionStyles runs from the zone row
-// bindings in web/zones.js. The helpers read liveEls at call time only, so
-// the load order does not matter for them.
+// web/zone_list.js), on window resize and after a camera refresh in web/live.js.
+// updateSelectionStyles runs from the zone row bindings in
+// web/zone_row_bindings.js. The helpers read liveEls at call time only, so the
+// load order does not matter for them.
 
 function visibleImageRect() {
   const frameRect = liveEls.frame.getBoundingClientRect();

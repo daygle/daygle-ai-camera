@@ -1,10 +1,10 @@
-// The card binders for the Zones page, split out of web/zones.js: the event
+// The card binders for the Zones page, split out of web/zone_page_events.js: the event
 // wiring for every per-area rule card - object classes, motion, face, line
 // crossing, co-presence, loitering, AI tag alerts, unusual time and the
 // activity spike - plus bindObjectRuleControls, which the renderer calls.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_detection_cards.js and before web/zones.js (see web/zones.html).
+// web/zone_detection_cards.js and before web/zone_page_events.js (see web/zones.html).
 // It shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //
@@ -14,9 +14,9 @@
 // time, activity) build. A rename on either side drops the handler instead
 // of throwing, so the card looks fine but does nothing. Every change marks
 // the page unsaved and re-renders through renderZones or
-// renderObjectDetectionRules in web/zones.js.
+// renderObjectDetectionRules in web/zone_rules_panel.js.
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function bindObjectRuleControls() {
   document.querySelectorAll('[data-add-zone-rule]').forEach((select) => {
     select.addEventListener('change', () => {

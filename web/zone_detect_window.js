@@ -1,9 +1,9 @@
-// The detect window controls for a zone rule, split out of web/zones.js: the
+// The detect window controls for a zone rule, split out of web/zone_page_events.js: the
 // Detect From and Detect Until selects, in 15 minute steps, with "Any Time"
 // for no window.
 //
 // This is a classic script with no bundler: it loads after web/utils.js and
-// before web/zone_detection_cards.js and web/zones.js (see web/zones.html).
+// before web/zone_detection_cards.js (see web/zones.html).
 // It shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //

@@ -1,26 +1,27 @@
-// Canvas markup for the Zones page, split out of web/zones.js: everything
+// Canvas markup for the Zones page, split out of web/zone_page_events.js: everything
 // that turns one zone into the elements on the frame overlay - its polygon
 // and label, its corner and mid-edge handles, its ignore-area boxes, and the
 // tripwire line with its direction arrow and endpoint handles.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_rule_shapes.js and web/zone_canvas.js, and before web/zones.js
+// web/zone_rule_shapes.js and web/zone_canvas.js, and before web/zone_page_events.js
 // (see web/zones.html). It shares its names through the page globals, exactly
 // as before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.
 //
 // The hooks this markup builds (data-point-index, data-add-point,
 // data-tripwire-end, data-zone-index, .zone-label, .monitor-zone-polygon) are
-// the other half of the drag contract in web/zone_canvas.js. zones.js calls
+// the other half of the drag contract in web/zone_canvas.js. web/zone_list.js
+// calls
 // renderZoneBox and renderIgnoreAreaList when it renders the overlay and the
 // zone list. A rename on either side silently stops dragging or drops the
 // ignore-area chips instead of throwing, so
 // tests/test_zone_canvas_selectors.test.js and
 // tests/test_zone_ignore_areas_js.test.js pin both sides.
 //
-// Calls into zones.js (isFullFrameZone) and its page state (selectedZoneIndex,
-// drawingMode) happen at render time, after zones.js has loaded, so the load
-// order above is enough.
+// Calls into web/zone_geometry.js (isFullFrameZone) and the page state in
+// web/zone_editor_state.js (selectedZoneIndex, drawingMode) happen at render
+// time, after both have loaded, so the load order above is enough.
 // SVG arrow(s) drawn from the tripwire midpoint indicating the counting
 // direction: one along the forward (right-hand) normal for 'forward', the
 // reverse for 'backward', both for 'both'. Coordinates are in the 0..100
@@ -118,7 +119,7 @@ function renderIgnoreAreaBoxes(zone, index) {
   }).join('');
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderIgnoreAreaList(zone, index) {
   const areas = zoneIgnoreAreas(zone);
   if (!areas.length) return '';
@@ -130,7 +131,7 @@ function renderIgnoreAreaList(zone, index) {
   return `<div class="zone-ignore-areas"><span class="zone-ignore-title">Ignored Spots</span>${chips}</div>`;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderZoneBox(zone, index) {
   const selected = index === selectedZoneIndex ? ' selected' : '';
   const points = zone.points.map((point) => `${point.x * 100},${point.y * 100}`).join(' ');

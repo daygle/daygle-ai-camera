@@ -1,22 +1,22 @@
-// The detection cards for one zone, split out of web/zones.js: the
+// The detection cards for one zone, split out of web/zone_page_events.js: the
 // object-class cards (size and shape limits included), the Motion card with
 // its trigger presets and "must last" checks, and the Face card.
 //
 // This is a classic script with no bundler: it loads after live.js and
-// web/zone_rule_cards.js, and before web/zones.js (see web/zones.html). It
+// web/zone_rule_cards.js, and before web/zone_page_events.js (see web/zones.html). It
 // shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //
-// renderObjectDetectionRules in web/zones.js calls all three of these on
-// every render, and the binders in web/zones.js find the controls by the
-// data attributes built here (data-zone-card-label, data-zone-object-for,
+// renderObjectDetectionRules in web/zone_rules_panel.js calls all three of these
+// on every render, and the binders in web/zone_rule_bindings.js find the
+// controls by the data attributes built here (data-zone-card-label, data-zone-object-for,
 // data-zone-motion-for, data-zone-face-for, data-zone-rule-*,
 // data-zone-motion-*, data-zone-face-*). A rename on either side drops the
 // handler or the card colour instead of throwing, so the page looks fine
 // but the control stops working.
 // Object-class cards for a zone's detection panel, rendered in the same card
 // shape as Motion/Face/Line Crossing (renderMotionCard etc.).
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderObjectRules(zone, zoneIndex) {
   zone.object_rules = normalizeObjectRules(zone);
   const rules = zone.object_rules
@@ -87,7 +87,7 @@ function boxLimitField(label, attr, key, value, title, min, max, step) {
 // preset, the Record toggle, and an expandable "Custom trigger" row with the
 // exact percentage and "Must last" checks. Live movement is shown by the
 // per-zone meters on the Live page, not here.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderMotionCard(zone, zoneIndex) {
   const rule = motionRuleOf(zone);
   const enabled = Boolean(rule && rule.enabled !== false);
@@ -137,7 +137,7 @@ function renderMotionCard(zone, zoneIndex) {
 // card. A camera with at least one enabled Face rule scopes ALL face
 // processing to those zones -- faces detected elsewhere are dropped before
 // recognition runs.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function renderFaceCard(zone, zoneIndex) {
   const rule = faceRuleOf(zone);
   const enabled = Boolean(rule && rule.enabled !== false);
