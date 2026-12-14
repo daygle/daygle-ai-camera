@@ -9,8 +9,8 @@
 // in zone_rule_field_bindings.js, the save state in zone_save_state.js, the
 // zone normalization in zone_normalize.js, the rule option lists in
 // zone_rule_options.js, the detect window controls in zone_detect_window.js,
-// the card accent colours in zone_card_colors.js, and the save path in
-// zone_save_path.js.
+// the card accent colours in zone_card_colors.js, the save path in
+// zone_save_path.js, and the page wiring in zone_page_events.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -19,6 +19,7 @@
 
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 let selectedZoneIndex = null;
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 let drawingMode = false;
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_rule_bindings.js
 let expandedZoneRules = new Set();
@@ -26,44 +27,8 @@ let expandedZoneRules = new Set();
 // Update only the label text on the Draw polygon button so its icon (a sibling
 // <svg>) survives. Setting button.textContent would replace all child nodes,
 // wiping the icon.
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function setAddZoneLabel(text) {
   const label = liveEls.addZoneBtn?.querySelector('.zone-btn-label');
   if (label) label.textContent = text;
 }
-
-document.getElementById('saveZonesBtnHeader')?.addEventListener('click', saveZones);
-document.getElementById('saveZonesBtn')?.addEventListener('click', saveZones);
-
-window.addEventListener('resize', syncZoneOverlayToImage);
-
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && drawingMode) {
-    drawingMode = false;
-    draftPolygon = null;
-    setAddZoneLabel('Draw Polygon');
-    renderDraftPolygon();
-  }
-});
-
-window.addEventListener('beforeunload', (event) => {
-  if (!hasUnsavedZoneChanges) return;
-  event.preventDefault();
-  event.returnValue = '';
-});
-
-document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key === 's') {
-    event.preventDefault();
-    if (hasUnsavedZoneChanges) saveZones();
-  }
-});
-
-// Ctrl/Cmd+Z undoes the most recent shape conversion (full frame / rectangle).
-// Inside an editable field it is left to the browser so typing can be undone.
-document.addEventListener('keydown', (event) => {
-  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
-  if (String(event.key).toLowerCase() !== 'z') return;
-  const target = event.target;
-  if (target && typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable]')) return;
-  if (undoLastShapeConversion()) event.preventDefault();
-});

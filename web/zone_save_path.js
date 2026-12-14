@@ -10,8 +10,8 @@
 // parseZoneRuleKey reads "zone:rule" and returns the live rule, so a binder
 // never holds a stale copy. saveZones normalizes every zone, PUTs the camera,
 // reloads the list and reports the result in the status line; a 401 redirect
-// skips the UI updates. The Save buttons in web/zones.js and the per-area Save
-// button in web/zone_row_bindings.js both call it.
+// skips the UI updates. web/zone_page_events.js wires the Save buttons and
+// web/zone_row_bindings.js the per-area one; both call it.
 
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function parseZoneRuleKey(value) {
