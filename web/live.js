@@ -1048,7 +1048,7 @@ function setSelectedCamera(cameraId) {
   clearLiveOverlay();
   if (liveEls.cameraSelect) liveEls.cameraSelect.value = selectedCamera.id;
   updateFrameHeader(selectedCamera);
-  if (isZonesPage) {
+  if (isZonesPage && typeof renderZones === 'function') {
     // selectedZoneIndex, updateZonesStats, renderZones come from the zone scripts
     selectedZoneIndex = null;
     updateZonesStats();
@@ -1371,6 +1371,20 @@ if (ptzOverlay) {
 
 liveEls.livePtzToggle?.addEventListener('change', () => updatePtzVisibility());
 
+// The zone scripts load AFTER this one on the Zones page (see web/zones.html) so
+// they can read liveEls at load time. The camera list can come back while they
+// are still arriving, and starting the zone editor then threw "renderZones is
+// not defined": the zone list stayed empty and the Add Zone buttons stayed dead.
+// Wait for them once, before the first render. Every later camera switch is
+// safe, because by then the load event has fired.
+function whenZoneScriptsReady() {
+  if (!isZonesPage || typeof renderZones === 'function') return Promise.resolve();
+  if (document.readyState !== 'loading') return Promise.resolve();
+  return new Promise((resolve) => {
+    document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
+  });
+}
+
 async function init() {
   // nav.js kicks off the shared /api/auth/me at script load; awaiting
   // daygleAuthReady here means this page never issues its own duplicate
@@ -1409,8 +1423,10 @@ async function init() {
   const payload = await api('/api/cameras');
   cameras = payload.cameras || [];
   updateEmptyState();
+  // Start the zone editor only once its scripts exist: this reply can beat them.
+  await whenZoneScriptsReady();
   renderCameraOptions();
-  if (isZonesPage) bindZoneDrawing(); // bindZoneDrawing defined in web/zone_canvas.js
+  if (isZonesPage && typeof bindZoneDrawing === 'function') bindZoneDrawing(); // bindZoneDrawing defined in web/zone_canvas.js
   syncViewMode();
   refreshTimer = setInterval(refreshFrame, snapshotRefreshMs);
   restartDetectionStatusTimer();
