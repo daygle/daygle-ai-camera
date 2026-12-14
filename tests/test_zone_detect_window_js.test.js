@@ -1,4 +1,5 @@
-// Zone rule detect window on the Zones page (web/zones.js).
+// Zone rule detect window on the Zones page (web/zones.js and
+// web/zone_rule_shapes.js).
 //
 // The detect window (Detect From / Detect Until) belongs to the rule, not to
 // an alert schedule: it gates recording and alerts. Normalizing a rule's alert
@@ -16,13 +17,16 @@ import vm from 'node:vm';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.resolve(here, '../web/zones.js'), 'utf8');
+// The rule shapes (normalizeAlertSchedules and the shared On/Off pill) live in
+// their own script; detectWindowSelect stays in zones.js.
+const shapeSource = readFileSync(path.resolve(here, '../web/zone_rule_shapes.js'), 'utf8');
 
-function slice(startMarker, endMarker) {
-  const start = source.indexOf(startMarker);
+function slice(text, startMarker, endMarker) {
+  const start = text.indexOf(startMarker);
   assert.notEqual(start, -1, `missing ${startMarker}`);
-  const end = source.indexOf(endMarker, start);
+  const end = text.indexOf(endMarker, start);
   assert.notEqual(end, -1, `missing ${endMarker}`);
-  return source.slice(start, end);
+  return text.slice(start, end);
 }
 
 const sandbox = {
@@ -30,8 +34,8 @@ const sandbox = {
   escapeHtml: (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`),
 };
 vm.createContext(sandbox);
-vm.runInContext(`${slice('function normalizeAlertSchedules(', '// Optional object size / shape limits')}
-${slice('function detectWindowSelect(', 'function ruleToggleCell(')}
+vm.runInContext(`${slice(shapeSource, 'function normalizeAlertSchedules(', '// Shared On/Off pill')}
+${slice(source, 'function detectWindowSelect(', 'let zoneGroupBoxColors')}
 globalThis.normalizeAlertSchedules = normalizeAlertSchedules;
 globalThis.detectWindowFields = detectWindowFields;`, sandbox);
 

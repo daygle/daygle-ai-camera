@@ -150,6 +150,26 @@ const WEB_SHARED_GLOBALS = {
   normalizeTime: 'readonly',
   normalizeActivity: 'readonly',
 
+  // web/zone_rule_shapes.js - per-zone behaviour rule shapes for the Zones
+  // page (tripwire, co-presence, AI tag alert, loiter, unusual time, activity)
+  // and the shared On/Off pill. Loaded after utils.js, before zones.js.
+  tripwireOf: 'readonly',
+  ensureTripwire: 'readonly',
+  coPresenceOf: 'readonly',
+  ensureCoPresence: 'readonly',
+  aiTagsOf: 'readonly',
+  ensureAiTags: 'readonly',
+  normalizeAiTagInput: 'readonly',
+  renderAiTagsCard: 'readonly',
+  loiterOf: 'readonly',
+  ensureLoiter: 'readonly',
+  timeOf: 'readonly',
+  ensureTime: 'readonly',
+  activityOf: 'readonly',
+  ensureActivity: 'readonly',
+  normalizeAlertSchedules: 'readonly',
+  ruleToggleCell: 'readonly',
+
   // web/icons.js - SVG icon registry consumed across pages.
   ICONS: 'readonly',
 
