@@ -177,3 +177,18 @@ test('the rules panel script loads before the list and zones.js', () => {
   assert.ok(panelTag < listTag, 'zone_rules_panel.js must load before zone_list.js');
   assert.ok(panelTag < zonePage, 'zone_rules_panel.js must load before zones.js');
 });
+
+// The zone row bindings moved out of zones.js into web/zone_row_bindings.js.
+// zone_list.js wires the rows right after it builds them, and zones.js calls the
+// binder from the bottom page wiring.
+test('the zone row bindings script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const rowsTag = index('zone_row_bindings.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(rowsTag >= 0, 'zones.html does not load zone_row_bindings.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(rowsTag < listTag, 'zone_row_bindings.js must load before zone_list.js');
+  assert.ok(rowsTag < zonePage, 'zone_row_bindings.js must load before zones.js');
+});

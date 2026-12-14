@@ -320,6 +320,11 @@ const WEB_SHARED_GLOBALS = {
   // before zone_list.js and zones.js.
   renderObjectDetectionRules: 'readonly',
 
+  // web/zone_row_bindings.js - the event wiring for the zone rows: name,
+  // enabled, ignore areas, per-area save, shape switch, delete and row
+  // select. Loaded after zone_rules_panel.js, before zone_list.js.
+  bindZoneControls: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -338,9 +343,8 @@ const WEB_SHARED_GLOBALS = {
   markZoneUnsaved: 'readonly',
   setAddZoneLabel: 'readonly',
   drawingMode: 'writable',
-  // Called by web/zone_list.js when it rebuilds the zone rows, and by the
-  // rule-card binders above.
-  bindZoneControls: 'readonly',
+  // Read by web/zone_row_bindings.js when the per-area Save button is clicked.
+  saveZones: 'readonly',
   // Read by web/zone_rules_panel.js when it renders the panel.
   objectRuleOptions: 'readonly',
   applyZoneCardColors: 'readonly',
