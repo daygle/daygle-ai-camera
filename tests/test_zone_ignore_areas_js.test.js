@@ -1,6 +1,6 @@
-// The Zones editor's ignore-area helpers (web/zones.js): which spots still
-// fall inside their zone, the boxes drawn on the canvas and the removable
-// list under the zone row.
+// The Zones editor's ignore-area helpers (web/zone_canvas_markup.js): which
+// spots still fall inside their zone, the boxes drawn on the canvas and the
+// removable list under the zone row.
 //
 // Run with:
 //   node --test tests/test_zone_ignore_areas_js.test.js
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(path.resolve(here, '../web/zones.js'), 'utf8');
+const source = readFileSync(path.resolve(here, '../web/zone_canvas_markup.js'), 'utf8');
 const start = source.indexOf('// Ignore areas (added from AI Insights');
 const end = source.indexOf('function renderZoneBox(');
 

@@ -15,8 +15,9 @@
 // time, so zones.js must have loaded before the first click - which it has,
 // because both scripts load before the page is usable.
 //
-// The drag handles are found by the data hooks that zones.js builds in
-// renderZoneBox and renderTripwireOverlay (data-point-index, data-add-point,
+// The drag handles are found by the data hooks that zone_canvas_markup.js
+// builds in renderZoneBox and renderTripwireOverlay (data-point-index,
+// data-add-point,
 // data-tripwire-end, .zone-label, ...). tests/test_zone_canvas_selectors
 // .test.js pins that contract, because a rename on either side silently
 // stops dragging instead of throwing.

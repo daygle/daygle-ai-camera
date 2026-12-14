@@ -1,6 +1,6 @@
 // The Zones canvas code (web/zone_canvas.js) finds its drag handles by data
-// attributes and classes that web/zones.js builds when it renders the zone list
-// and the tripwire overlay. The two files are coupled by those strings alone.
+// attributes and classes that web/zone_canvas_markup.js builds when it renders
+// a zone and its tripwire overlay. The files are coupled by those strings alone.
 //
 // A rename on either side does not throw: no handle matches, so dragging simply
 // stops working and the page looks fine. Nothing else in the suite would notice,
@@ -20,20 +20,20 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(path.resolve(here, '../web', name), 'utf8').replace(/\r\n/g, '\n');
 
 const canvas = read('zone_canvas.js');
-const zones = read('zones.js');
+const markup = read('zone_canvas_markup.js');
 const html = read('zones.html');
 
-// Drag hook -> the script that must render it. zones.js builds the zone list
-// and tripwire overlay handles; zone_canvas.js builds the draft polygon it
-// drags into place.
+// Drag hook -> the script that must render it. zone_canvas_markup.js builds
+// the zone polygon, label and tripwire overlay handles; zone_canvas.js builds
+// the draft polygon it drags into place.
 const HOOKS = {
-  'data-point-index': zones,
-  'data-add-point': zones,
-  'data-tripwire-end': zones,
-  'data-tripwire-index': zones,
-  'data-zone-index': zones,
-  'zone-label': zones,
-  'monitor-zone-polygon': zones,
+  'data-point-index': markup,
+  'data-add-point': markup,
+  'data-tripwire-end': markup,
+  'data-tripwire-index': markup,
+  'data-zone-index': markup,
+  'zone-label': markup,
+  'monitor-zone-polygon': markup,
   'data-close-draft': canvas,
   'draft-point': canvas,
   'draft': canvas,
@@ -72,4 +72,7 @@ test('the canvas script loads after live.js and before zones.js', () => {
   assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
   assert.ok(live < canvasTag, 'zone_canvas.js must load after live.js: it reads liveEls at load time');
   assert.ok(canvasTag < zonePage, 'zone_canvas.js must load before zones.js');
+  const markupTag = index('zone_canvas_markup.js');
+  assert.ok(markupTag >= 0, 'zones.html does not load zone_canvas_markup.js');
+  assert.ok(markupTag < zonePage, 'zone_canvas_markup.js must load before zones.js: renderZones calls renderZoneBox');
 });
