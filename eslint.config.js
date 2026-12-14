@@ -267,6 +267,10 @@ const WEB_SHARED_GLOBALS = {
   renderFaceCard: 'readonly',
   percentValue: 'readonly',
 
+  // web/zone_rule_bindings.js - the event wiring for every per-area rule card
+  // on the Zones page. Loaded after zone_detection_cards.js, before zones.js.
+  bindObjectRuleControls: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -292,6 +296,15 @@ const WEB_SHARED_GLOBALS = {
   // rule-card binders above.
   renderObjectDetectionRules: 'readonly',
   bindZoneControls: 'readonly',
+  // Read by web/zone_rule_bindings.js when it wires the rule cards.
+  defaultObjectRule: 'readonly',
+  parseZoneRuleKey: 'readonly',
+  bindRuleFields: 'readonly',
+  ensureMotionRule: 'readonly',
+  setMotionTrigger: 'readonly',
+  ensureFaceRule: 'readonly',
+  DEFAULT_MOTION_TRIGGER: 'readonly',
+  expandedZoneRules: 'readonly',
   // Read by web/zone_detection_cards.js when it builds the object, motion and
   // face cards: the rule helpers, the size/shape limits and the open-panel
   // state that keeps a limits panel open across a re-render.
