@@ -325,6 +325,11 @@ const WEB_SHARED_GLOBALS = {
   // select. Loaded after zone_rules_panel.js, before zone_list.js.
   bindZoneControls: 'readonly',
 
+  // web/zone_rule_field_bindings.js - the field bindings for the rule
+  // controls: rule On and Record, detect window, min confidence, size and
+  // shape limits and their panel toggle. Loaded after zone_row_bindings.js.
+  bindRuleFields: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -350,7 +355,6 @@ const WEB_SHARED_GLOBALS = {
   applyZoneCardColors: 'readonly',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
   parseZoneRuleKey: 'readonly',
-  bindRuleFields: 'readonly',
   expandedZoneRules: 'readonly',
   // Read by web/zone_detection_cards.js when it builds the object, motion and
   // face cards: the detect window fields, plus the rule helpers that live in
