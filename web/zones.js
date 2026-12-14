@@ -6,8 +6,9 @@
 // zone_geometry.js, the rule state helpers in zone_rule_helpers.js, the
 // frame and overlay view helpers in zone_frame_view.js, the rules panel in
 // zone_rules_panel.js, the zone rows in zone_row_bindings.js, the rule fields
-// in zone_rule_field_bindings.js, the save state in zone_save_state.js, and
-// the zone normalization in zone_normalize.js.
+// in zone_rule_field_bindings.js, the save state in zone_save_state.js, the
+// zone normalization in zone_normalize.js, and the rule option lists in
+// zone_rule_options.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -26,32 +27,6 @@ let expandedZoneRules = new Set();
 function setAddZoneLabel(text) {
   const label = liveEls.addZoneBtn?.querySelector('.zone-btn-label');
   if (label) label.textContent = text;
-}
-
-// Umbrella group labels: a single rule that matches ANY member class. The
-// groups are managed on the Objects page (app/label_groups.py) and loaded by
-// live.js into labelGroupNames, so renamed or new groups show up here as-is.
-// Useful when a subject is easily mislabeled between related classes (e.g. an
-// IR-lit cat read as a dog).
-function objectGroupLabels() {
-  return (labelGroupNames || []).map((name) => ({ value: name, label: titleCase(name) }));
-}
-
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_rules_panel.js
-function objectRuleOptions(selectedLabel) {
-  const groupLabels = objectGroupLabels();
-  const groupValues = new Set(groupLabels.map((group) => group.value));
-  // Group names are rendered as dedicated options below, so keep them out of the
-  // per-class list even when one is the currently selected value.
-  const labels = [...new Set([...availableLabels, selectedLabel].filter((l) => Boolean(l) && l !== 'motion' && l !== 'face' && !groupValues.has(l)))];
-  // Display labels in title case for readability; the value attribute stays
-  // raw lowercase because rule.label is the canonical lookup key used by
-  // defaultObjectRule, normalizeObjectRules, and backend filters.
-  const coco = labels.map((label) => `<option value="${escapeHtml(label)}" ${label === selectedLabel ? 'selected' : ''}>${escapeHtml(titleCase(label))}</option>`).join('');
-  const groups = groupLabels.map((group) => `<option value="${escapeHtml(group.value)}" ${group.value === selectedLabel ? 'selected' : ''}>${escapeHtml(group.label)}</option>`).join('');
-  // Motion is not an object class: it gets its own dedicated per-zone card
-  // (renderMotionCard) with a single toggle, so it stays out of this list.
-  return `<option value="">Add Object...</option><optgroup label="Groups">${groups}</optgroup>${coco}`;
 }
 
 // Detect From / Detect Until for a zone rule. Outside the window the rule

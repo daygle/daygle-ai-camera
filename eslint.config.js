@@ -170,6 +170,11 @@ const WEB_SHARED_GLOBALS = {
   normalizeAlertSchedules: 'readonly',
   ruleToggleCell: 'readonly',
 
+  // web/zone_rule_options.js - the group labels and the Add Object list.
+  // Loaded after live.js, before zone_rules_panel.js and zones.js.
+  objectGroupLabels: 'readonly',
+  objectRuleOptions: 'readonly',
+
   // web/zone_rule_cards.js - the per-zone rule card markup for the Zones
   // page (line crossing, co-presence, loitering, unusual time, activity
   // spike). Loaded after zone_rule_shapes.js, before zones.js.
@@ -349,12 +354,7 @@ const WEB_SHARED_GLOBALS = {
   renderZones: 'readonly',
 
   // web/zones.js - zone-editor render entry points invoked from live.js hooks
-  // on the zones page and from web/zone_list.js.
-  // Also read by web/zone_rule_cards.js's "limit to object" pickers. It is
-  // defined here, in the later-loaded script, and only called at render
-  // time, so the load order does not matter.
-  objectGroupLabels: 'readonly',
-  // web/zones.js - read or reassigned by web/zone_canvas.js. drawingMode is
+  // on the zones page and from web/zone_list.js. drawingMode is
   // declared with `let` here and reassigned by the canvas script;
   // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
   setAddZoneLabel: 'readonly',
@@ -362,7 +362,6 @@ const WEB_SHARED_GLOBALS = {
   // Read by web/zone_row_bindings.js when the per-area Save button is clicked.
   saveZones: 'readonly',
   // Read by web/zone_rules_panel.js when it renders the panel.
-  objectRuleOptions: 'readonly',
   applyZoneCardColors: 'readonly',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
   parseZoneRuleKey: 'readonly',
