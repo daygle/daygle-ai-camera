@@ -78,7 +78,7 @@ test('Zones cards pick up the server overlay palette without replacing the cards
   const zoneSource = readFileSync(path.resolve(here, '../web/zones.js'), 'utf8');
   // The object, motion and face cards moved to zone_detection_cards.js, so the
   // slice ends at the next function that stays in zones.js.
-  const colorCode = zoneSource.slice(zoneSource.indexOf('let zoneGroupBoxColors'), zoneSource.indexOf('function renderObjectDetectionRules'));
+  const colorCode = zoneSource.slice(zoneSource.indexOf('let zoneGroupBoxColors'), zoneSource.indexOf('function parseZoneRuleKey'));
   const requests = [];
   const context = vm.createContext({
     window: {},

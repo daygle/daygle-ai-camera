@@ -159,3 +159,21 @@ test('the frame view script loads before the list and zones.js', () => {
   assert.ok(viewTag < listTag, 'zone_frame_view.js must load before zone_list.js');
   assert.ok(viewTag < zonePage, 'zone_frame_view.js must load before zones.js');
 });
+
+// The rules panel renderer moved out of zones.js into web/zone_rules_panel.js.
+// zone_list.js calls it after the zone rows, and the card binders call it after
+// every change, so it must load before both.
+test('the rules panel script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const panelTag = index('zone_rules_panel.js');
+  const cardsTag = index('zone_detection_cards.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(panelTag >= 0, 'zones.html does not load zone_rules_panel.js');
+  assert.ok(cardsTag >= 0, 'zones.html does not load zone_detection_cards.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(cardsTag < panelTag, 'zone_rules_panel.js must load after zone_detection_cards.js');
+  assert.ok(panelTag < listTag, 'zone_rules_panel.js must load before zone_list.js');
+  assert.ok(panelTag < zonePage, 'zone_rules_panel.js must load before zones.js');
+});
