@@ -126,7 +126,7 @@ onnxscript>=0.7.2,<1.0
 # (quantize=16) export needs a CUDA host and was not A/B-checked. The
 # Pascal-sensitive pins (onnxruntime <1.21, the nvidia-*-cu12 wheels) are
 # untouched.
-ultralytics==8.4.230
+ultralytics==8.4.233
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
 # putText/getTextSize, VideoWriter[_fourcc], VideoCapture + CAP_PROP_BUFFERSIZE,
