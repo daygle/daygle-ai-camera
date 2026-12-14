@@ -338,6 +338,11 @@ const WEB_SHARED_GLOBALS = {
   markZoneSaved: 'readonly',
   setZoneSaving: 'readonly',
 
+  // web/zone_normalize.js - the zone normalization shared by the save path,
+  // the shape helpers and the zone list. Loaded after zone_geometry.js,
+  // before zone_list.js.
+  normalizeZone: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -352,7 +357,6 @@ const WEB_SHARED_GLOBALS = {
   // web/zones.js - read or reassigned by web/zone_canvas.js. drawingMode is
   // declared with `let` here and reassigned by the canvas script;
   // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
-  normalizeZone: 'readonly',
   setAddZoneLabel: 'readonly',
   drawingMode: 'writable',
   // Read by web/zone_row_bindings.js when the per-area Save button is clicked.
