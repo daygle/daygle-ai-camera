@@ -228,3 +228,21 @@ test('the save state script loads before the list and zones.js', () => {
   assert.ok(saveTag < listTag, 'zone_save_state.js must load before zone_list.js');
   assert.ok(saveTag < zonePage, 'zone_save_state.js must load before zones.js');
 });
+
+// normalizeZone moved out of zones.js into web/zone_normalize.js. The canvas
+// script, the shape helpers and the zone list call it, so it loads after the
+// geometry helpers, before the list and zones.js.
+test('the zone normalize script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const normalizeTag = index('zone_normalize.js');
+  const geometryTag = index('zone_geometry.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(normalizeTag >= 0, 'zones.html does not load zone_normalize.js');
+  assert.ok(geometryTag >= 0, 'zones.html does not load zone_geometry.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(geometryTag < normalizeTag, 'zone_normalize.js must load after zone_geometry.js');
+  assert.ok(normalizeTag < listTag, 'zone_normalize.js must load before zone_list.js');
+  assert.ok(normalizeTag < zonePage, 'zone_normalize.js must load before zones.js');
+});

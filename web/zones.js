@@ -6,7 +6,8 @@
 // zone_geometry.js, the rule state helpers in zone_rule_helpers.js, the
 // frame and overlay view helpers in zone_frame_view.js, the rules panel in
 // zone_rules_panel.js, the zone rows in zone_row_bindings.js, the rule fields
-// in zone_rule_field_bindings.js, and the save state in zone_save_state.js.
+// in zone_rule_field_bindings.js, the save state in zone_save_state.js, and
+// the zone normalization in zone_normalize.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -25,50 +26,6 @@ let expandedZoneRules = new Set();
 function setAddZoneLabel(text) {
   const label = liveEls.addZoneBtn?.querySelector('.zone-btn-label');
   if (label) label.textContent = text;
-}
-
-function normalizeZone(zone) {
-  const sourcePoints = Array.isArray(zone.points) && zone.points.length >= 3 ? zone.points : rectanglePoints(zone);
-  zone.points = sourcePoints.map(normalizePoint);
-  zone.object_rules = normalizeObjectRules(zone);
-  zone.object_labels = zone.object_rules.filter((r) => r.label !== 'motion' && r.label !== 'face').map((rule) => rule.label);
-  // Derive the `monitor_motion` flag from the rule list, matching what the
-  // backend's normalize_monitoring_zones() stores, so the live page reads the
-  // same value before the next reload.
-  zone.monitor_motion = zone.object_rules.some(
-    (rule) => String(rule.label || '').trim().toLowerCase() === 'motion'
-      && rule.enabled !== false
-  );
-  // Same derived flag for the Faces axis.
-  zone.monitor_faces = zone.object_rules.some(
-    (rule) => String(rule.label || '').trim().toLowerCase() === 'face'
-      && rule.enabled !== false
-  );
-  // Normalise (or drop) the optional line-crossing tripwire so the in-memory
-  // shape matches what the backend stores: a valid line is clamped/rounded, an
-  // absent or degenerate one is removed so the zone keeps its canonical shape.
-  const tripwire = normalizeTripwire(zone.tripwire);
-  if (tripwire) zone.tripwire = tripwire;
-  else if ('tripwire' in zone) delete zone.tripwire;
-  // Same for the optional multi-object co-presence rule.
-  const coPresence = normalizeCoPresence(zone.co_presence);
-  if (coPresence) zone.co_presence = coPresence;
-  else if ('co_presence' in zone) delete zone.co_presence;
-  // Same for the optional loiter rule (Tier 2): normalise when present, drop
-  // otherwise so a zone without one keeps its canonical shape.
-  const loiter = normalizeLoiter(zone.loiter);
-  if (loiter) zone.loiter = loiter;
-  else if ('loiter' in zone) delete zone.loiter;
-  // And the optional unusual time-of-day rule (Tier 2).
-  const timeRule = normalizeTime(zone.time_of_day);
-  if (timeRule) zone.time_of_day = timeRule;
-  else if ('time_of_day' in zone) delete zone.time_of_day;
-  // And the optional activity-spike rule (Tier 2).
-  const activity = normalizeActivity(zone.activity_spike);
-  if (activity) zone.activity_spike = activity;
-  else if ('activity_spike' in zone) delete zone.activity_spike;
-  updateZoneBounds(zone);
-  return zone;
 }
 
 // Umbrella group labels: a single rule that matches ANY member class. The
