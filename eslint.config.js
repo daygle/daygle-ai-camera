@@ -259,6 +259,14 @@ const WEB_SHARED_GLOBALS = {
   // Read by zones.js's remove-spot handler on the zone row.
   zoneIgnoreAreas: 'readonly',
 
+  // web/zone_detection_cards.js - the object, motion and face cards for one
+  // zone, built on every render. Loaded after zone_rule_cards.js, before
+  // zones.js.
+  renderObjectRules: 'readonly',
+  renderMotionCard: 'readonly',
+  renderFaceCard: 'readonly',
+  percentValue: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -284,6 +292,23 @@ const WEB_SHARED_GLOBALS = {
   // rule-card binders above.
   renderObjectDetectionRules: 'readonly',
   bindZoneControls: 'readonly',
+  // Read by web/zone_detection_cards.js when it builds the object, motion and
+  // face cards: the rule helpers, the size/shape limits and the open-panel
+  // state that keeps a limits panel open across a re-render.
+  motionRuleOf: 'readonly',
+  effectiveMotionTrigger: 'readonly',
+  motionTriggerPreset: 'readonly',
+  motionConfirmCycles: 'readonly',
+  MOTION_TRIGGER_PRESETS: 'readonly',
+  MOTION_TRIGGER_MIN: 'readonly',
+  MOTION_TRIGGER_MAX: 'readonly',
+  faceRuleOf: 'readonly',
+  detectWindowFields: 'readonly',
+  normalizeObjectRules: 'readonly',
+  objectBoxLimitCount: 'readonly',
+  openObjectLimitPanels: 'readonly',
+  BOX_ASPECT_MIN: 'readonly',
+  BOX_ASPECT_MAX: 'readonly',
 };
 
 export default [

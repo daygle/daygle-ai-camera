@@ -79,7 +79,7 @@ test('AI Insights actions are icon-only, with the name in title and aria-label',
 });
 
 test('zone and sound rule remove buttons use the shared delete button', () => {
-  for (const file of ['zones.js', 'sounds.js']) {
+  for (const file of ['zone_detection_cards.js', 'sounds.js']) {
     const js = read(file);
     assert.match(js, /class="secondary activity-item-action activity-item-action-icon activity-item-action-delete zone-rule-remove"/, file);
     assert.doesNotMatch(js, /delete-btn secondary zone-action-btn zone-rule-remove/, file);
