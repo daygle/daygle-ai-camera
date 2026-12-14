@@ -10,7 +10,8 @@
 // zone normalization in zone_normalize.js, the rule option lists in
 // zone_rule_options.js, the detect window controls in zone_detect_window.js,
 // the card accent colours in zone_card_colors.js, the save path in
-// zone_save_path.js, and the page wiring in zone_page_events.js.
+// zone_save_path.js, the Add Zone button label in zone_add_label.js, and the
+// page wiring in zone_page_events.js.
 // Loaded after live.js on zones.html only. Accesses live.js globals:
 //   isZonesPage, selectedCamera, liveEls, availableLabels,
 //   clamp, normalizePoint, roundCoord,
@@ -23,12 +24,3 @@ let selectedZoneIndex = null;
 let drawingMode = false;
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_rule_bindings.js
 let expandedZoneRules = new Set();
-
-// Update only the label text on the Draw polygon button so its icon (a sibling
-// <svg>) survives. Setting button.textContent would replace all child nodes,
-// wiping the icon.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
-function setAddZoneLabel(text) {
-  const label = liveEls.addZoneBtn?.querySelector('.zone-btn-label');
-  if (label) label.textContent = text;
-}

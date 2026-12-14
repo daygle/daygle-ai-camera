@@ -367,11 +367,15 @@ const WEB_SHARED_GLOBALS = {
   // zones.js.
   renderZones: 'readonly',
 
+  // web/zone_add_label.js - the label text on the Add Zone Draw polygon
+  // button, so the icon beside it survives. Loaded after live.js, before
+  // zone_canvas.js.
+  setAddZoneLabel: 'readonly',
+
   // web/zones.js - zone-editor render entry points invoked from live.js hooks
   // on the zones page and from web/zone_list.js. drawingMode is
   // declared with `let` here and reassigned by the canvas script;
   // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
-  setAddZoneLabel: 'readonly',
   drawingMode: 'writable',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
   expandedZoneRules: 'readonly',
