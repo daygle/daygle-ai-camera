@@ -243,14 +243,27 @@ const WEB_SHARED_GLOBALS = {
   // web/cameras.js - camera list state referenced by later page scripts.
   cameras: 'writable',
 
+  // web/zone_canvas.js - canvas draw and drag for the Zones page (polygon
+  // drafting, zone/point/tripwire dragging, the full-frame shortcut).
+  // Loaded after live.js, before zones.js.
+  bindZoneDrawing: 'readonly',
+  renderDraftPolygon: 'readonly',
+  draftPolygon: 'writable',
+
   // web/zones.js - zone-editor render entry points invoked from live.js
   // hooks on the zones page.
-  bindZoneDrawing: 'readonly',
   renderZones: 'readonly',
   // Also read by web/zone_rule_cards.js's "limit to object" pickers. It is
   // defined here, in the later-loaded script, and only called at render
   // time, so the load order does not matter.
   objectGroupLabels: 'readonly',
+  // web/zones.js - read or reassigned by web/zone_canvas.js. drawingMode is
+  // declared with `let` here and reassigned by the canvas script;
+  // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
+  normalizeZone: 'readonly',
+  markZoneUnsaved: 'readonly',
+  setAddZoneLabel: 'readonly',
+  drawingMode: 'writable',
   syncZoneOverlayToImage: 'readonly',
   updateZonesStats: 'readonly',
 };
