@@ -246,3 +246,21 @@ test('the zone normalize script loads before the list and zones.js', () => {
   assert.ok(normalizeTag < listTag, 'zone_normalize.js must load before zone_list.js');
   assert.ok(normalizeTag < zonePage, 'zone_normalize.js must load before zones.js');
 });
+
+// The group labels and the Add Object list moved out of zones.js into
+// web/zone_rule_options.js. It reads the lists live.js loads, and the rules
+// panel calls it, so it loads after live.js and before the panel and zones.js.
+test('the rule options script loads before the rules panel', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const optionsTag = index('zone_rule_options.js');
+  const liveTag = index('live.js');
+  const panelTag = index('zone_rules_panel.js');
+  const zonePage = index('zones.js');
+  assert.ok(optionsTag >= 0, 'zones.html does not load zone_rule_options.js');
+  assert.ok(liveTag >= 0, 'zones.html does not load live.js');
+  assert.ok(panelTag >= 0, 'zones.html does not load zone_rules_panel.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(liveTag < optionsTag, 'zone_rule_options.js must load after live.js');
+  assert.ok(optionsTag < panelTag, 'zone_rule_options.js must load before zone_rules_panel.js');
+  assert.ok(optionsTag < zonePage, 'zone_rule_options.js must load before zones.js');
+});
