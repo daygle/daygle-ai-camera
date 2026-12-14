@@ -1,18 +1,19 @@
 // The zone polygon shape helpers for the Zones page, split out of
-// web/zones.js: the full-frame test and its four corner points, the
+// web/zone_page_events.js: the full-frame test and its four corner points, the
 // in-session undo of a shape conversion (remember, restore, Ctrl+Z), the
 // rectangle-to-points fallback and the stored x/y/width/height bounds.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_rule_cards.js and before web/zone_list.js and web/zones.js (see
+// web/zone_rule_cards.js and before web/zone_list.js (see
 // web/zones.html). It shares its names through the page globals, exactly as
 // before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.
 //
 // isFullFrameZone, convertZoneToFullFrame, restorePreviousZoneShape,
-// undoLastShapeConversion and updateZoneBounds are called from web/zones.js
-// (the zone rows and Shape toggle, the Ctrl+Z handler and normalizeZone) and
-// from web/zone_list.js and web/zone_canvas_markup.js when they render. The
+// undoLastShapeConversion and updateZoneBounds are called from
+// web/zone_row_bindings.js (the zone rows and Shape toggle), from
+// web/zone_page_events.js (the Ctrl+Z handler) and from web/zone_list.js and
+// web/zone_canvas_markup.js when they render. The
 // undo state never reaches the saved JSON: it lives on non-enumerable
 // properties, and the backend rebuilds zones from a fixed key set.
 
@@ -27,7 +28,7 @@ const FULL_FRAME_POINTS = [
   { x: 0, y: 1 },
 ];
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function isFullFrameZone(zone) {
   const points = zone?.points;
   if (!Array.isArray(points) || points.length !== FULL_FRAME_POINTS.length) return false;
@@ -65,7 +66,7 @@ function clearRememberedShape(zone) {
   delete zone._convertedSeq;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function convertZoneToFullFrame(zone) {
   rememberZoneShape(zone, zone.points);
   zone.points = FULL_FRAME_POINTS.map((point) => ({ ...point }));
@@ -101,7 +102,7 @@ function restorePreviousZoneShape(index) {
 
 // Ctrl+Z support: undo the most recent shape-replacing conversion across all
 // zones, in reverse conversion order. Returns true when something was undone.
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function undoLastShapeConversion() {
   const zones = cameraDetection().zones;
   let targetIndex = -1;
@@ -130,7 +131,7 @@ function rectanglePoints(zone) {
   ];
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function updateZoneBounds(zone) {
   const points = zone.points || rectanglePoints(zone);
   const xs = points.map((point) => point.x);

@@ -1,18 +1,18 @@
-// Canvas draw and drag for the Zones page, split out of web/zones.js: the
+// Canvas draw and drag for the Zones page, split out of web/zone_page_events.js: the
 // polygon drafting flow, the zone/point/tripwire dragging, and the
 // full-frame shortcut - everything that turns a pointer event on the frame
 // overlay into a zone edit.
 //
 // This is a classic script with no bundler: it loads after web/live.js and
-// before web/zones.js (see web/zones.html), and shares its names through
+// before web/zone_page_events.js (see web/zones.html), and shares its names through
 // the page globals, exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js.
 //
 // Load order matters twice here. This script reads liveEls at load time for
 // the button listeners, so it must come AFTER live.js. It reads and writes
-// the page state still owned by zones.js (selectedZoneIndex, drawingMode)
-// and calls its render/normalise helpers at pointer
-// time, so zones.js must have loaded before the first click - which it has,
+// the page state declared in web/zone_editor_state.js (selectedZoneIndex,
+// drawingMode) and calls its render/normalise helpers at pointer time, so
+// zone_editor_state.js must have loaded before the first click - which it has,
 // because both scripts load before the page is usable.
 //
 // The drag handles are found by the data hooks that zone_canvas_markup.js
@@ -23,7 +23,8 @@
 // stops dragging instead of throwing.
 
 // Page state for the draft polygon and the in-flight drag: the imports of
-// the pointer code moved with it. zones.js still clears draftPolygon on
+// the pointer code moved with it. web/zone_page_events.js still clears
+// draftPolygon on
 // Escape, so it stays a page global (WEB_SHARED_GLOBALS).
 let draftPolygon = null;
 let zoneDrag = null;

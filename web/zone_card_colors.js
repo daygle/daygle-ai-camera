@@ -1,9 +1,9 @@
-// The card accent colours for the Zones page, split out of web/zones.js: the
+// The card accent colours for the Zones page, split out of web/zone_page_events.js: the
 // per-group colours from the Objects settings, the fallback to the shared
 // overlay palette, and the first paint once both colour tables are in.
 //
 // This is a classic script with no bundler: it loads after web/overlay.js and
-// web/live.js, and before web/zone_rules_panel.js and web/zones.js (see
+// web/live.js, and before web/zone_rules_panel.js (see
 // web/zones.html). It shares its names through the page globals, exactly as
 // before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.

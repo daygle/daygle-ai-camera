@@ -1,10 +1,10 @@
-// The save and unsaved state for the Zones page, split out of web/zones.js:
+// The save and unsaved state for the Zones page, split out of web/zone_page_events.js:
 // the dirty flag, the unsaved banner, the per-area Save reveal, and the
 // busy state that disables every Save control while a save is in flight.
 //
 // This is a classic script with no bundler: it loads after
 // web/zone_rule_field_bindings.js and before web/zone_list.js and
-// web/zones.js (see web/zones.html). It shares its names through the page
+// web/zone_page_events.js (see web/zones.html). It shares its names through the page
 // globals, exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js.
 //

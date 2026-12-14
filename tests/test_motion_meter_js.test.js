@@ -14,14 +14,20 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const liveSource = readFileSync(path.resolve(here, '../web/live.js'), 'utf8');
-const zonesSource = readFileSync(path.resolve(here, '../web/zones.js'), 'utf8');
+// The zones editor is split across web/zone_*.js now (web/zones.js is gone), so
+// the "no live meter here" checks below read every one of those scripts.
+const webDir = path.resolve(here, '../web');
+const zonesSource = readdirSync(webDir)
+  .filter((name) => name.startsWith('zone_') && name.endsWith('.js'))
+  .map((name) => readFileSync(path.join(webDir, name), 'utf8'))
+  .join(String.fromCharCode(10));
 const ruleHelpersSource = readFileSync(path.resolve(here, '../web/zone_rule_helpers.js'), 'utf8');
 const liveHtml = readFileSync(path.resolve(here, '../web/live.html'), 'utf8');
 const settingsHtml = readFileSync(path.resolve(here, '../web/settings.html'), 'utf8');

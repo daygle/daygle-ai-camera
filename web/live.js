@@ -55,7 +55,7 @@ const pageMode = document.querySelector('[data-live-page]')?.dataset.livePage ||
 const isZonesPage = pageMode === 'zones';
 const DEFAULT_SNAPSHOT_REFRESH_MS = 500;
 const DEFAULT_DETECTION_STATUS_REFRESH_MS = 2000;
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js (zones page script)
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts (zones page script)
 const CLOSE_DRAFT_DISTANCE_PX = 20;
 let refreshTimer;
 let detectionStatusTimer;
@@ -70,9 +70,9 @@ let detectionStatusRefreshMs = DEFAULT_DETECTION_STATUS_REFRESH_MS;
 // CSRF token is now shared via window.daygleAuth (set by loadAuth() via
 // setApiAuth from web/utils.js), so there's no page-local `csrfToken`.
 let cameras = [];
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js (zones page script)
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts (zones page script)
 let availableLabels = [];
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js (zones page script)
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts (zones page script)
 let labelGroupNames = [];
 let selectedCamera = null;
 // Whether the selected camera has motion zones (and so per-zone meters).
@@ -239,7 +239,7 @@ function stopLiveRaf() {
   }
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js (zones page script)
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts (zones page script)
 function cameraDetection() {
   selectedCamera.detection ||= { zones: [] };
   selectedCamera.detection.zones ||= [];
@@ -250,12 +250,12 @@ function clamp(value, min = 0, max = 1) {
   return Math.max(min, Math.min(max, value));
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js (zones page script)
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts (zones page script)
 function normalizePoint(point) {
   return { x: clamp(Number(point?.x) || 0), y: clamp(Number(point?.y) || 0) };
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for zones.js (zones page script)
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts (zones page script)
 function roundCoord(value) {
   return Math.round(clamp(value) * 10000) / 10000;
 }
@@ -1049,7 +1049,7 @@ function setSelectedCamera(cameraId) {
   if (liveEls.cameraSelect) liveEls.cameraSelect.value = selectedCamera.id;
   updateFrameHeader(selectedCamera);
   if (isZonesPage) {
-    // selectedZoneIndex, updateZonesStats, renderZones are defined in zones.js
+    // selectedZoneIndex, updateZonesStats, renderZones come from the zone scripts
     selectedZoneIndex = null;
     updateZonesStats();
     renderZones();
@@ -1085,7 +1085,7 @@ liveEls.frame.addEventListener('load', () => {
   }
   liveAiTrackFrameTimestamp = Number(liveEls.frame.dataset.frameTimestamp) || 0;
   revokePreviousLiveFrameUrl();
-  if (isZonesPage) syncZoneOverlayToImage(); // syncZoneOverlayToImage defined in zones.js
+  if (isZonesPage) syncZoneOverlayToImage(); // syncZoneOverlayToImage defined in web/zone_frame_view.js
   liveEls.status.textContent = selectedCamera?.name || 'Camera';
   liveEls.status.classList.add('live-status-online');
   liveEls.status.classList.remove('live-status-offline');
@@ -1380,7 +1380,7 @@ async function init() {
     const runtime = await api('/api/config');
     const live = runtime.live || {};
     // Zones-page motion guidance reuses the same effective global tuning values
-    // that the live monitor uses. Per-camera overrides are applied by zones.js.
+    // that the live monitor uses. Per-camera overrides are applied by the zone editor.
     window.daygleLiveConfig = live;
     snapshotRefreshMs = Number.parseInt(live.snapshot_refresh_ms || DEFAULT_SNAPSHOT_REFRESH_MS, 10);
     detectionStatusRefreshMs = Number.parseInt(live.detection_status_refresh_ms || DEFAULT_DETECTION_STATUS_REFRESH_MS, 10);
@@ -1410,7 +1410,7 @@ async function init() {
   cameras = payload.cameras || [];
   updateEmptyState();
   renderCameraOptions();
-  if (isZonesPage) bindZoneDrawing(); // bindZoneDrawing defined in zones.js
+  if (isZonesPage) bindZoneDrawing(); // bindZoneDrawing defined in web/zone_canvas.js
   syncViewMode();
   refreshTimer = setInterval(refreshFrame, snapshotRefreshMs);
   restartDetectionStatusTimer();

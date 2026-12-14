@@ -1,11 +1,11 @@
-// Zone normalization for the Zones page, split out of web/zones.js: one
+// Zone normalization for the Zones page, split out of web/zone_page_events.js: one
 // zone in, the same zone with its points, rule list, derived motion and face
 // flags, optional tripwire, co-presence, loiter, time and activity rules and
 // its bounds brought to the shape the backend stores.
 //
 // This is a classic script with no bundler: it loads after
 // web/zone_rule_helpers.js and web/zone_geometry.js, and before
-// web/zone_list.js and web/zones.js (see web/zones.html). It shares its
+// web/zone_list.js (see web/zones.html). It shares its
 // names through the page globals, exactly as before the split. Those names
 // are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //

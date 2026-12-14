@@ -38,7 +38,7 @@ function safeHtml(strings, ...values) {
 // page that fails loud (console.error + Error) with the offending ids
 // spelled out, so future drift surfaces immediately instead of hiding
 // behind a stack trace. Pages that legitimately reference elements
-// dynamically (live.js, zones.js, recordings.js, etc.) skip this - those
+// dynamically (live.js, recordings.js, etc.) skip this - those
 // scripts tolerate missing elements per page (see users.js header
 // comment for the rationale).
 function requireElements(ids) {
@@ -1751,11 +1751,11 @@ function pickedRecipients(picker) {
 
 // ─── Behavioural tripwire (Tier 1: directional line-crossing) ───────────────
 // Pure geometry + normalisation for the per-zone "tripwire" line drawn on the
-// Zones canvas (web/zones.js) and stored on ``zone.tripwire``. Mirrors the
+// Zones canvas (web/zone_page_events.js) and stored on ``zone.tripwire``. Mirrors the
 // backend (app/behaviour.py + app/zone_schema.py::normalize_zone_tripwire) so
 // the on-canvas preview, the direction arrow, and which lines count as "valid"
 // all agree with what the server will actually fire on. Lives in the shared
-// bundle (not zones.js) so it loads on every page and is unit-testable via the
+// bundle (not the zone scripts) so it loads on every page and is unit-testable via the
 // utils.js vm harness (the same pattern as the motion-boundary helpers).
 
 const TRIPWIRE_DIRECTIONS = ['forward', 'backward', 'both'];

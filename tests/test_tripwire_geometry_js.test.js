@@ -1,6 +1,6 @@
 // Unit tests for the behavioural tripwire (directional line-crossing) geometry
 // and normalisation helpers in web/utils.js. These back the Zones-canvas line
-// editor (web/zones.js): the drawn line, its direction arrow, and which lines
+// editor (web/zone_canvas_markup.js): the drawn line, its direction arrow, and which lines
 // are "valid" must all agree with the backend (app/behaviour.py +
 // app/zone_schema.py::normalize_zone_tripwire) so a line drawn in the browser
 // fires the same crossings the server counts.

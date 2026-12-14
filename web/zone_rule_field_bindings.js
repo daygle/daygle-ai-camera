@@ -1,10 +1,10 @@
 // The field bindings for the rule controls on the Zones page, split out of
-// web/zones.js: the rule On and Record checkboxes, the Detect From and
+// web/zone_page_events.js: the rule On and Record checkboxes, the Detect From and
 // Detect Until selects, the min-confidence input, the Size and Shape number
 // inputs, and the Size and Shape panel toggle.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_row_bindings.js and before web/zone_list.js and web/zones.js (see
+// web/zone_row_bindings.js and before web/zone_list.js (see
 // web/zones.html). It shares its names through the page globals, exactly as
 // before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.

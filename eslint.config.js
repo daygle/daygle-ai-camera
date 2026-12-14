@@ -24,7 +24,7 @@
 // source script). Both no-undef and no-unused-vars are ERRORS for web/:
 // helpers consumed by other scripts carry an explicit
 // "ESLint: exported for later/earlier scripts" marker at their definition
-// (see utils.js timeAgo, overlay.js playback helpers, live.js/zones.js page
+// (see utils.js timeAgo, overlay.js playback helpers, live.js page
 // hooks), and deliberately-ignored catch bindings follow the `_err`
 // convention. A warning here is therefore never expected - fix the code or
 // add a justified marker, never bump a count.
@@ -152,7 +152,7 @@ const WEB_SHARED_GLOBALS = {
 
   // web/zone_rule_shapes.js - per-zone behaviour rule shapes for the Zones
   // page (tripwire, co-presence, AI tag alert, loiter, unusual time, activity)
-  // and the shared On/Off pill. Loaded after utils.js, before zones.js.
+  // and the shared On/Off pill. Loaded after utils.js, before zone_page_events.js.
   tripwireOf: 'readonly',
   ensureTripwire: 'readonly',
   coPresenceOf: 'readonly',
@@ -171,13 +171,13 @@ const WEB_SHARED_GLOBALS = {
   ruleToggleCell: 'readonly',
 
   // web/zone_rule_options.js - the group labels and the Add Object list.
-  // Loaded after live.js, before zone_rules_panel.js and zones.js.
+  // Loaded after live.js, before zone_rules_panel.js and zone_page_events.js.
   objectGroupLabels: 'readonly',
   objectRuleOptions: 'readonly',
 
   // web/zone_rule_cards.js - the per-zone rule card markup for the Zones
   // page (line crossing, co-presence, loitering, unusual time, activity
-  // spike). Loaded after zone_rule_shapes.js, before zones.js.
+  // spike). Loaded after zone_rule_shapes.js, before zone_page_events.js.
   tripwireToggleField: 'readonly',
   renderTripwireCard: 'readonly',
   renderCoPresenceCard: 'readonly',
@@ -188,7 +188,7 @@ const WEB_SHARED_GLOBALS = {
   // web/zone_rule_helpers.js - the per-zone rule state helpers: motion
   // trigger presets, the object/face rule lookup and defaults, the size and
   // shape limits, and normalizeObjectRules. Loaded after zone_rule_cards.js,
-  // before the card renderers and zones.js.
+  // before the card renderers and zone_page_events.js.
   defaultObjectRule: 'readonly',
   optionalFraction: 'readonly',
   BOX_AREA_MIN: 'readonly',
@@ -277,18 +277,18 @@ const WEB_SHARED_GLOBALS = {
 
   // web/zone_canvas.js - canvas draw and drag for the Zones page (polygon
   // drafting, zone/point/tripwire dragging, the full-frame shortcut).
-  // Loaded after live.js, before zones.js.
+  // Loaded after live.js, before zone_page_events.js.
   bindZoneDrawing: 'readonly',
   renderDraftPolygon: 'readonly',
   draftPolygon: 'writable',
 
   // web/zone_canvas_markup.js - the frame-overlay markup for one zone: its
   // polygon and label, corner and mid-edge handles, ignore-area boxes and the
-  // tripwire line. Loaded after zone_canvas.js, before zones.js.
+  // tripwire line. Loaded after zone_canvas.js, before zone_page_events.js.
   renderZoneBox: 'readonly',
   renderTripwireOverlay: 'readonly',
   renderIgnoreAreaList: 'readonly',
-  // Read by zones.js's remove-spot handler on the zone row.
+  // Read by web/zone_row_bindings.js's remove-spot handler on the zone row.
   zoneIgnoreAreas: 'readonly',
 
   // web/zone_detect_window.js - the Detect From and Detect Until selects for
@@ -297,19 +297,19 @@ const WEB_SHARED_GLOBALS = {
 
   // web/zone_detection_cards.js - the object, motion and face cards for one
   // zone, built on every render. Loaded after zone_rule_cards.js, before
-  // zones.js.
+  // zone_page_events.js.
   renderObjectRules: 'readonly',
   renderMotionCard: 'readonly',
   renderFaceCard: 'readonly',
   percentValue: 'readonly',
 
   // web/zone_rule_bindings.js - the event wiring for every per-area rule card
-  // on the Zones page. Loaded after zone_detection_cards.js, before zones.js.
+  // on the Zones page. Loaded after zone_detection_cards.js, before zone_page_events.js.
   bindObjectRuleControls: 'readonly',
 
   // web/zone_geometry.js - the zone polygon shape helpers: the full-frame
   // test, the in-session undo of a shape conversion, rectangle points and the
-  // stored bounds. Loaded after zone_rule_cards.js, before zones.js.
+  // stored bounds. Loaded after zone_rule_cards.js, before zone_page_events.js.
   isFullFrameZone: 'readonly',
   convertZoneToFullFrame: 'readonly',
   restorePreviousZoneShape: 'readonly',
@@ -319,7 +319,7 @@ const WEB_SHARED_GLOBALS = {
 
   // web/zone_frame_view.js - the camera-frame and overlay view helpers: the
   // visible image rectangle, the overlay sync, the area counter and the
-  // selection classes. Loaded after zone_geometry.js, before zones.js.
+  // selection classes. Loaded after zone_geometry.js, before zone_page_events.js.
   syncZoneOverlayToImage: 'readonly',
   updateZonesStats: 'readonly',
   updateSelectionStyles: 'readonly',
@@ -331,7 +331,7 @@ const WEB_SHARED_GLOBALS = {
 
   // web/zone_rules_panel.js - the per-area rules panel: the area header, the
   // Add Object picker and the card list. Loaded after the card scripts,
-  // before zone_list.js and zones.js.
+  // before zone_list.js and zone_page_events.js.
   renderObjectDetectionRules: 'readonly',
 
   // web/zone_row_bindings.js - the event wiring for the zone rows: name,
@@ -364,7 +364,7 @@ const WEB_SHARED_GLOBALS = {
 
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
-  // zones.js.
+  // zone_page_events.js.
   renderZones: 'readonly',
 
   // web/zone_add_label.js - the label text on the Add Zone Draw polygon
@@ -372,10 +372,11 @@ const WEB_SHARED_GLOBALS = {
   // zone_canvas.js.
   setAddZoneLabel: 'readonly',
 
-  // web/zones.js - zone-editor render entry points invoked from live.js hooks
-  // on the zones page and from web/zone_list.js. drawingMode is
-  // declared with `let` here and reassigned by the canvas script;
-  // draftPolygon and zoneDrag moved to zone_canvas.js with the pointer code.
+  // web/zone_editor_state.js - the page state for the Zones editor: the
+  // selected area index, the polygon drawing flag and the set of expanded rule
+  // cards. Loaded after live.js, before zone_canvas.js. drawingMode is declared
+  // with `let` here and reassigned by the canvas script; draftPolygon and
+  // zoneDrag live in zone_canvas.js with the pointer code.
   drawingMode: 'writable',
   // Read by web/zone_rule_bindings.js when it wires the rule cards.
   expandedZoneRules: 'readonly',

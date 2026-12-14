@@ -1,18 +1,18 @@
 // The event wiring for the zone rows on the Zones page, split out of
-// web/zones.js: the name field, the enabled checkbox, the ignore area
+// web/zone_page_events.js: the name field, the enabled checkbox, the ignore area
 // remove buttons, the per-area Save button, the full frame and polygon
 // shape switch, Undo, Delete, and the row click that selects an area.
 //
 // This is a classic script with no bundler: it loads after
-// web/zone_rules_panel.js and before web/zone_list.js and web/zones.js (see
+// web/zone_rules_panel.js and before web/zone_list.js (see
 // web/zones.html). It shares its names through the page globals, exactly as
 // before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.
 //
 // bindZoneControls runs after every render of the zone rows: web/zone_list.js
-// calls it on each row into the page, and web/zones.js calls it from the
-// bottom page wiring. It only wires nodes it finds, so calling it twice on
-// one render is safe, and the handlers read the zone array at click time.
+// calls it right after it writes the rows into the page. It only wires nodes it
+// finds, so calling it twice on one render is safe, and the handlers read the
+// zone array at click time.
 
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for the other zone scripts
 function bindZoneControls(zones) {
