@@ -308,6 +308,13 @@ const WEB_SHARED_GLOBALS = {
   rectanglePoints: 'readonly',
   updateZoneBounds: 'readonly',
 
+  // web/zone_frame_view.js - the camera-frame and overlay view helpers: the
+  // visible image rectangle, the overlay sync, the area counter and the
+  // selection classes. Loaded after zone_geometry.js, before zones.js.
+  syncZoneOverlayToImage: 'readonly',
+  updateZonesStats: 'readonly',
+  updateSelectionStyles: 'readonly',
+
   // web/zone_list.js - the zone list rows for the Zones page, built from the
   // current zones on every render. Loaded after zone_canvas_markup.js, before
   // zones.js.
@@ -326,8 +333,6 @@ const WEB_SHARED_GLOBALS = {
   markZoneUnsaved: 'readonly',
   setAddZoneLabel: 'readonly',
   drawingMode: 'writable',
-  syncZoneOverlayToImage: 'readonly',
-  updateZonesStats: 'readonly',
   // Called by web/zone_list.js when it rebuilds the zone rows, and by the
   // rule-card binders above.
   renderObjectDetectionRules: 'readonly',

@@ -144,3 +144,18 @@ test('the zone rule helpers load before the card renderers and zones.js', () => 
   assert.ok(helpersTag < cardsTag, 'zone_rule_helpers.js must load before zone_detection_cards.js');
   assert.ok(helpersTag < zonePage, 'zone_rule_helpers.js must load before zones.js');
 });
+
+// The frame and overlay view helpers moved out of zones.js into
+// web/zone_frame_view.js. zone_list.js and zones.js call them on every render,
+// and live.js calls them on resize and after a camera refresh.
+test('the frame view script loads before the list and zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const viewTag = index('zone_frame_view.js');
+  const listTag = index('zone_list.js');
+  const zonePage = index('zones.js');
+  assert.ok(viewTag >= 0, 'zones.html does not load zone_frame_view.js');
+  assert.ok(listTag >= 0, 'zones.html does not load zone_list.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(viewTag < listTag, 'zone_frame_view.js must load before zone_list.js');
+  assert.ok(viewTag < zonePage, 'zone_frame_view.js must load before zones.js');
+});
