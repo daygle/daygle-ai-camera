@@ -100,3 +100,18 @@ test('the detection card script loads before zones.js', () => {
   assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
   assert.ok(cardsTag < zonePage, 'zone_detection_cards.js must load before zones.js');
 });
+
+// The card binders moved out of zones.js into web/zone_rule_bindings.js. The
+// renderer in zones.js calls bindObjectRuleControls, and every card they wire
+// is built by the two markup scripts above.
+test('the rule binding script loads before zones.js', () => {
+  const index = (name) => html.indexOf(`<script src="/static/${name}"></script>`);
+  const bindingsTag = index('zone_rule_bindings.js');
+  const cardsTag = index('zone_detection_cards.js');
+  const zonePage = index('zones.js');
+  assert.ok(bindingsTag >= 0, 'zones.html does not load zone_rule_bindings.js');
+  assert.ok(cardsTag >= 0, 'zones.html does not load zone_detection_cards.js');
+  assert.ok(zonePage >= 0, 'zones.html no longer loads zones.js');
+  assert.ok(cardsTag < bindingsTag, 'zone_rule_bindings.js must load after zone_detection_cards.js');
+  assert.ok(bindingsTag < zonePage, 'zone_rule_bindings.js must load before zones.js');
+});
