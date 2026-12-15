@@ -635,10 +635,10 @@ def test_served_html_versions_static_asset_urls(tmp_path, monkeypatch):
     """Every ``/static`` reference in a served page carries ``?v=<hash>``.
 
     A page load fetches ``utils.js`` and ``events.js`` independently, so any
-    layer that applies its own ``max-age`` (a Cloudflare Browser Cache TTL
-    currently rewrites our ``no-cache, must-revalidate`` into
-    ``max-age=1800``) can serve a page built from today's ``events.js``
-    alongside yesterday's ``utils.js``. That is the mixed-version failure
+    layer that applies its own ``max-age`` (for example a Cloudflare Browser
+    Cache TTL not set to "Respect Existing Headers" can rewrite our
+    ``no-cache, must-revalidate`` into ``max-age=1800``) can serve a page
+    built from today's ``events.js`` alongside yesterday's ``utils.js``. That is the mixed-version failure
     behind ``ReferenceError: renderIncrementally is not defined`` on /events.
 
     A content hash in the URL makes every deploy change the URL, so a stale
