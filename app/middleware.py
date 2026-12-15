@@ -301,12 +301,13 @@ async def _buffer_body(response) -> bytes:
 # had been redeployed while the browser still held the previous utils.js.
 #
 # The origin answers an unversioned /static/* request with ``no-cache,
-# must-revalidate`` (asserted by tests/test_middleware.py), but the header is only a request to
-# revalidate -- it cannot help once a proxy in front of us has decided to
-# rewrite it (a Cloudflare Browser Cache TTL currently turns it into
-# ``max-age=1800``). Versioning the URL sidesteps every layer: the rewrite below
-# turns ``/static/utils.js`` into ``/static/utils.js?v=<content hash>`` in the
-# HTML we serve, so any change to a script changes its URL and a stale copy of
+# must-revalidate`` (asserted by tests/test_middleware.py), but the header is
+# only a request to revalidate -- it cannot help once a proxy in front of us
+# has decided to rewrite it (for example a Cloudflare Browser Cache TTL that
+# is not set to "Respect Existing Headers" can turn it into
+# ``max-age=1800``). Versioning the URL sidesteps every layer: the rewrite
+# below turns ``/static/utils.js`` into ``/static/utils.js?v=<content hash>``
+# in the HTML we serve, so any change to a script changes its URL and a stale copy of
 # the old URL can never be reused for the new page. HTML itself is never cached
 # (``no-store``), so the version in it is always current.
 #
