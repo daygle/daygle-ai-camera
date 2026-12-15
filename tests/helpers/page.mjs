@@ -94,8 +94,10 @@ export async function loadPage(page, { api = {}, url, settle = true, beforeScrip
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (error) => {
     // jsdom cannot navigate; a page sending the browser elsewhere is recorded
-    // in page.navigations instead. Uncaught script errors arrive here too.
-    if (!/navigation/i.test(error.message)) errors.push(error.detail || error);
+    // in page.navigations instead. Nor can it draw: "Not implemented" notices
+    // (canvas getContext, ...) are jsdom's gaps, not the page's. Uncaught
+    // script errors arrive here too.
+    if (!/navigation|^Not implemented/i.test(error.message)) errors.push(error.detail || error);
   });
 
   const routes = {
