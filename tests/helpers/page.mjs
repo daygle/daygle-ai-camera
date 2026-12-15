@@ -74,11 +74,21 @@ function exposeNamedFormFields(window) {
 export async function loadPage(page, { api = {}, url, settle = true, beforeScripts } = {}) {
   const html = readWeb(page);
   const scripts = [];
-  // Strip every script tag; run them below, in page order, in the window.
-  const markup = html.replace(/<script(?: src="\/static\/([^"?]+)(?:\?[^"]*)?")?>([\s\S]*?)<\/script>/g, (_tag, src, inline) => {
-    scripts.push(src ? { name: src, code: readWeb(src) } : { name: `${page} inline script`, code: inline });
-    return '';
-  });
+  // Take every script out of the page (parsed without running anything) and
+  // run them below, in page order, once the window has its fakes.
+  const parsed = new JSDOM(html);
+  for (const element of [...parsed.window.document.querySelectorAll('script')]) {
+    const src = element.getAttribute('src');
+    if (src) {
+      const name = new URL(src, 'http://camera.test').pathname.replace(/^\/static\//, '');
+      scripts.push({ name, code: readWeb(name) });
+    } else {
+      scripts.push({ name: `${page} inline script`, code: element.textContent });
+    }
+    element.remove();
+  }
+  const markup = parsed.serialize();
+  parsed.window.close();
 
   const errors = [];
   const virtualConsole = new VirtualConsole();
