@@ -397,13 +397,19 @@ class UpdateTests(TestCase):
 
 @pytest.mark.skipif(not shutil.which('timeout'), reason='requires GNU timeout')
 def test_update_times_out_with_silent_installer_child(monkeypatch, tmp_path):
-    from app import cloudflared_updater
-
     script = tmp_path / 'install.sh'
     script.write_text('sleep 60 & wait\n', encoding='utf-8')
-    monkeypatch.setattr(cloudflared_updater, 'INSTALL_SCRIPT', script)
-    monkeypatch.setattr(cloudflared_updater, 'UPDATE_TIMEOUT_SECONDS', 0.25)
-    updater, _ = make_updater(popen=subprocess.Popen)
+    # The shared harness reloads app modules. Patch the globals of the
+    # imported class that this test actually instantiates.
+    command_globals = CloudflaredUpdater._command.__globals__
+    monkeypatch.setitem(command_globals, 'INSTALL_SCRIPT', script)
+    monkeypatch.setitem(command_globals, 'UPDATE_TIMEOUT_SECONDS', 0.25)
+
+    def run_test_script(command, **kwargs):
+        assert command[-1] == str(script)
+        return subprocess.Popen(command, **kwargs)
+
+    updater, _ = make_updater(popen=run_test_script)
     updater.check()
     updater.start_update()
 
