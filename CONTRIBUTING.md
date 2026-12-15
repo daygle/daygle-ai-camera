@@ -97,6 +97,11 @@ The repository carries two independent suites and CI (`.github/workflows/python-
   `_server`, `LocalClient`, `_setup_admin`, `_login`). New API tests follow
   the same pattern: boot the app on a uvicorn thread against a tmpdir config,
   then call through `LocalClient`.
+- `tests/conftest.py` applies two suite-wide speed-ups. Passwords are hashed
+  at bcrypt's minimum cost. Each synthetic (lavfi) ffmpeg encode, such as an
+  event's placeholder clip, runs once per worker and is then copied. A test
+  that needs the real behaviour patches `bcrypt.gensalt` or `subprocess.run`
+  itself, and its patch takes precedence.
 - Frontend tests live in `tests/*.test.js` and run under
   `node --test` against the browser-vanilla `web/` scripts.
 - The Zones page loads its editor as one file, `web/zones.bundle.js`, built
