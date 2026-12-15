@@ -428,7 +428,7 @@ export default [
     },
   },
   {
-    files: ['tests/**/*.js', 'scripts/**/*.mjs'],
+    files: ['tests/**/*.js', 'tests/**/*.mjs', 'scripts/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

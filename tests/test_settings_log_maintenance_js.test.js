@@ -1,47 +1,68 @@
-// Regression tests for Settings → Maintenance → Log Maintenance.
+// Settings → Maintenance → Log Maintenance, driven through the real page.
 //
-// The card exposes manual clear-downs of the Camera Log (camera_diagnostics)
-// and the AI Log (ai_diagnostics), mirroring the "Clear Log" buttons on
-// /camera-log and /ai-log. It's pure wiring: both DELETE endpoints already
-// exist server-side and are admin-gated there, so these tests pin (a) the
-// buttons exist on the maintenance panel and (b) settings.js calls the right
-// DELETE endpoints - the same static-analysis approach the other
-// *_js.test.js guards use, since settings.js touches the DOM at load.
+// The card clears the Camera Log (camera_diagnostics) and the AI Log
+// (ai_diagnostics), mirroring the "Clear Log" buttons on /camera-log and
+// /ai-log. Both DELETE endpoints are admin-gated server-side.
 //
 // Run with:
 //   node --test tests/test_settings_log_maintenance_js.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const settingsHtml = readFileSync(path.resolve(here, '../web/settings.html'), 'utf8');
-const settingsJs = readFileSync(path.resolve(here, '../web/settings.js'), 'utf8');
+function settingsPage() {
+  return loadPage('settings.html', {
+    url: 'http://camera.test/settings',
+    api: {
+      'GET /api/settings/system': { live: {}, recording: {}, storage: {}, auth: {} },
+      'GET /api/settings/alert-email': {},
+      'GET /api/settings/alert-push': {},
+      'GET /api/settings/camera-offline': {},
+      'DELETE /api/camera-log': { deleted: 12 },
+      'DELETE /api/ai-log': { deleted: 3 },
+    },
+  });
+}
 
-test('maintenance panel has the camera-log and ai-log clear buttons', () => {
-  const panelStart = settingsHtml.indexOf('id="panel-maintenance"');
-  assert.notEqual(panelStart, -1, 'settings.html must have the maintenance panel');
-  const panelEnd = settingsHtml.indexOf('/panel-maintenance', panelStart);
-  const panel = settingsHtml.slice(panelStart, panelEnd);
-  assert.ok(panel.includes('Log Maintenance'), 'the Log Maintenance card must be on the maintenance panel');
-  assert.ok(panel.includes('id="purgeCameraLogBtn"'), 'camera log purge button missing');
-  assert.ok(panel.includes('id="clearAiLogBtn"'), 'AI log clear button missing');
-});
+for (const [button, endpoint, question, message] of [
+  ['#purgeCameraLogBtn', '/api/camera-log', 'Clear all camera diagnostic events? This cannot be undone.', 'Cleared 12 camera log event(s).'],
+  ['#clearAiLogBtn', '/api/ai-log', 'Clear all AI log events? This cannot be undone.', 'Cleared 3 AI log event(s).'],
+]) {
+  test(`${button} sits in Log Maintenance and clears ${endpoint} after a confirm`, async () => {
+    const page = await settingsPage();
+    try {
+      const card = page.$(button).closest('#panel-maintenance');
+      assert.ok(card, 'the button is on the Maintenance panel');
+      assert.match(card.textContent, /Log Maintenance/);
 
-test('settings.js wires the buttons to the admin-gated log DELETE endpoints', () => {
-  const camera = settingsJs.indexOf("getElementById('purgeCameraLogBtn')");
-  const ai = settingsJs.indexOf("getElementById('clearAiLogBtn')");
-  assert.notEqual(camera, -1, 'purgeCameraLogBtn must be wired in settings.js');
-  assert.notEqual(ai, -1, 'clearAiLogBtn must be wired in settings.js');
-  const cameraBlock = settingsJs.slice(camera, camera + 400);
-  const aiBlock = settingsJs.slice(ai, ai + 400);
-  assert.match(cameraBlock, /\/api\/camera-log'\s*,\s*\{\s*method:\s*'DELETE'/);
-  assert.match(aiBlock, /\/api\/ai-log'\s*,\s*\{\s*method:\s*'DELETE'/);
-  // Irreversible actions confirm before firing, matching the log pages.
-  assert.ok(cameraBlock.includes('window.confirm'), 'camera purge must confirm first');
-  assert.ok(aiBlock.includes('window.confirm'), 'AI log clear must confirm first');
-  assert.ok(cameraBlock.includes('result.deleted') && aiBlock.includes('result.deleted'),
-            'both handlers should echo the deleted count');
+      const asked = [];
+      page.window.confirm = (text) => { asked.push(text); return false; };
+      page.click(button);
+      await page.settle();
+      assert.deepEqual(asked, [question]);
+      assert.equal(page.requestsTo('DELETE', endpoint).length, 0, 'a cancelled confirm deletes nothing');
+
+      page.window.confirm = () => true;
+      page.click(button);
+      await page.settle();
+      assert.equal(page.requestsTo('DELETE', endpoint).length, 1);
+      assert.equal(page.text('#systemMessage'), message);
+      assert.deepEqual(page.errors, []);
+    } finally {
+      page.close();
+    }
+  });
+}
+
+test('a refused clear shows the server reason', async () => {
+  const page = await settingsPage();
+  try {
+    page.route('DELETE /api/ai-log', { status: 403, body: { detail: 'Admin access required' } });
+    page.click('#clearAiLogBtn');
+    await page.settle();
+    assert.equal(page.text('#systemMessage'), 'Admin access required');
+    assert.deepEqual(page.toasts().at(-1), { text: 'Admin access required', error: true });
+  } finally {
+    page.close();
+  }
 });

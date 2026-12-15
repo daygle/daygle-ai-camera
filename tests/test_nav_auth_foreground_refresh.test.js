@@ -1,153 +1,239 @@
-// Regression tests: returning to a backgrounded/frozen/bfcache-restored tab
-// must re-verify auth when the account renders as the "Sign in" skeleton, so a
-// still-valid session repaints the nav instead of staying stuck until a click.
-//
-// nav.js runs a DOM-coupled IIFE at import (fetch, document, window listeners),
-// so it is not evaluated in a vm sandbox here; these assertions pin the guard
-// in the source, matching tests/test_playback_overlay_logic.test.js.
+// The nav's account control must never sit at "Sign in" while the session is
+// still valid. Returning to a backgrounded, frozen or bfcache-restored tab
+// re-verifies auth when the account shows signed out, and a failed page-load
+// check keeps retrying with a backoff. Driven through a real page with the
+// clock and the retry timers under the test's control.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage, ADMIN } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const navSource = readFileSync(path.resolve(here, '../web/nav.js'), 'utf8');
+const VIEWER = { ...ADMIN, user: { ...ADMIN.user, username: 'viewer', role: 'viewer' } };
+const SOON = () => new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
-function onReturnBody() {
-  const start = navSource.indexOf('function onReturnToForeground()');
-  assert.ok(start !== -1, 'onReturnToForeground should exist');
-  const end = navSource.indexOf('\n  }', start);
-  assert.ok(end !== -1, 'onReturnToForeground body should be delimited');
-  return navSource.slice(start, end);
+// Hold the nav's auth-retry timers (recognised by what they do) and give the
+// test a clock it can move forward.
+function controlled(window) {
+  const realSetTimeout = window.setTimeout.bind(window);
+  window.authRetries = [];
+  window.setTimeout = (fn, delay, ...args) => {
+    if (String(fn).includes('sessionLossAt')) {
+      window.authRetries.push({ delay, fire: () => fn(...args) });
+      return 0;
+    }
+    return realSetTimeout(fn, delay, ...args);
+  };
+  const realNow = window.Date.now.bind(window.Date);
+  window.testClock = { offset: 0 };
+  window.Date.now = () => realNow() + window.testClock.offset;
 }
 
-test('a null-user return re-verifies via /api/auth/me instead of bailing out', () => {
-  const body = onReturnBody();
-  // The old early-return `if (!window.daygleAuth?.user) return;` left the nav
-  // stuck; the null branch must now call refreshDaygleAuth.
-  //
-  // The guard now reads `!authUser || !authUser.username` rather than
-  // `!window.daygleAuth?.user`. That is a deliberate strengthening, not a
-  // cosmetic rename: the regression test below pins the reason. An empty
-  // object is truthy, so `!window.daygleAuth?.user` was FALSE for a
-  // truthy-but-empty user - the branch was skipped and the nav stayed wedged.
-  assert.match(body, /const authUser = window\.daygleAuth\?\.user;/);
-  assert.match(body, /if \(!authUser \|\| !authUser\.username\)\s*\{/);
-  assert.match(body, /window\.refreshDaygleAuth\(\)/);
-  assert.doesNotMatch(body, /if \(!window\.daygleAuth\?\.user\) return;/);
+// A page whose /api/auth/me answers whatever page.auth holds at the time.
+async function appPage({ auth, url = 'http://camera.test/system' }) {
+  const state = { auth };
+  const page = await loadPage('system.html', {
+    url,
+    beforeScripts: controlled,
+    api: {
+      'GET /api/auth/me': () => state.auth,
+      'GET /api/system/resources': {},
+      'GET /api/system/storage': {},
+    },
+  });
+  Object.assign(page, {
+    setAuth: (next) => { state.auth = next; },
+    authChecks: () => page.requestsTo('GET', '/api/auth/me').length,
+    account: () => page.text('#navUser'),
+    adminGroupsHidden: () => page.$$('.app-nav [data-admin="true"]').map((el) => el.hidden),
+    // Fire the next held retry and let it finish.
+    async retry() {
+      const next = page.window.authRetries.shift();
+      assert.ok(next, 'a retry is scheduled');
+      next.fire();
+      await page.settle();
+      return next.delay;
+    },
+    async event(target, event) {
+      target.dispatchEvent(event);
+      await page.settle();
+    },
+  });
+  return page;
+}
+
+const signedIn = () => ({ ...ADMIN, expires_at: SOON() });
+const down = { status: 502, body: { detail: 'Bad gateway' } };
+
+test('a failed page-load check shows "Sign in", then retries with a backoff until the session answers', async () => {
+  const page = await appPage({ auth: down });
+  try {
+    assert.equal(page.account(), 'Sign in');
+    assert.ok(page.adminGroupsHidden().length > 0 && page.adminGroupsHidden().every(Boolean));
+    const delays = [];
+    for (let i = 0; i < 6; i += 1) delays.push(await page.retry());
+    assert.deepEqual(delays, [1000, 2000, 4000, 8000, 15000, 30000]);
+    assert.equal(page.account(), 'Sign in');
+
+    page.setAuth(signedIn());
+    await page.retry();
+    assert.equal(page.account(), 'admin', 'the restored session repaints the nav');
+    assert.ok(page.adminGroupsHidden().every((hidden) => !hidden), 'admin groups come back for an admin');
+    assert.equal(page.window.authRetries.length, 0, 'retrying stops once signed in');
+    // The signed-out "go to Sign in" click is gone.
+    const trigger = page.$('.nav-dropdown[data-dropdown="account"] .nav-dropdown-trigger');
+    assert.equal(trigger.onclick, null);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
+  }
 });
 
-test('a truthy-but-empty cached user cannot wedge the nav at "Sign in"', () => {
-  // Regression: daygleAuthReady used to normalise a payload with no `user`
-  // to `{}`. `{}` is truthy, so (a) renderNavAccount - which keys off
-  // user.username - painted the "Sign in" skeleton, while (b) the foreground
-  // refresh treated it as signed in and skipped re-verifying. The session was
-  // never lost, so only an unrelated click appeared to "log you back in".
-  assert.match(
-    navSource,
-    /const user = payload\?\.user \|\| null;/,
-    'daygleAuthReady must normalise a missing user to null, never {}',
-  );
-  assert.doesNotMatch(
-    navSource,
-    /const user = payload\.user \|\| \{\};/,
-    'payload.user || {} is truthy and re-introduces the wedged nav',
-  );
-  // The two writers of window.daygleAuth.user must agree, or one of them
-  // keeps re-creating the state the other one has to defend against.
-  const utilsSource = readFileSync(path.resolve(here, '../web/utils.js'), 'utf8');
-  assert.match(utilsSource, /const user = payload\?\.user \|\| null;/);
+test('a viewer\'s restored session keeps the admin groups hidden', async () => {
+  const page = await appPage({ auth: down });
+  try {
+    page.setAuth({ ...VIEWER, expires_at: SOON() });
+    await page.retry();
+    assert.equal(page.account(), 'viewer');
+    assert.ok(page.adminGroupsHidden().every(Boolean));
+  } finally {
+    page.close();
+  }
 });
 
-test('an unknown session expiry forces a re-verify rather than assuming freshness', () => {
-  // isFreshForRefresh() returned true when expiresAt was empty. Combined with
-  // `!wasIdle && isFreshForRefresh()` that skipped the re-verify on a quick
-  // window switch - the precise repro for "switch windows, come back, still
-  // signed out". An absent expiry is an absence of evidence, not evidence.
-  const start = navSource.indexOf('function isFreshForRefresh()');
-  assert.ok(start !== -1, 'isFreshForRefresh should exist');
-  const body = navSource.slice(start, navSource.indexOf('\n  }', start));
-  assert.match(body, /if \(!exp\) return false;/);
-  assert.doesNotMatch(body, /if \(!exp\) return true;/);
+test('a payload with no user is stored as signed out, not as an empty user', async () => {
+  const page = await appPage({ auth: { csrf_token: 't', expires_at: SOON() } });
+  try {
+    assert.equal(page.window.daygleAuth.user, null);
+    assert.equal(page.account(), 'Sign in');
+    // The check finished (date preferences cope with no user) rather than
+    // failing part-way and being treated as a dropped request.
+    const ready = await page.window.daygleAuthReady;
+    assert.equal(ready.user, null);
+    assert.equal(ready.csrfToken, 't');
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
+  }
 });
 
-test('an empty cached user is never fed to setDaygleDatePrefs unguarded', () => {
-  // `user` is null after the normalisation above, so the direct property
-  // reads must be optional-chained or the initial paint throws (which is
-  // swallowed by the surrounding catch, leaving the nav unpainted).
-  assert.doesNotMatch(navSource, /date_format: user\.date_format/);
-  assert.match(navSource, /date_format: user\?\.date_format/);
-  assert.doesNotMatch(navSource, /time_format: user\.time_format/);
-  assert.match(navSource, /time_format: user\?\.time_format/);
+for (const [name, fire] of [
+  ['refocusing the window', (page) => page.event(page.window, new page.window.Event('focus'))],
+  ['the tab becoming visible', (page) => page.event(page.document, new page.window.Event('visibilitychange'))],
+  ['a bfcache restore', (page) => page.event(page.window, new page.window.PageTransitionEvent('pageshow', { persisted: true }))],
+  ['regaining a connection', (page) => page.event(page.window, new page.window.Event('online'))],
+]) {
+  test(`${name} re-verifies a "Sign in" nav at once`, async () => {
+    const page = await appPage({ auth: { csrf_token: 't' } });
+    try {
+      page.setAuth(signedIn());
+      const before = page.authChecks();
+      await fire(page);
+      assert.equal(page.authChecks(), before + 1);
+      assert.equal(page.account(), 'admin');
+    } finally {
+      page.close();
+    }
+  });
+}
+
+test('a cached user with no username counts as signed out on return', async () => {
+  const page = await appPage({ auth: signedIn() });
+  try {
+    page.window.daygleAuth.user = {};
+    const before = page.authChecks();
+    await page.event(page.window, new page.window.Event('focus'));
+    assert.equal(page.authChecks(), before + 1, 'an empty user object must not pass for a session');
+  } finally {
+    page.close();
+  }
 });
 
-test('the null-user re-verify is skipped on public auth pages', () => {
-  const body = onReturnBody();
-  assert.match(body, /PUBLIC_AUTH_PATHS\.has\(window\.location\?\.pathname\)\) return;/);
-  assert.match(navSource, /const PUBLIC_AUTH_PATHS = new Set\(\['\/login', '\/setup', '\/logout'\]\);/);
+test('a page shown without a bfcache restore does not re-verify', async () => {
+  const page = await appPage({ auth: { csrf_token: 't' } });
+  try {
+    const before = page.authChecks();
+    await page.event(page.window, new page.window.PageTransitionEvent('pageshow', { persisted: false }));
+    assert.equal(page.authChecks(), before);
+  } finally {
+    page.close();
+  }
 });
 
-test('an in-flight session-loss redirect is not raced', () => {
-  const body = onReturnBody();
-  assert.match(body, /if \(window\.daygleAuth\?\.redirecting\) return;/);
+test('a signed-in tab re-verifies on return only when idle or near expiry', async () => {
+  const page = await appPage({ auth: signedIn() });
+  try {
+    const focus = () => page.event(page.window, new page.window.Event('focus'));
+    let checks = page.authChecks();
+    await focus();
+    assert.equal(page.authChecks(), checks, 'a quick window switch with a fresh session is skipped');
+
+    page.window.testClock.offset += 61 * 1000;
+    await focus();
+    assert.equal(page.authChecks(), checks + 1, 'a tab away for over a minute re-verifies');
+
+    checks = page.authChecks();
+    page.setAuth({ ...ADMIN, expires_at: '' });
+    page.window.daygleAuth.expiresAt = '';
+    await focus();
+    assert.equal(page.authChecks(), checks + 1, 'an unknown expiry is not evidence of freshness');
+  } finally {
+    page.close();
+  }
 });
 
-test('a persisted pageshow (bfcache restore) triggers the re-verify', () => {
-  const start = navSource.indexOf("addEventListener('pageshow'");
-  assert.ok(start !== -1, 'a pageshow listener should be registered');
-  const body = navSource.slice(start, start + 120);
-  assert.match(body, /event\.persisted/);
-  assert.match(body, /onReturnToForeground\(\)/);
+test('public pages and an in-flight sign-out redirect are left alone', async () => {
+  const login = await appPage({ auth: down, url: 'http://camera.test/login' });
+  try {
+    const before = login.authChecks();
+    await login.event(login.window, new login.window.Event('focus'));
+    assert.equal(login.authChecks(), before, 'no re-verify on a public page');
+    assert.equal(login.window.authRetries.length, 0, 'and no retry loop');
+  } finally {
+    login.close();
+  }
+
+  const leaving = await appPage({ auth: down });
+  try {
+    leaving.window.daygleAuth.redirecting = true;
+    const before = leaving.authChecks();
+    await leaving.event(leaving.window, new leaving.window.Event('focus'));
+    assert.equal(leaving.authChecks(), before, 'a refocus does not race a session-loss redirect');
+    await leaving.retry();
+    assert.equal(leaving.authChecks(), before, 'nor does the retry loop');
+  } finally {
+    leaving.close();
+  }
 });
 
-test('refreshed auth state restores admin nav groups for admins', () => {
-  assert.match(navSource, /nav\.querySelectorAll\('\[data-admin="true"\]'\)\.forEach\(\(el\) => \{\s*el\.hidden = user\.role !== 'admin';/);
+test('a retry right after a session loss waits instead of repeating the toast', async () => {
+  const page = await appPage({ auth: down });
+  try {
+    page.window.daygleAuth.sessionLossAt = page.window.Date.now();
+    const before = page.authChecks();
+    await page.retry();
+    assert.equal(page.authChecks(), before);
+    page.window.testClock.offset += 6000;
+    await page.retry();
+    assert.equal(page.authChecks(), before + 1);
+
+    // A real 401 sends the page to sign in and records when, so the retry
+    // loop holds off while the browser leaves.
+    page.setAuth({ status: 401, body: { detail: 'Not authenticated' } });
+    await page.retry();
+    assert.deepEqual(page.toasts().at(-1), { text: 'Session expired - please sign in again', error: true });
+    assert.ok(Math.abs(page.window.daygleAuth.sessionLossAt - page.window.Date.now()) < 1000);
+  } finally {
+    page.close();
+  }
 });
 
-test('a failed page-load auth check keeps retrying instead of leaving "Sign in"', () => {
-  // Regression: one 502 (app restarting behind a proxy) or a dropped
-  // connection on the page-load /api/auth/me left the nav at "Sign in" with
-  // every admin group hidden, and nothing retried until the tab regained
-  // focus - which a phone that stays on the page never does.
-  assert.match(navSource, /let daygleInitialAuthFailed = false;/);
-  assert.match(navSource, /if \(response\.status !== 401\) daygleInitialAuthFailed = true;/);
-  assert.match(navSource, /catch \{\s*daygleInitialAuthFailed = true;\s*return null;/);
-  assert.match(navSource, /if \(daygleInitialAuthFailed && !window\.daygleAuth\?\.user\?\.username\) retryFailedAuthCheck\(\);/);
-  const start = navSource.indexOf('function retryFailedAuthCheck(');
-  assert.ok(start !== -1, 'retryFailedAuthCheck should exist');
-  const body = navSource.slice(start, navSource.indexOf('\n  }\n', start));
-  // Stops once signed in (or on a public page).
-  assert.match(body, /if \(window\.daygleAuth\?\.user\?\.username \|\| PUBLIC_AUTH_PATHS\.has\(window\.location\?\.pathname\)\) \{\s*authRecoveryActive = false;\s*return;/);
-  // Re-verifies through the shared path (repaint on 200, /login on a 401),
-  // but not while a session-loss redirect is leaving the page.
-  assert.match(body, /const leaving = window\.daygleAuth\?\.redirecting \|\| lossAge < AUTH_RETRY_AFTER_LOSS_MS;/);
-  assert.match(body, /await window\.refreshDaygleAuth\(\)/);
-  assert.match(body, /retryFailedAuthCheck\(attempt \+ 1\)/);
-  assert.match(navSource, /const AUTH_RETRY_DELAYS_MS = \[1000, 2000, 4000, 8000, 15000\];/);
-});
-
-test('regaining a connection re-verifies auth', () => {
-  assert.match(navSource, /window\.addEventListener\('online', onReturnToForeground\);/);
-});
-
-test('a restored session clears the signed-out "go to Sign in" click', () => {
-  const start = navSource.indexOf('function renderNavAccount(user)');
-  const body = navSource.slice(start);
-  const signedIn = body.slice(body.indexOf('if (navUser) navUser.textContent = user.username;'));
-  assert.match(signedIn, /if \(accountTrigger\) accountTrigger\.onclick = null;/);
-});
-
-test('any "Sign in" paint on an app page keeps re-verifying until the session answers', () => {
-  // Regression: the nav could sit at "Sign in" with every admin group hidden
-  // while the session was still valid, until a click focused the window. Every
-  // signed-out paint now starts the same backoff re-verify as a failed first
-  // check, guarded so only one loop runs at a time.
-  const render = navSource.slice(navSource.indexOf('function renderNavAccount(user)'));
-  const signedOut = render.slice(0, render.indexOf('if (navUser) navUser.textContent = user.username;'));
-  assert.match(signedOut, /window\.daygleUi\?\.recoverSignedOutNav\?\.\(\);\s*return;/);
-  assert.match(navSource, /recoverSignedOutNav: \(\) => retryFailedAuthCheck\(\),/);
-  assert.match(navSource, /if \(attempt === 0\) \{\s*if \(authRecoveryActive\) return;\s*authRecoveryActive = true;/);
-  const utilsSource = readFileSync(path.resolve(here, '../web/utils.js'), 'utf8');
-  assert.match(utilsSource, /window\.daygleAuth\.redirecting = true;[\s\S]{0,200}window\.daygleAuth\.sessionLossAt = Date\.now\(\);/);
+test('only one retry loop runs, however often the nav paints "Sign in"', async () => {
+  const page = await appPage({ auth: down });
+  try {
+    assert.equal(page.window.authRetries.length, 1);
+    page.window.daygleUi.renderNavAccount(null);
+    page.window.daygleUi.renderNavAccount({});
+    assert.equal(page.window.authRetries.length, 1);
+  } finally {
+    page.close();
+  }
 });

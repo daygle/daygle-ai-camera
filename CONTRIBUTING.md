@@ -104,6 +104,13 @@ The repository carries two independent suites and CI (`.github/workflows/python-
   itself, and its patch takes precedence.
 - Frontend tests live in `tests/*.test.js` and run under
   `node --test` against the browser-vanilla `web/` scripts.
+- Test a page by what it does, not by its source text.
+  `loadPage('cameras.html', { api: { 'GET /api/config': {...} } })` from
+  `tests/helpers/page.mjs` loads the real page and its scripts into jsdom
+  with a fake API. A test can then click and type, read the DOM, the
+  requests the page sent, its toasts and its EventSource streams. A request
+  the test did not list answers 404 and shows in `page.unhandled`.
+  CSS, which jsdom does not lay out, is still checked as text.
 - The Zones page loads its editor as one file, `web/zones.bundle.js`, built
   from the `web/zone_*.js` sources. Edit the sources, then run
   `npm run build:zones` and commit the rebuilt bundle;

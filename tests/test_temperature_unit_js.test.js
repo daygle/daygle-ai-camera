@@ -19,13 +19,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { loadPage, ADMIN } from './helpers/page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const utilsSource = readFileSync(path.resolve(here, '../web', 'utils.js'), 'utf8');
-const navSource = readFileSync(path.resolve(here, '../web', 'nav.js'), 'utf8');
-const systemSource = readFileSync(path.resolve(here, '../web', 'system.js'), 'utf8');
-const settingsSource = readFileSync(path.resolve(here, '../web', 'settings.js'), 'utf8');
-const settingsHtml = readFileSync(path.resolve(here, '../web', 'settings.html'), 'utf8');
 
 const sandbox = {
   window: { addEventListener() {}, removeEventListener() {} },
@@ -70,12 +67,6 @@ test('a missing or non-numeric reading renders the placeholder, not NaN', () => 
   assert.equal(ui.formatTemperature('hot'), '-');
 });
 
-test('nav.js seeds the preference and the System page renders through it', () => {
-  assert.match(navSource, /temp_unit: user\?\.temp_unit \|\| 'c'/);
-  assert.match(systemSource, /formatTemperature\(temp\)/);
-  assert.match(systemSource, /formatTemperature\(criticalTemp\)/);
-});
-
 test('values typed in the chosen unit convert back to Celsius', () => {
   // Settings > Maintenance edits the Celsius thresholds in the user's unit.
   assert.equal(ui.daygleTemperatureFromUnit(185, 'f'), 85);
@@ -91,16 +82,60 @@ test('values typed in the chosen unit convert back to Celsius', () => {
   assert.equal(ui.daygleTemperatureFromUnit('hot', 'c'), null);
 });
 
-test('the GPU Health form renders and saves thresholds in the chosen unit', () => {
-  // The inputs are named *_c and the API only ever receives Celsius.
-  assert.match(settingsHtml, /<span id="gpuWarnLabel">Warn Temperature \(°C\)<\/span>/);
-  assert.match(settingsHtml, /<span id="gpuCriticalLabel">Critical Temperature \(°C\)<\/span>/);
-  assert.match(settingsHtml, /id="gpuHealthHelp"/);
-  assert.match(settingsSource, /function renderGpuHealth/);
-  assert.match(settingsSource, /function gpuPayload/);
-  assert.match(settingsSource, /input\.min = gpuUnitText\(field\.minC, unit\)/);
-  assert.match(settingsSource, /input\.max = gpuUnitText\(field\.maxC, unit\)/);
-  assert.match(settingsSource, /daygleTemperatureFromUnit\(value, unit\)/);
-  assert.match(settingsSource, /renderGpuHealth\(settings\.system\)/);
-  assert.match(settingsSource, /bindForm\('gpu', 'GPU health', 'gpu', gpuPayload, renderGpuHealth\)/);
+// The account's unit comes from /api/auth/me, which nav.js reads on every page.
+const asUser = (tempUnit) => ({ 'GET /api/auth/me': { ...ADMIN, user: { ...ADMIN.user, temp_unit: tempUnit } } });
+
+test('the System page GPU card reads in the account\'s unit', async () => {
+  const resources = { gpu: { critical_temp_c: 90, primary: { name: 'Tesla P4', temperature_c: 85, thermal_status: 'warn' } } };
+  for (const [unit, reading, sub] of [
+    ['f', '185°F', 'Approaching 194°F throttle limit - check airflow'],
+    [undefined, '85°C', 'Approaching 90°C throttle limit - check airflow'],
+  ]) {
+    const page = await loadPage('system.html', {
+      url: 'http://camera.test/system',
+      api: { ...asUser(unit), 'GET /api/system/resources': resources, 'GET /api/system/storage': {} },
+    });
+    try {
+      assert.equal(page.text('#gpuValue'), reading, String(unit));
+      assert.equal(page.text('#gpuSub'), sub, String(unit));
+    } finally {
+      page.close();
+    }
+  }
+});
+
+test('the GPU Health form shows and saves thresholds in the chosen unit, storing Celsius', async () => {
+  const page = await loadPage('settings.html', {
+    url: 'http://camera.test/settings',
+    api: {
+      ...asUser('f'),
+      'GET /api/settings/system': { live: {}, recording: {}, storage: {}, auth: {}, system: { gpu_temp_warn_c: 80, gpu_temp_critical_c: 90 } },
+      'GET /api/settings/alert-email': {},
+      'GET /api/settings/alert-push': {},
+      'GET /api/settings/camera-offline': {},
+      'PUT /api/settings/system/gpu': (req) => req.body,
+    },
+  });
+  try {
+    const form = page.$('#gpuHealthForm');
+    const warn = form.elements.gpu_temp_warn_c;
+    const critical = form.elements.gpu_temp_critical_c;
+    assert.equal(page.text('#gpuWarnLabel'), 'Warn Temperature (°F)');
+    assert.equal(page.text('#gpuCriticalLabel'), 'Critical Temperature (°F)');
+    assert.deepEqual([warn.value, warn.min, warn.max, warn.placeholder], ['176', '86', '248', '185']);
+    assert.deepEqual([critical.value, critical.min, critical.max], ['194', '104', '302']);
+    assert.match(page.text('#gpuHealthHelp'), /~194°F throttle ceiling/);
+
+    page.input(warn, '185');
+    form.dispatchEvent(new page.window.Event('submit', { cancelable: true }));
+    await page.settle();
+    const [put] = page.requestsTo('PUT', '/api/settings/system/gpu');
+    assert.deepEqual({ ...put.body }, { gpu_temp_warn_c: 85, gpu_temp_critical_c: 90 }, 'the API only ever receives Celsius');
+    // The saved answer is shown back in the chosen unit.
+    assert.equal(warn.value, '185');
+    assert.equal(page.text('#systemMessage'), 'GPU health settings saved.');
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
+  }
 });

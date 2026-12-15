@@ -1,168 +1,210 @@
-// Regression tests for the Connector Version card's failure reporting on the
-// Settings page (Settings → Network & Access).
+// The Connector Version card on the Settings page (Settings → Network &
+// Access), driven through the real page.
 //
 // The card's Check and Update buttons call endpoints a reverse proxy can refuse
 // before the app ever sees the request - a 403 when the proxy rewrites Host
-// without X-Forwarded-Host, or a dropped connection / 5xx. The fetch rejects, so
-// no status comes back and the handler itself must render the failure; without
-// that the card keeps its old text and the click looks like it did nothing.
-//
-// settings.js touches the DOM at load, so these tests read the source as text,
-// the same static-analysis approach as tests/test_settings_reset_defaults_js.test.js.
+// without X-Forwarded-Host, or a dropped connection / 5xx. No status comes
+// back, so the page itself must render the failure; without that the card
+// keeps its old text and the click looks like it did nothing.
 //
 // Run with:
 //   node --test tests/test_settings_connector_card_js.test.js
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const settingsJs = readFileSync(path.resolve(here, '../web/settings.js'), 'utf8');
+const CONNECTOR = '/api/settings/system/cloudflare-tunnel/connector';
+const KNOWN = { installed_version: '2025.1.0', latest_version: '2025.2.0', update_available: true, can_update: true };
+const refused = (detail) => ({ status: 403, body: { detail } });
 
-// Slice the balanced {...} block that opens right after `anchor`. Template
-// literals keep their ${...} braces balanced, so a plain counter is enough and
-// a reformat inside the block cannot break the extraction.
-function balancedBlock(source, anchor, label) {
-  assert.notEqual(anchor, -1, `${label} must exist in settings.js`);
-  const start = source.indexOf('{', anchor);
-  assert.notEqual(start, -1, `${label} must open a block`);
-  let depth = 0;
-  for (let i = start; i < source.length; i += 1) {
-    if (source[i] === '{') depth += 1;
-    else if (source[i] === '}') {
-      depth -= 1;
-      if (depth === 0) return source.slice(start, i + 1);
-    }
+// The update handler polls every 2 s for up to 10 minutes: run the poll delay
+// at once and give the test a clock it can move forward.
+function fastPolling(window) {
+  const realSetTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (fn, delay, ...args) => realSetTimeout(fn, delay === 2000 ? 0 : delay, ...args);
+  const realNow = window.Date.now.bind(window.Date);
+  window.testClock = { offset: 0 };
+  window.Date.now = () => realNow() + window.testClock.offset;
+}
+
+async function settingsPage(api) {
+  const page = await loadPage('settings.html', {
+    url: 'http://camera.test/settings',
+    beforeScripts: fastPolling,
+    api: { [`GET ${CONNECTOR}`]: KNOWN, ...api },
+  });
+  page.card = () => ({
+    state: page.text('#cloudflareConnectorState'),
+    detail: page.text('#cloudflareConnectorDetail'),
+    version: page.text('#cloudflareConnectorVersion'),
+  });
+  return page;
+}
+
+test('a known status renders the update offer', async () => {
+  const page = await settingsPage();
+  try {
+    assert.deepEqual(page.card(), {
+      state: 'Connector Update Available',
+      detail: 'Installed 2025.1.0 → 2025.2.0.',
+      version: 'Version: 2025.1.0 (latest 2025.2.0)',
+    });
+    assert.equal(page.$('#updateCloudflareConnectorBtn').style.display, '');
+  } finally {
+    page.close();
   }
-  throw new Error(`unbalanced block for ${label}`);
-}
-
-function clickHandler(buttonId) {
-  const anchor = settingsJs.indexOf(`document.getElementById('${buttonId}')?.addEventListener('click'`);
-  return balancedBlock(settingsJs, anchor, `the ${buttonId} click handler`);
-}
-
-function functionBody(name) {
-  const anchor = settingsJs.indexOf(`function ${name}(`);
-  return balancedBlock(settingsJs, anchor, `${name}()`);
-}
-
-test('a refused Check request is rendered on the card', () => {
-  const handler = clickHandler('checkCloudflareConnectorBtn');
-  assert.match(handler, /catch \(error\)/, 'the check handler must catch a failed request');
-  assert.match(
-    handler,
-    /error: connectorFailureMessage\('The check did not run', error\)/,
-    'the check failure must reach the card with the server reason',
-  );
-  assert.match(
-    handler,
-    /\.\.\.\(lastConnectorStatus \|\| \{\}\)/,
-    'the check failure must keep the version the card already knows',
-  );
 });
 
-test('a refused Update request is rendered on the card', () => {
-  const handler = clickHandler('updateCloudflareConnectorBtn');
-  const api = handler.indexOf('connector/update');
-  const caught = handler.indexOf('catch (error)');
-  assert.notEqual(caught, -1, 'the update handler must catch a failed request');
-  assert.ok(caught > api, 'the catch must wrap the update POST, not only the polling loop');
-  assert.match(handler, /showConnectorUpdateFailure\(error\)/, 'the failure must reach the card');
+test('a failed first read reports unknown status, not a failed check', async () => {
+  const page = await settingsPage({ [`GET ${CONNECTOR}`]: refused('Forbidden by proxy.') });
+  try {
+    assert.deepEqual(page.card(), {
+      state: 'Connector Status Unknown',
+      detail: 'Could not read the connector version: Forbidden by proxy. Use Check Connector Updates to try again.',
+      version: 'Version: unknown',
+    });
+    assert.ok(page.$('#cloudflareConnectorStatus').classList.contains('status-warning'));
+  } finally {
+    page.close();
+  }
 });
 
-test('the update failure keeps the version and reuses the update-failed state', () => {
-  const body = functionBody('showConnectorUpdateFailure');
-  assert.match(body, /const previous = lastConnectorStatus \|\| \{\};/, 'it must start from the last known status');
-  assert.match(body, /\.\.\.previous/, 'so the installed version and release stay on the card');
-  assert.match(body, /running: false/, 'the card must not stay on "Updating Connector…"');
-  assert.match(body, /ok: false/, 'the card\'s Connector Update Failed branch is the report');
-  assert.match(body, /connectorFailureMessage\('The update did not start', error\)/);
+test('a refused Check is rendered on the card and keeps the known version', async () => {
+  const page = await settingsPage({ [`POST ${CONNECTOR}/check`]: refused('Host header was rewritten') });
+  try {
+    page.click('#checkCloudflareConnectorBtn');
+    await page.settle();
+    assert.deepEqual(page.card(), {
+      state: 'Connector Check Failed',
+      detail: 'The check did not run: Host header was rewritten.',
+      version: 'Version: 2025.1.0',
+    });
+    assert.ok(page.$('#cloudflareConnectorStatus').classList.contains('status-error'));
+    // The release this check could not confirm is no longer offered.
+    assert.equal(page.$('#updateCloudflareConnectorBtn').style.display, 'none');
+    assert.equal(page.$('#checkCloudflareConnectorBtn').disabled, false);
+  } finally {
+    page.close();
+  }
 });
 
-test('a failed polling refresh reports lost contact instead of staying on "Updating Connector…"', () => {
-  const handler = clickHandler('updateCloudflareConnectorBtn');
-  const refresh = handler.indexOf('refreshCloudflareConnector()');
-  const caught = handler.indexOf('catch (error)', refresh);
-  assert.ok(refresh !== -1, 'the update handler must poll the status');
-  assert.ok(caught > refresh, 'the polling refresh must be caught');
-  assert.match(handler, /showConnectorLostContact\(error\)/, 'the lost poll must reach the card');
-  // The poll failure must NOT be reported as a failed update: the update may
-  // still be running server-side.
-  const lostAt = handler.indexOf('showConnectorLostContact(error)');
-  const failAt = handler.indexOf('showConnectorUpdateFailure(error)');
-  assert.ok(failAt < lostAt, 'the update-failed path belongs to the POST, not the poll');
+test('a refused Update is reported as an update that did not start', async () => {
+  const page = await settingsPage({ [`POST ${CONNECTOR}/update`]: refused('Forbidden.') });
+  try {
+    page.click('#updateCloudflareConnectorBtn');
+    await page.settle();
+    assert.deepEqual(page.card(), {
+      state: 'Connector Update Failed',
+      detail: 'The update did not start: Forbidden.',
+      version: 'Version: 2025.1.0 (latest 2025.2.0)',
+    });
+    assert.equal(page.$('#checkCloudflareConnectorBtn').disabled, false);
+    // No poll follows a refused start.
+    assert.equal(page.requestsTo('GET', CONNECTOR).length, 1);
+  } finally {
+    page.close();
+  }
 });
 
-test('an expired polling window reports lost contact instead of polling forever', () => {
-  const handler = clickHandler('updateCloudflareConnectorBtn');
-  assert.match(
-    handler,
-    /showConnectorLostContact\(null, `Stopped waiting for the update after \$\{CONNECTOR_POLL_TIMEOUT_MS \/ 60000\} minutes\.`\)/,
-    'expiring mid-update must render the lost-contact state with its own wording',
-  );
-  // The deadline branch must stay after the "finished" branch: a poll that
-  // lands on a completed update should still report the success.
-  const finished = handler.indexOf('!next?.update?.running');
-  const expired = handler.indexOf('Date.now() > deadline');
-  assert.ok(finished !== -1 && expired > finished, 'the finished check must come first');
+const running = { ...KNOWN, update: { running: true, version: '2025.2.0', log: ['downloading'] } };
 
-  assert.match(
-    settingsJs,
-    /function showConnectorLostContact\(error, message = null\) \{/,
-    'the timeout supplies its own wording',
-  );
-  const body = functionBody('showConnectorLostContact');
-  assert.match(body, /error: message \|\| connectorFailureMessage/, 'an explicit message wins over a request error');
+test('a lost poll reports lost contact, not a failed update', async () => {
+  let reads = 0;
+  const page = await settingsPage({
+    [`GET ${CONNECTOR}`]: () => (++reads === 1 ? KNOWN : { status: 502, body: { detail: 'Bad gateway' } }),
+    [`POST ${CONNECTOR}/update`]: running,
+  });
+  try {
+    page.click('#updateCloudflareConnectorBtn');
+    await page.settle();
+    const card = page.card();
+    assert.equal(card.state, 'Connector Status Unknown');
+    assert.equal(card.detail, 'Lost contact with Daygle while the connector was updating: Bad gateway. '
+      + 'The update may still be running; use Check Connector Updates to see where it got to.');
+    assert.equal(card.version, 'Version: 2025.1.0 (latest 2025.2.0)');
+    assert.equal(page.$('#checkCloudflareConnectorBtn').disabled, false, 'the card must not stay busy');
+  } finally {
+    page.close();
+  }
 });
 
-test('a failed first read reports unknown status, not a failed check', () => {
-  // The page-load read has its own failure path; it must not run through the
-  // "Connector Check Failed" branch, because no check was ever requested.
-  assert.match(
-    settingsJs,
-    /read_failed: true,\n\s+error: connectorFailureMessage\('Could not read the connector version', error\),/,
-    'the first read must render its own failure with the server reason',
-  );
-
-  const render = functionBody('renderCloudflareConnector');
-  const readBranch = render.indexOf('status?.read_failed');
-  assert.notEqual(readBranch, -1, 'the card needs a read-failure branch');
-  assert.ok(
-    readBranch < render.indexOf('status?.error && !latest'),
-    'it must win over the check-failed branch',
-  );
-  const slice = render.slice(readBranch, readBranch + 600);
-  assert.match(slice, /Connector Status Unknown/, 'a read failure is an unknown state, not a check result');
-  assert.match(slice, /Check Connector Updates/, 'it must tell the operator to re-check');
-  assert.doesNotMatch(slice, /Connector Check Failed/, 'no check ran, so nothing can have failed');
-  assert.match(slice, /status\.error/, 'the read error itself must be shown');
+test('the update is polled until it finishes, then reported', async () => {
+  let reads = 0;
+  const page = await settingsPage({
+    [`GET ${CONNECTOR}`]: () => {
+      reads += 1;
+      if (reads === 1) return KNOWN;
+      if (reads < 4) return running;
+      return { ...KNOWN, installed_version: '2025.2.0', update_available: false, update: { ok: true, finished_at: 1, version: '2025.2.0', restarted_tunnel: true } };
+    },
+    [`POST ${CONNECTOR}/update`]: running,
+  });
+  try {
+    page.click('#updateCloudflareConnectorBtn');
+    await page.settle();
+    assert.equal(reads, 4);
+    assert.deepEqual(page.card(), {
+      state: 'Connector Updated',
+      detail: 'Cloudflared 2025.2.0 is installed. The tunnel was restarted to use it.',
+      version: 'Version: 2025.2.0',
+    });
+    assert.match(page.document.body.textContent, /Cloudflare connector updated\./);
+  } finally {
+    page.close();
+  }
 });
 
-test('the lost-contact render keeps the version and asks for a re-check', () => {
-  const body = functionBody('showConnectorLostContact');
-  assert.match(body, /const previous = lastConnectorStatus \|\| \{\};/);
-  assert.match(body, /\.\.\.previous/, 'the installed version must stay on the card');
-  assert.match(body, /lost_contact: true/);
-  assert.match(body, /running: false/, 'the polling state must not persist');
-
-  const render = functionBody('renderCloudflareConnector');
-  const branch = render.indexOf('update.lost_contact');
-  assert.notEqual(branch, -1, 'the card needs a lost-contact branch');
-  assert.ok(branch < render.indexOf('update.finished_at && update.ok'), 'it must win over update results');
-  const slice = render.slice(branch, branch + 700);
-  assert.match(slice, /Connector Status Unknown/);
-  assert.match(slice, /Check Connector Updates/, 'it must tell the operator to re-check');
-  assert.match(slice, /may still be running/, 'and must not claim the update failed');
+test('an expired polling window reports lost contact instead of polling forever', async () => {
+  let reads = 0;
+  const page = await settingsPage({
+    [`GET ${CONNECTOR}`]: () => {
+      reads += 1;
+      if (reads === 3) page.window.testClock.offset = 11 * 60 * 1000;
+      return reads === 1 ? KNOWN : running;
+    },
+    [`POST ${CONNECTOR}/update`]: running,
+  });
+  try {
+    page.click('#updateCloudflareConnectorBtn');
+    await page.settle();
+    assert.equal(reads, 3, 'polling stops once the window has closed');
+    assert.equal(page.card().state, 'Connector Status Unknown');
+    assert.match(page.card().detail, /^Stopped waiting for the update after 10 minutes\. The update may still be running/);
+  } finally {
+    page.close();
+  }
 });
 
-test('the shared failure message carries the server reason and reads as a sentence', () => {
-  const body = functionBody('connectorFailureMessage');
-  assert.match(body, /error\?\.message/, 'the server detail is what the operator needs');
-  assert.match(body, /replace\(\/\[\.!\?\]\+\$\/, ''\)/, 'a trailing period must not double up');
-  assert.match(body, /`\$\{prefix\}: \$\{detail\}\.`/, 'the reason is appended as one sentence');
-  assert.match(body, /sent no reason/, 'a rejection with no message still explains itself');
+test('a poll that lands on a finished update after the deadline still reports success', async () => {
+  let reads = 0;
+  const page = await settingsPage({
+    [`GET ${CONNECTOR}`]: () => {
+      reads += 1;
+      if (reads === 1) return KNOWN;
+      page.window.testClock.offset = 11 * 60 * 1000;
+      return { ...KNOWN, update: { ok: true, finished_at: 1, version: '2025.2.0' } };
+    },
+    [`POST ${CONNECTOR}/update`]: running,
+  });
+  try {
+    page.click('#updateCloudflareConnectorBtn');
+    await page.settle();
+    assert.equal(page.card().state, 'Connector Updated');
+  } finally {
+    page.close();
+  }
+});
+
+test('the shared failure message carries the reason as one sentence', async () => {
+  const page = await settingsPage();
+  try {
+    const message = (error) => page.window.connectorFailureMessage('The check did not run', error);
+    assert.equal(message(new Error('Forbidden.')), 'The check did not run: Forbidden.');
+    assert.equal(message(new Error('Really?!')), 'The check did not run: Really.');
+    assert.equal(message(new Error('')), 'The check did not run; the server sent no reason.');
+    assert.equal(message(null), 'The check did not run; the server sent no reason.');
+  } finally {
+    page.close();
+  }
 });
