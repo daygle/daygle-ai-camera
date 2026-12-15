@@ -180,23 +180,8 @@ class _FakePath:
         return False
 
 
-# -- normalize_camera_id -----------------------------------------------------
-
-def test_normalize_camera_id_sanitizes_unsafe_characters(cc):
-    """Unsafe characters (spaces, slashes, dots, ...) collapse to ``-``,
-    trailing/leading dashes are stripped, and an empty result returns
-    the ``fallback``."""
-    assert cc.normalize_camera_id('  Hello World  ') == 'hello-world'
-    assert cc.normalize_camera_id('front/cam 1') == 'front-cam-1'
-    assert cc.normalize_camera_id('!!!') == 'camera-1'  # empty after strip
-    assert cc.normalize_camera_id('', fallback='front-yard') == 'front-yard'
-    assert cc.normalize_camera_id(None, fallback='default') == 'default'
-
-
-def test_normalize_camera_id_preserves_underscore_and_dash(cc):
-    assert cc.normalize_camera_id('cam-1_OK') == 'cam-1_ok'
-    assert cc.normalize_camera_id('Cam_2') == 'cam_2'
-
+# normalize_camera_id is re-exported from app.camera_id; tests/test_camera_id.py
+# covers its behaviour and asserts the re-export is the same function.
 
 # -- normalize_camera_settings ---------------------------------------------
 
