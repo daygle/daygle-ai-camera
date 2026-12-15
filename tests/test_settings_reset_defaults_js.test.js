@@ -1,117 +1,154 @@
-// Regression tests for the Live Performance "Reset Defaults" button on the
-// Settings page (Settings → Detection & Live).
+// The "Reset Defaults" buttons on the Settings page (Live Performance,
+// Recording Clips, Retention), driven through the real page.
 //
-// The button refills #liveSettingsForm from FORM_DEFAULTS.live in
-// web/settings.js - the same map loadSettings() falls back to when the API
-// omits a key - and nothing is persisted until the user presses Save.
-//
-// The load-bearing invariant: FORM_DEFAULTS.live and the field names inside
-// <form id="liveSettingsForm"> must stay in exact sync. If someone adds a
-// field to the HTML without a default (the reset silently skips it) or adds
-// a default with no field (a dead entry), these tests fail. A second test
-// pins the click-handler wiring so the button can't regress to a no-op.
-//
-// settings.js touches the DOM at load (requireElements, enhanceFormFieldLabels),
-// so these tests read the sources as text - the same static-analysis approach
-// the Python suite uses in tests/test_audit_and_api_warnings.py
-// (StaticRound9FixesTests).
+// Each button refills its form from FORM_DEFAULTS in web/settings.js - the
+// same map loadSettings() falls back to when the API omits a key - behind a
+// confirm, and nothing is persisted until the user presses Save.
 //
 // Run with:
 //   node --test tests/test_settings_reset_defaults_js.test.js
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const settingsHtml = readFileSync(path.resolve(here, '../web/settings.html'), 'utf8');
-const settingsJs = readFileSync(path.resolve(here, '../web/settings.js'), 'utf8');
-const navJs = readFileSync(path.resolve(here, '../web/nav.js'), 'utf8');
+// Settings the server returns; empty sections make every form show defaults.
+const SYSTEM = { live: {}, recording: {}, storage: {}, auth: {}, cloudflare_tunnel: {} };
 
-function extractLiveDefaults(source) {
-  // FORM_DEFAULTS opens with "const FORM_DEFAULTS = {" and its first entry is
-  // "live: { ... },". Slice from that opening to the matching close so a
-  // reformat (reordered keys, trailing commas) never breaks extraction.
-  const start = source.indexOf('const FORM_DEFAULTS = {');
-  assert.notEqual(start, -1, 'settings.js must declare FORM_DEFAULTS');
-  const liveStart = source.indexOf('live: {', start);
-  assert.notEqual(liveStart, -1, 'FORM_DEFAULTS must start with a live entry');
-  const bodyStart = source.indexOf('{', liveStart) + 1;
-  const bodyEnd = source.indexOf('\n  },', bodyStart);
-  assert.notEqual(bodyEnd, -1, 'FORM_DEFAULTS.live block must close');
-  const keys = [];
-  for (const match of source.slice(bodyStart, bodyEnd).matchAll(/([a-z_][a-z_0-9]*):/g)) {
-    keys.push(match[1]);
-  }
-  return keys;
+function settingsPage(api = {}) {
+  return loadPage('settings.html', {
+    url: 'http://camera.test/settings',
+    api: {
+      'GET /api/settings/system': SYSTEM,
+      'GET /api/settings/alert-email': {},
+      'GET /api/settings/alert-push': {},
+      'GET /api/settings/camera-offline': {},
+      ...api,
+    },
+  });
 }
 
-function extractLiveFormFieldNames(html) {
-  const formStart = html.indexOf('<form id="liveSettingsForm">');
-  assert.notEqual(formStart, -1, 'settings.html must contain the live form');
-  const formEnd = html.indexOf('</form>', formStart);
-  assert.notEqual(formEnd, -1, 'the live form must close');
-  const names = [];
-  for (const match of html.slice(formStart, formEnd).matchAll(/name="([a-z_][a-z_0-9]*)"/g)) {
-    names.push(match[1]);
+const values = (form) => [...form.elements].filter((el) => el.name).map((el) => [el.name, el.value]);
+
+// Move every named field of a form off the value it shows now.
+function scramble(page, form) {
+  for (const el of [...form.elements].filter((field) => field.name)) {
+    if (el.tagName === 'SELECT') {
+      const other = [...el.options].find((option) => option.value !== el.value);
+      if (other) el.value = other.value;
+    } else {
+      el.value = el.value === '7' ? '8' : '7';
+    }
   }
-  return names;
+  form.dispatchEvent(new page.window.Event('change'));
 }
 
-test('FORM_DEFAULTS.live matches the Live Performance form fields exactly', () => {
-  const defaultKeys = extractLiveDefaults(settingsJs);
-  const fieldNames = extractLiveFormFieldNames(settingsHtml);
-  assert.ok(defaultKeys.length > 0, 'FORM_DEFAULTS.live must not be empty');
-  assert.deepEqual(
-    [...new Set(fieldNames)].sort(),
-    [...new Set(defaultKeys)].sort(),
-    'every live form field needs a default and every default needs a field',
-  );
-});
-
-test('Reset Defaults buttons exist on Live, Recording, and Retention cards', () => {
-  for (const id of ['resetLiveDefaultsBtn', 'resetRecordingDefaultsBtn', 'resetRetentionDefaultsBtn']) {
-    assert.match(settingsHtml, new RegExp(`id="${id}"`));
+test('every Live Performance field has a default and every default has a field', async () => {
+  const page = await settingsPage();
+  try {
+    assert.equal(page.$('#liveSettingsForm [name="snapshot_refresh_ms"]').value, '500', 'the page loaded its settings');
+    const fieldNames = new Set(values(page.$('#liveSettingsForm')).map(([name]) => name));
+    const defaults = Object.keys(page.window.eval('FORM_DEFAULTS.live'));
+    assert.ok(defaults.length > 0);
+    assert.deepEqual([...fieldNames].sort(), [...new Set(defaults)].sort());
+  } finally {
+    page.close();
   }
-  // All are plain secondary buttons, never implicit form submissions.
-  assert.match(settingsHtml, /<button[^>]*id="resetLiveDefaultsBtn"[^>]*class="secondary"[^>]*>Reset Defaults<\/button>/);
-  assert.match(settingsHtml, /<button[^>]*id="resetRecordingDefaultsBtn"[^>]*class="secondary"[^>]*>Reset Defaults<\/button>/);
-  assert.match(settingsHtml, /<button[^>]*id="resetRetentionDefaultsBtn"[^>]*class="secondary"[^>]*>Reset Defaults<\/button>/);
 });
 
-test('Reset Defaults handler refills from FORM_DEFAULTS.live behind a confirm', () => {
-  const start = settingsJs.indexOf("getElementById('resetLiveDefaultsBtn')");
-  assert.notEqual(start, -1, 'settings.js must wire the resetLiveDefaultsBtn click');
-  const handler = settingsJs.slice(start, settingsJs.indexOf('}));', start));
-  // Confirm guard so a stray click cannot wipe a carefully tuned form.
-  assert.match(handler, /window\.confirm\(/);
-  // The refill must use the same defaults map loadSettings() falls back to.
-  assert.match(handler, /fillForm\(forms\.live,\s*\{\},\s*FORM_DEFAULTS\.live\)/);
-  // Client-side only: no accidental PUT, and the saved-message wording tells
-  // the user the change is pending until Save.
-  assert.ok(!handler.includes('api('), 'reset must not persist anything itself');
-  assert.match(handler, /Save to apply/);
+for (const [button, formId, message] of [
+  ['#resetLiveDefaultsBtn', '#liveSettingsForm', 'Live Performance fields reset to defaults. Save to apply.'],
+  ['#resetRecordingDefaultsBtn', '#recordingSettingsForm', 'Recording Clips fields reset to defaults. Save to apply.'],
+  ['#resetRetentionDefaultsBtn', '#retentionSettingsForm', 'Retention fields reset to defaults. Save to apply.'],
+]) {
+  test(`${button} restores every field of ${formId} without saving`, async () => {
+    const page = await settingsPage();
+    try {
+      const form = page.$(formId);
+      const defaults = values(form);
+      scramble(page, form);
+      assert.notDeepEqual(values(form), defaults);
+      const requestsBefore = page.requests.length;
+
+      page.click(button);
+      await page.settle();
+      assert.deepEqual(values(form), defaults);
+      assert.equal(page.text('#systemMessage'), message);
+      assert.equal(page.requests.length, requestsBefore, 'a reset must not persist anything itself');
+      assert.deepEqual(page.errors, []);
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`${button} is a plain button behind a confirm`, async () => {
+    const page = await settingsPage();
+    try {
+      const btn = page.$(button);
+      assert.equal(btn.type, 'button', 'it must never submit the form');
+      assert.ok(btn.classList.contains('secondary'));
+      const form = page.$(formId);
+      scramble(page, form);
+      const scrambled = values(form);
+      const asked = [];
+      page.window.confirm = (text) => { asked.push(text); return false; };
+      page.click(button);
+      await page.settle();
+      assert.equal(asked.length, 1);
+      assert.match(asked[0], /Nothing changes until you save\./);
+      assert.deepEqual(values(form), scrambled, 'a cancelled confirm leaves the form alone');
+    } finally {
+      page.close();
+    }
+  });
+}
+
+test('the reset buttons carry the reset icon', async () => {
+  const page = await settingsPage();
+  try {
+    const icon = page.document.createElement('div');
+    icon.innerHTML = page.window.eval('DAYGLE_BUTTON_ICONS.reset');
+    for (const id of ['resetLiveDefaultsBtn', 'resetRecordingDefaultsBtn', 'resetRetentionDefaultsBtn']) {
+      const btn = page.$(`#${id}`);
+      assert.ok(btn.classList.contains('daygle-icon-button'), id);
+      assert.equal(btn.firstElementChild.outerHTML, icon.firstElementChild.outerHTML, id);
+      assert.equal(btn.textContent.trim(), 'Reset Defaults');
+    }
+  } finally {
+    page.close();
+  }
 });
 
-test('Recording and Retention reset handlers reuse recording defaults', () => {
-  assert.match(settingsJs, /bindDefaultsReset\('resetRecordingDefaultsBtn', 'recording', 'Recording Clips'\)/);
-  assert.match(settingsJs, /bindDefaultsReset\('resetRetentionDefaultsBtn', 'retention', 'Retention'\)/);
-  const helperStart = settingsJs.indexOf('function bindDefaultsReset');
-  const helper = settingsJs.slice(helperStart, settingsJs.indexOf("document.getElementById('resetLiveDefaultsBtn')", helperStart));
-  assert.match(helper, /FORM_DEFAULTS\.recording/);
-  assert.match(helper, /Nothing changes until you save/);
-  assert.match(helper, /fillForm\(forms\[formName\]/);
-});
+test('a tunnel status refresh keeps an edited autostart, and an untouched token is not sent', async () => {
+  const tunnel = { configured: true, source: 'database', running: true, autostart: true };
+  const page = await settingsPage({
+    'GET /api/settings/system/cloudflare-tunnel': tunnel,
+    'PUT /api/settings/system/cloudflare-tunnel': (req) => ({ ...tunnel, ...req.body }),
+  });
+  try {
+    const form = page.$('#cloudflareTunnelForm');
+    await page.window.refreshCloudflareTunnel();
+    assert.equal(form.elements.autostart.value, 'true');
+    page.input(form.elements.autostart, 'false', 'change');
+    await page.window.refreshCloudflareTunnel();
+    assert.equal(form.elements.autostart.value, 'false', 'the refresh must not overwrite the draft');
 
-test('tunnel polling preserves drafts and untouched tokens are omitted on save', () => {
-  assert.match(settingsJs, /!cloudflareTunnelAutostartDraftTouched && status\?\.autostart != null/);
-  assert.match(settingsJs, /autostart\.addEventListener\('change',[\s\S]*?cloudflareTunnelAutostartDraftTouched = true/);
-  assert.match(settingsJs, /if \(!cloudflareTunnelTokenDraftTouched\) delete data\.token/);
-  assert.match(settingsHtml, /Leave the token field untouched to keep the saved token/);
-});
+    form.dispatchEvent(new page.window.Event('submit', { cancelable: true }));
+    await page.settle();
+    const saved = page.requestsTo('PUT', '/api/settings/system/cloudflare-tunnel')[0].body;
+    assert.equal(saved.autostart, false);
+    assert.ok(!('token' in saved), 'an untouched token field must keep the saved token');
 
-test('nav.js decorates the button with the reset icon', () => {
-  assert.match(navJs, /\['reset defaults',\s*DAYGLE_BUTTON_ICONS\.reset\]/);
+    // Once the draft is saved, the server's value applies again.
+    await page.window.refreshCloudflareTunnel();
+    assert.equal(form.elements.autostart.value, 'true');
+
+    page.input(form.elements.token, 'new-token');
+    form.dispatchEvent(new page.window.Event('submit', { cancelable: true }));
+    await page.settle();
+    assert.equal(page.requestsTo('PUT', '/api/settings/system/cloudflare-tunnel')[1].body.token, 'new-token');
+    assert.match(page.document.body.textContent, /Leave the token field untouched to keep the saved token/);
+  } finally {
+    page.close();
+  }
 });
