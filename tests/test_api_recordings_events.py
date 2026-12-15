@@ -788,6 +788,77 @@ def test_recordings_timeline_returns_camera_day_segments(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
+def test_recordings_timeline_without_cameras_returns_404(tmp_path, monkeypatch):
+    """A fresh install has no camera, and the timeline route reports that as a
+    404 with a fixed detail text, not an empty 200.
+
+    web/timeline.js matches that exact text (err.message) to show its
+    "No Cameras" empty state instead of an error; the page side is pinned by
+    tests/test_timeline_no_cameras.test.js. Rewording the detail here breaks
+    the page quietly, which is why both halves are tested.
+    """
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    server, thread, base_url = _server(app)
+    admin = LocalClient(base_url)
+    try:
+        _setup_admin(admin)
+        _login(admin)
+
+        status, _headers, payload = admin.request(
+            '/api/recordings/timeline?camera_id=&day=2026-06-07&tz_offset_minutes=0'
+        )
+        assert status == 404
+        assert payload == {'detail': 'No cameras configured'}
+
+        # An absent camera_id takes the same path.
+        status, _headers, payload = admin.request('/api/recordings/timeline?day=2026-06-07')
+        assert status == 404
+        assert payload == {'detail': 'No cameras configured'}
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_recordings_timeline_empty_camera_id_uses_the_only_camera(tmp_path, monkeypatch):
+    """An empty camera_id is what the timeline page sends before a camera is
+    picked, so one configured camera must answer 200 for that camera rather
+    than failing."""
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    server, thread, base_url = _server(app)
+    admin = LocalClient(base_url)
+    try:
+        _setup_admin(admin)
+        csrf = _login(admin)
+        status, _headers, saved = admin.request(
+            '/api/cameras',
+            method='PUT',
+            json_body={'cameras': [{
+                'id': 'front-door',
+                'name': 'Front Door',
+                'backend': 'onvif',
+                'stream_url': 'rtsp://127.0.0.1:554/front-door',
+                'width': 640,
+                'height': 480,
+                'fps': 10,
+                'detection': {'motion_enabled': False, 'object_detection_enabled': False, 'zones': []},
+            }]},
+            headers={'X-CSRF-Token': csrf or ''},
+        )
+        assert status == 200, saved
+
+        status, _headers, payload = admin.request(
+            '/api/recordings/timeline?camera_id=&day=2026-06-07&tz_offset_minutes=0'
+        )
+        assert status == 200, payload
+        assert payload['camera']['id'] == 'front-door'
+        assert payload['camera']['name'] == 'Front Door'
+        assert [camera['id'] for camera in payload['cameras']] == ['front-door']
+        assert payload['recordings'] == []
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_empty_detection_track_is_marker_only(tmp_path, monkeypatch):
     """An all-empty baked track marks the clip as analyzed (so it is not re-decoded)
     but must load as None so playback falls back to the static event box."""
