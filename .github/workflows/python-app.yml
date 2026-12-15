@@ -21,6 +21,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # A hung test otherwise holds the runner for GitHub's 6-hour default. A
+    # normal run takes about 7 minutes, including a cold dependency install.
+    timeout-minutes: 25
     # No env block needed: the app no longer downloads a model at startup, so
     # tests never trigger a YOLO download/export. Model downloads stay
     # covered by the explicit endpoint tests.
@@ -30,6 +33,12 @@ jobs:
         # 3.11 is the supported floor (see README); 3.13 matches the current
         # production servers.
         python-version: ["3.11", "3.13"]
+        # Coverage is measured and floored once, on 3.13 (pytest.ini's addopts).
+        # 3.11 still runs every test, but without the coverage tracer, which
+        # costs most on 3.11 (no sys.monitoring) and sat on the slowest job.
+        include:
+          - python-version: "3.11"
+            pytest-coverage-args: "--no-cov"
     steps:
     - uses: actions/checkout@v7
     - name: Set up Python ${{ matrix.python-version }}
@@ -102,12 +111,15 @@ jobs:
     - name: Lint with ruff
       run: ruff check app/ scripts/ tests/
     - name: Test with pytest
-      # Spread the suite over every runner core (~7 min -> ~2.5 min).
-      # --dist loadfile keeps each test file on one worker: tests/support.py
-      # re-imports the app.* namespace per test, so interleaving files on a
-      # worker can cross-contaminate (see CONTRIBUTING.md). Coverage is still
-      # collected and floored via pytest.ini's addopts.
-      run: pytest -n auto --dist loadfile
+      # Spread the suite over every CPU thread. `-n auto` counts physical cores
+      # (psutil), which started only 2 workers on the 4-thread runner; the
+      # suite mostly waits on threads, sockets and subprocesses, so `logical`
+      # uses all 4. --dist loadfile keeps each test file on one worker:
+      # tests/support.py re-imports the app.* namespace per test, so
+      # interleaving files on a worker can cross-contaminate (see
+      # CONTRIBUTING.md). On 3.13 coverage is collected and floored via
+      # pytest.ini's addopts; 3.11 passes --no-cov (see the matrix).
+      run: pytest -n logical --dist loadfile ${{ matrix.pytest-coverage-args }}
 
   # Dashboard frontend (web/) and its node:test suites. ESLint enforces the
   # recommended correctness rules as ERRORS for web/: cross-script globals
@@ -117,6 +129,7 @@ jobs:
   # warning baseline or --max-warnings pin needed.
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
     - uses: actions/checkout@v7
     - uses: actions/setup-node@v7
@@ -138,6 +151,7 @@ jobs:
   # No ffmpeg step: these suites never shell out to it.
   web-auth:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
     - uses: actions/setup-python@v7
