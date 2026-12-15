@@ -1,4 +1,4 @@
-// The rule option lists for the Zones page, split out of web/zone_page_events.js: the
+// The rule option lists for the Zones page, split out of web/zones.js: the
 // umbrella group labels from the Objects page, and the Add Object list of
 // object classes and groups.
 //

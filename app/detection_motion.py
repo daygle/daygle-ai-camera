@@ -488,9 +488,9 @@ def _detect_frame_motion_diff(camera_id: str, image: Any, *, pixel_threshold: fl
     ``image`` may be a BGR numpy array (from ``read_frame``) or JPEG bytes.  When a numpy array is provided the PIL decode is
     skipped, saving ~5-15 ms per cycle.
 
-    Threshold parameters default to the camera's live config and, when that
-    is unavailable, to the constants in :mod:`app.state`. They are resolved
-    at call time so operators can tune sensitivity without touching code.
+    Threshold parameters left as ``None`` fall back to the ``_MOTION_*``
+    constants in :mod:`app.state`. They are resolved at call time so operators
+    can tune sensitivity without touching code.
     Callers that pass explicit kwargs (for example
     ``process_live_stream_alerts``) are unaffected. The ``None`` defaults are
     deliberate: they mark a parameter that the function body resolves.

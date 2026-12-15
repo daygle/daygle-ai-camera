@@ -1,4 +1,4 @@
-// Zone rule cards for the Zones page, split out of web/zone_page_events.js: the card
+// Zone rule cards for the Zones page, split out of web/zones.js: the card
 // markup for the per-zone behaviour rules (line crossing, co-presence,
 // loitering, unusual time and activity spike) - the segmented direction
 // control, the label chips and pickers, the editable body of each card, and

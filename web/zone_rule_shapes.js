@@ -1,4 +1,4 @@
-// Rule shapes for the Zones page, split out of web/zone_page_events.js: the per-zone
+// Rule shapes for the Zones page, split out of web/zones.js: the per-zone
 // behaviour rules (tripwire, co-presence, AI tag alert, loiter, unusual time
 // and activity spike), their alert schedules, and the shared On/Off pill used
 // by every detection table.

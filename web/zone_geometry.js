@@ -1,5 +1,5 @@
 // The zone polygon shape helpers for the Zones page, split out of
-// web/zone_page_events.js: the full-frame test and its four corner points, the
+// web/zones.js: the full-frame test and its four corner points, the
 // in-session undo of a shape conversion (remember, restore, Ctrl+Z), the
 // rectangle-to-points fallback and the stored x/y/width/height bounds.
 //

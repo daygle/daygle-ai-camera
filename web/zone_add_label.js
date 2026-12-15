@@ -1,4 +1,4 @@
-// The Add Zone button label for the Zones page, split out of web/zone_page_events.js.
+// The Add Zone button label for the Zones page, split out of web/zones.js.
 // setAddZoneLabel updates only the text node in the Draw polygon button so the
 // icon beside it (a sibling <svg>) survives; setting button.textContent would
 // replace every child node and wipe that icon.

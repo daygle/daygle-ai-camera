@@ -13,7 +13,9 @@ The rest of the old module moved out unchanged: the detection history
 (:mod:`app.detection_history`), the camera-motion window
 (:mod:`app.detection_camera_motion`) and the frame-motion engines
 (:mod:`app.detection_motion`). Their names are imported back here, so every
-``app.detection_state.<name>`` reference and patch point still resolves.
+``app.detection_state.<name>`` reference still resolves. A patch here only
+reaches callers that look the name up through this module: the moved code
+reads its own module's globals, so patch a moved constant where it now lives.
 
 All mutable state lives in :mod:`app.state` and is reached through the
 ``_state`` module object, so the helpers can be imported from any layer
@@ -29,18 +31,18 @@ from typing import Any
 
 import app.state as _state
 from app.detection_camera_motion import (
-    _CAMERA_MOTION_FRACTION,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _CAMERA_MOTION_REQUIRED_FRAMES,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _CAMERA_MOTION_HOLD_SECONDS,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _CAMERA_MOTION_HOLD_GAP_FACTOR,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _CAMERA_MOTION_MAX_HOLD_SECONDS,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _CAMERA_MOTION_SETTLE_SECONDS,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
+    _CAMERA_MOTION_FRACTION,  # noqa: F401 -- re-exported for reads; patch app.detection_camera_motion.<name> instead
+    _CAMERA_MOTION_REQUIRED_FRAMES,  # noqa: F401 -- re-exported for reads; patch app.detection_camera_motion.<name> instead
+    _CAMERA_MOTION_HOLD_SECONDS,  # noqa: F401 -- re-exported for reads; patch app.detection_camera_motion.<name> instead
+    _CAMERA_MOTION_HOLD_GAP_FACTOR,  # noqa: F401 -- re-exported for reads; patch app.detection_camera_motion.<name> instead
+    _CAMERA_MOTION_MAX_HOLD_SECONDS,  # noqa: F401 -- re-exported for reads; patch app.detection_camera_motion.<name> instead
+    _CAMERA_MOTION_SETTLE_SECONDS,  # noqa: F401 -- re-exported for reads; patch app.detection_camera_motion.<name> instead
     mark_camera_motion,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     clear_camera_motion,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     update_camera_motion,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
 )
 from app.detection_history import (
-    _PTZ_HISTORY_KEYS,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
+    _PTZ_HISTORY_KEYS,  # noqa: F401 -- re-exported for reads; patch app.detection_history.<name> instead
     _history_entry,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     _history_sample_ts,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     _ptz_history_entry,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
@@ -48,10 +50,10 @@ from app.detection_history import (
     record_live_detection_history,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
 )
 from app.detection_motion import (
-    _EXPECTED_MOTION_ERRORS,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _MOG2_VAR_THRESHOLD_MAX,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _MOG2_VAR_THRESHOLD_MIN,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
-    _MOTION_LOG_INTERVAL,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
+    _EXPECTED_MOTION_ERRORS,  # noqa: F401 -- re-exported for reads; patch app.detection_motion.<name> instead
+    _MOG2_VAR_THRESHOLD_MAX,  # noqa: F401 -- re-exported for reads; patch app.detection_motion.<name> instead
+    _MOG2_VAR_THRESHOLD_MIN,  # noqa: F401 -- re-exported for reads; patch app.detection_motion.<name> instead
+    _MOTION_LOG_INTERVAL,  # noqa: F401 -- re-exported for reads; patch app.detection_motion.<name> instead
     _detect_frame_motion_diff,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     _detect_frame_motion_mog2,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     _denoise_mask,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point

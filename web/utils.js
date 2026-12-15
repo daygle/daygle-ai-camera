@@ -1751,7 +1751,7 @@ function pickedRecipients(picker) {
 
 // ─── Behavioural tripwire (Tier 1: directional line-crossing) ───────────────
 // Pure geometry + normalisation for the per-zone "tripwire" line drawn on the
-// Zones canvas (web/zone_page_events.js) and stored on ``zone.tripwire``. Mirrors the
+// Zones canvas (web/zone_canvas.js) and stored on ``zone.tripwire``. Mirrors the
 // backend (app/behaviour.py + app/zone_schema.py::normalize_zone_tripwire) so
 // the on-canvas preview, the direction arrow, and which lines count as "valid"
 // all agree with what the server will actually fire on. Lives in the shared

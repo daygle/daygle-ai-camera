@@ -1,4 +1,4 @@
-// The save and unsaved state for the Zones page, split out of web/zone_page_events.js:
+// The save and unsaved state for the Zones page, split out of web/zones.js:
 // the dirty flag, the unsaved banner, the per-area Save reveal, and the
 // busy state that disables every Save control while a save is in flight.
 //

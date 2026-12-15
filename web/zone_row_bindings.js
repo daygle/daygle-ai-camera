@@ -1,5 +1,5 @@
 // The event wiring for the zone rows on the Zones page, split out of
-// web/zone_page_events.js: the name field, the enabled checkbox, the ignore area
+// web/zones.js: the name field, the enabled checkbox, the ignore area
 // remove buttons, the per-area Save button, the full frame and polygon
 // shape switch, Undo, Delete, and the row click that selects an area.
 //

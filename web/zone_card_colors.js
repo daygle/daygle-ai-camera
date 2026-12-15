@@ -1,4 +1,4 @@
-// The card accent colours for the Zones page, split out of web/zone_page_events.js: the
+// The card accent colours for the Zones page, split out of web/zones.js: the
 // per-group colours from the Objects settings, the fallback to the shared
 // overlay palette, and the first paint once both colour tables are in.
 //

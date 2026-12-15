@@ -1,5 +1,5 @@
 // The per-zone rule state helpers for the Zones page, split out of
-// web/zone_page_events.js: the motion trigger presets and their clamping, the object
+// web/zones.js: the motion trigger presets and their clamping, the object
 // and face rule lookup and defaults, the optional object size/shape limits
 // and normalizeObjectRules.
 //

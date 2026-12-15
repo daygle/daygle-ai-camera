@@ -1,4 +1,4 @@
-// The save path for the Zones page, split out of web/zone_page_events.js: the rule key
+// The save path for the Zones page, split out of web/zones.js: the rule key
 // lookup every rule binder uses, and the save request itself.
 //
 // This is a classic script with no bundler: it loads after

@@ -1,5 +1,5 @@
 // The field bindings for the rule controls on the Zones page, split out of
-// web/zone_page_events.js: the rule On and Record checkboxes, the Detect From and
+// web/zones.js: the rule On and Record checkboxes, the Detect From and
 // Detect Until selects, the min-confidence input, the Size and Shape number
 // inputs, and the Size and Shape panel toggle.
 //

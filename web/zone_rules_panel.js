@@ -1,4 +1,4 @@
-// The per-area rules panel for the Zones page, split out of web/zone_page_events.js:
+// The per-area rules panel for the Zones page, split out of web/zones.js:
 // for every area, the header with its name and Add Object picker, and the
 // card list built by the card renderers.
 //
