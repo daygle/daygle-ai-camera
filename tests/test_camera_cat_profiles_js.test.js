@@ -172,6 +172,11 @@ test('PTZ Motion Detection is an Automatic / On / Off camera setting', async () 
     const select = (await openEditor(page, 0)).querySelector('select[name="ptz_motion_detection"]');
     assert.deepEqual(optionLabels(select), ['Automatic (Follow PTZ)', 'On', 'Off']);
     assert.equal(select.value, 'on');
+    // It lives on the PTZ tab, with an explanation.
+    assert.equal(select.closest('[data-panel]').dataset.panel, 'ptz');
+    const label = select.closest('label').querySelector('span');
+    assert.equal(label.firstChild.textContent.trim(), 'PTZ Motion Detection');
+    assert.match(label.querySelector('.info-tip').dataset.tip, /camera movement this app did not make/);
     const porch = (await openEditor(page, 1)).querySelector('select[name="ptz_motion_detection"]');
     assert.equal(porch.value, 'auto');
   } finally {

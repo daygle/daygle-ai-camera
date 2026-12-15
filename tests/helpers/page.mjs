@@ -44,6 +44,33 @@ function routeFor(routes, method, url) {
   return undefined;
 }
 
+// Browsers expose a form's named controls as properties (form.face_mode);
+// jsdom does not, so add them for the page's forms, now and as forms are
+// added. A name the form already has as a property (submit, action, ...) is
+// left alone, as in a browser where the DOM method shadows it for scripts
+// that read it this way.
+function exposeNamedFormFields(window) {
+  const expose = (form) => {
+    for (const control of form.elements) {
+      const { name } = control;
+      if (!name || name in form) continue;
+      Object.defineProperty(form, name, { configurable: true, get: () => form.elements[name] });
+    }
+  };
+  const scan = (root) => {
+    if (root.tagName === 'FORM') expose(root);
+    root.querySelectorAll?.('form').forEach(expose);
+    const owner = root.closest?.('form');
+    if (owner) expose(owner);
+  };
+  scan(window.document);
+  new window.MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) if (node.nodeType === 1) scan(node);
+    }
+  }).observe(window.document, { childList: true, subtree: true });
+}
+
 export async function loadPage(page, { api = {}, url, settle = true, beforeScripts } = {}) {
   const html = readWeb(page);
   const scripts = [];
@@ -141,6 +168,7 @@ export async function loadPage(page, { api = {}, url, settle = true, beforeScrip
   window.confirm = () => true;
   window.print = () => {};
   window.addEventListener('unhandledrejection', (event) => errors.push(event.reason));
+  exposeNamedFormFields(window);
   if (beforeScripts) beforeScripts(window);
 
   for (const script of scripts) {
