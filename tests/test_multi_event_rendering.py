@@ -25,10 +25,13 @@ def test_recordings_keep_motion_pill_on_mixed_object_clips():
     assert "const motionBadge = !isSound && hasRecordingMotion(recording)" in source
     assert "const objectBadges = detections.map((d) => detectionPill" in source
     assert "motionConfidenceFor(recording) !== null" in source
-    assert "/static/utils.js?v=recordings-motion-fallback-1" in html
-    # Unpinned so the middleware content-versions it: a hand-pinned URL is
-    # left alone, and a cached pre-change bundle would then redefine the
-    # shared clip_timeline.js functions with stale copies.
+    # Both unpinned so the middleware content-versions them: a hand-pinned URL
+    # is left alone, so a change to the file would not change its URL (a stale
+    # utils.js could then miss the motion fallback, and a cached pre-change
+    # recordings.js would redefine the shared clip_timeline.js functions with
+    # stale copies). The content hash also lets utils.js share one cached
+    # copy with every other page.
+    assert '<script src="/static/utils.js"></script>' in html
     assert '<script src="/static/recordings.js"></script>' in html
 
 
