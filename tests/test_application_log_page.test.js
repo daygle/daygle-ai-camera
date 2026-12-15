@@ -1,86 +1,144 @@
-// The Application Log page (web/application-log.js + web/application-log.html).
-//
-// Structural checks for the free-text search that pre-filters the live
-// stream: unlike the Camera Log and AI Log pages (paged APIs, server-side
-// `q`), the Application Log is a journalctl SSE tail, so its search box is
-// applied client-side - while typing (the `input` listener) and to every
-// entry that streams in afterwards (`isRowVisible` at `prependEntry` time).
-// These guards keep all three log pages' search behaviour pinned.
-//
-// Run with:
-//   node --test tests/test_application_log_page.test.js
+// The Application Log page, driven through the real page: a journalctl tail
+// loaded over REST, then followed over SSE, with the Source and search filters
+// applied in the browser to loaded and streamed rows alike.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const js = readFileSync(path.resolve(here, '../web/application-log.js'), 'utf8');
-const html = readFileSync(path.resolve(here, '../web/application-log.html'), 'utf8');
+const ENTRIES = [
+  // The API returns them oldest first.
+  { timestamp: '2026-12-15T08:00:00Z', level: 'INFO', source: 'cameras', message: 'Garden camera Connected' },
+  { timestamp: '2026-12-15T08:01:00Z', level: 'WARNING', source: 'storage', message: 'Disk 90% full' },
+  { timestamp: '2026-12-15T08:02:00Z', level: 'ERROR', source: 'new_area', message: 'Something new failed' },
+];
 
-test('the search box exists in the filter row and pre-filters while typing', () => {
-  assert.match(html, /id="filterSearch" type="search"/);
-  assert.match(html, /aria-label="Search messages"/);
-  // Live pre-filter: every keystroke reapplies the row filter to the
-  // buffered stream - not only on Apply.
-  assert.match(js, /filterSearch'\)\.addEventListener\('input'/);
-  assert.match(js, /applyClientFilters\(\)/);
-});
+async function logPage({ entries = ENTRIES } = {}) {
+  return loadPage('application-log.html', {
+    api: { 'GET /api/application-log': () => ({ entries }) },
+  });
+}
 
-test('searched text filters streamed entries too, not just the initial batch', () => {
-  // New SSE rows are hidden at append time through the same isRowVisible
-  // rule, and that rule matches the (lowercased) message against the
-  // active search - case-insensitive for the operator.
-  assert.match(js, /if \(activeSearch && !\(tr\.dataset\.msg \|\| ''\)\.includes\(activeSearch\)\) return false;/);
-  assert.match(js, /tr\.dataset\.msg = \(entry\.message \|\| ''\)\.toLowerCase\(\);/);
-  assert.match(js, /activeSearch = document\.getElementById\('filterSearch'\)\.value\.trim\(\)\.toLowerCase\(\);/);
-});
+const rows = (page) => page.$$('#applicationLogBody tr');
+const messages = (page, { visibleOnly = true } = {}) => rows(page)
+  .filter((row) => !visibleOnly || !row.hidden)
+  .map((row) => row.querySelector('td[data-label="Message"]').textContent);
+const sources = (page) => rows(page).map((row) => row.querySelector('td[data-label="Source"]').textContent);
 
-test('apply, enter and reset all honour the search box', () => {
-  // Apply Filters re-reads the box (and re-fetches), Enter applties it
-  // explicitly, and Reset Filters clears it and the active filter state.
-  assert.match(js, /applyFiltersBtn'\)\.addEventListener\(\s*'click'[\s\S]*?activeSearch =/);
-  assert.match(js, /filterSearch'\)\.addEventListener\('keydown'[\s\S]*?applyClientFilters\(\)/);
-  assert.match(js, /clearFiltersBtn[\s\S]*?filterSearch'\)\.value = ''/);
-  assert.match(js, /clearFiltersBtn[\s\S]*?activeSearch = ''/);
-});
-
-test('entries are listed newest first, like the other log pages', () => {
-  // Initial batch arrives oldest-to-newest and is reversed on render.
-  assert.match(js, /\[\.\.\.\(data\.entries \|\| \[\]\)\]\.reverse\(\)/);
-  // Live entries go on top, the oldest rows are trimmed from the bottom,
-  // and auto-scroll keeps the top (newest) row in view.
-  assert.match(js, /insertBefore\(tr, applicationLogBody\.firstChild\)/);
-  assert.match(js, /removeChild\(applicationLogBody\.lastChild\)/);
-  assert.match(js, /applicationLogOutputWrap\.scrollTop = 0;/);
-  assert.doesNotMatch(js, /scrollTop = applicationLogOutputWrap\.scrollHeight/);
-});
-
-test('entries can be filtered by a grouped Source', () => {
-  assert.match(html, /<select id="filterSource" aria-label="Source">/);
-  assert.match(html, /<optgroup label="Cameras">/);
-  assert.match(html, /<th>Source<\/th>/);
-  // Applied client-side to buffered and streamed rows alike.
-  assert.match(js, /tr\.dataset\.source !== activeSource/);
-  assert.match(js, /filterSource'\)\.addEventListener\('change'/);
-  // Every option has a friendly label for the Source column.
-  const select = html.match(/<select id="filterSource"[\s\S]*?<\/select>/)[0];
-  for (const [, value] of select.matchAll(/<option value="([^"]+)">/g)) {
-    assert.match(js, new RegExp(`\\n  ${value}: '`), `${value} has no SOURCE_LABELS entry`);
+test('entries are listed newest first, with a friendly Source', async () => {
+  const page = await logPage();
+  try {
+    assert.deepEqual(messages(page), ['Something new failed', 'Disk 90% full', 'Garden camera Connected']);
+    // A source with no label yet is title-cased instead of shown as a raw key.
+    assert.deepEqual(sources(page), ['New Area', 'Database and Storage', 'Cameras']);
+    assert.deepEqual(page.$$('#applicationLogTable th').map((th) => th.textContent), ['Time', 'Level', 'Source', 'Message']);
+    assert.equal(page.text('#entryCount'), '3 entries');
+    assert.equal(page.eventSources[0].url, '/api/application-log/stream', 'then it follows the live stream');
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
   }
 });
 
-test('Source labels are Title Case full words', () => {
-  const labels = js.match(/const SOURCE_LABELS = \{([\s\S]*?)\n\};/)[1];
-  for (const [, label] of labels.matchAll(/: '([^']+)'/g)) {
-    for (const word of label.split(/[\s-]+/)) {
-      if (word === 'and') continue;
-      assert.match(word, /^[A-Z]/, `"${label}" is not Title Case`);
+test('every Source option has a Title Case label of full words', async () => {
+  const page = await logPage({ entries: [] });
+  try {
+    const options = page.$$('#filterSource option').filter((option) => option.value);
+    assert.ok(page.$$('#filterSource optgroup').length > 1, 'the sources are grouped');
+    const stream = page.eventSources[0];
+    stream.open();
+    for (const option of options) stream.send({ timestamp: '2026-12-15T09:00:00Z', level: 'INFO', source: option.value, message: option.value });
+    const shown = sources(page).reverse();
+    options.forEach((option, index) => {
+      assert.equal(shown[index], option.textContent, `the ${option.value} rows read like their filter option`);
+      for (const word of option.textContent.split(/[\s-]+/)) {
+        if (word !== 'and') assert.match(word, /^[A-Z]/, `"${option.textContent}" is not Title Case`);
+      }
+      assert.doesNotMatch(option.textContent, /\bApp\b|&/, `"${option.textContent}" uses an abbreviation`);
+    });
+  } finally {
+    page.close();
+  }
+});
+
+test('the search box filters while typing, ignoring case', async () => {
+  const page = await logPage();
+  try {
+    const search = page.$('#filterSearch');
+    assert.equal(search.type, 'search');
+    assert.equal(search.getAttribute('aria-label'), 'Search messages');
+    page.input(search, 'garden CAMERA');
+    assert.deepEqual(messages(page), ['Garden camera Connected']);
+    assert.equal(page.text('#entryCount'), '1 of 3 entries');
+    assert.equal(page.requestsTo('GET', '/api/application-log').length, 1, 'filtered in the browser, without a refetch');
+  } finally {
+    page.close();
+  }
+});
+
+test('streamed entries go on top and honour the search and Source filters', async () => {
+  const page = await logPage();
+  try {
+    const stream = page.eventSources[0];
+    stream.open();
+    assert.equal(page.text('#liveStatus'), 'Live');
+    page.input('#filterSearch', 'disk');
+    stream.send({ timestamp: '2026-12-15T08:03:00Z', level: 'INFO', source: 'storage', message: 'Disk cleanup done' });
+    stream.send({ timestamp: '2026-12-15T08:04:00Z', level: 'INFO', source: 'cameras', message: 'Porch camera Connected' });
+    assert.deepEqual(messages(page), ['Disk cleanup done', 'Disk 90% full']);
+    assert.deepEqual(messages(page, { visibleOnly: false }).slice(0, 2), ['Porch camera Connected', 'Disk cleanup done']);
+
+    page.input('#filterSearch', '');
+    page.input('#filterSource', 'cameras', 'change');
+    assert.deepEqual(messages(page), ['Porch camera Connected', 'Garden camera Connected']);
+    stream.send({ timestamp: '2026-12-15T08:05:00Z', level: 'INFO', source: 'storage', message: 'Backup written' });
+    assert.deepEqual(messages(page), ['Porch camera Connected', 'Garden camera Connected']);
+  } finally {
+    page.close();
+  }
+});
+
+test('Apply re-reads every filter and refetches, Enter applies the search, Reset clears them all', async () => {
+  const page = await logPage();
+  try {
+    page.$('#filterSearch').value = 'failed';
+    page.$('#filterSearch').dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepEqual(messages(page), ['Something new failed']);
+
+    page.$('#filterLevel').value = 'warning';
+    page.$('#filterSearch').value = 'DISK';
+    page.click('#applyFiltersBtn');
+    await page.settle();
+    const [, applied] = page.requestsTo('GET', '/api/application-log');
+    assert.equal(new URL(applied.url, 'http://x').searchParams.get('level'), 'warning');
+    assert.deepEqual(messages(page), ['Disk 90% full']);
+
+    page.click('#clearFiltersBtn');
+    await page.settle();
+    assert.equal(page.$('#filterSearch').value, '');
+    assert.equal(page.$('#filterLevel').value, '');
+    assert.equal(messages(page).length, 3);
+    assert.equal(new URL(page.requests.at(-1).url, 'http://x').searchParams.get('level'), null);
+  } finally {
+    page.close();
+  }
+});
+
+test('the live list keeps the newest 500 rows and scrolls to the top', async () => {
+  const page = await logPage();
+  try {
+    const stream = page.eventSources[0];
+    stream.open();
+    const wrap = page.$('#applicationLogOutputWrap');
+    wrap.scrollTop = 120;
+    for (let i = 0; i < 500; i += 1) {
+      stream.send({ timestamp: '2026-12-15T09:00:00Z', level: 'INFO', source: 'web', message: `request ${i}` });
     }
-    assert.doesNotMatch(label, /\bApp\b|&/, `"${label}" uses an abbreviation`);
+    assert.equal(rows(page).length, 500);
+    assert.equal(messages(page)[0], 'request 499');
+    assert.ok(!messages(page).includes('Garden camera Connected'), 'the oldest rows are dropped from the bottom');
+    assert.equal(wrap.scrollTop, 0, 'auto-scroll keeps the newest row in view');
+  } finally {
+    page.close();
   }
-  // Unknown sources are title-cased too rather than shown as raw keys.
-  assert.match(js, /charAt\(0\)\.toUpperCase\(\)/);
 });
