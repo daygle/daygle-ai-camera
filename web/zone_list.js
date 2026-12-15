@@ -1,4 +1,4 @@
-// The zone list on the Zones page, split out of web/zone_page_events.js: for every
+// The zone list on the Zones page, split out of web/zones.js: for every
 // area, the row with its name field, the Full frame/Polygon shape switch,
 // the visibility toggle, the Remove and Save buttons, and its ignored-spot
 // chips.
@@ -8,7 +8,7 @@
 // shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //
-// The row markup is the other half of the wiring in web/zone_page_events.js:
+// The row markup is the other half of the wiring in web/zone_row_bindings.js:
 // bindZoneControls finds the rows by data-select-zone, data-zone-name,
 // data-zone-shape, data-undo-zone-shape, data-zone-enabled,
 // data-delete-zone, data-save-zone and data-remove-ignore-area. A rename on

@@ -23,13 +23,13 @@ from app.detector_labels import (
 )
 from app.detector_nms import (
     CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported: app.region_detection imports it from here
-    STACKED_COLUMN_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
-    STACKED_WIDTH_RATIO,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
-    STACKED_VERTICAL_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
-    COLUMN_PART_COLUMN_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
-    COLUMN_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
-    SMALL_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
-    SMALL_PART_AREA_RATIO,  # noqa: F401 -- re-exported: app.detector.<name> is a supported patch point
+    STACKED_COLUMN_THRESHOLD,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
+    STACKED_WIDTH_RATIO,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
+    STACKED_VERTICAL_THRESHOLD,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
+    COLUMN_PART_COLUMN_THRESHOLD,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
+    COLUMN_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
+    SMALL_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
+    SMALL_PART_AREA_RATIO,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
     is_stacked_split,  # noqa: F401 -- re-exported: app.region_detection imports it from here
     is_column_part,  # noqa: F401 -- re-exported: app.region_detection imports it from here
     is_small_part,  # noqa: F401 -- re-exported: app.region_detection imports it from here

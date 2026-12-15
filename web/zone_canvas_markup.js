@@ -1,4 +1,4 @@
-// Canvas markup for the Zones page, split out of web/zone_page_events.js: everything
+// Canvas markup for the Zones page, split out of web/zones.js: everything
 // that turns one zone into the elements on the frame overlay - its polygon
 // and label, its corner and mid-edge handles, its ignore-area boxes, and the
 // tripwire line with its direction arrow and endpoint handles.

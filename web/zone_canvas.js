@@ -1,4 +1,4 @@
-// Canvas draw and drag for the Zones page, split out of web/zone_page_events.js: the
+// Canvas draw and drag for the Zones page, split out of web/zones.js: the
 // polygon drafting flow, the zone/point/tripwire dragging, and the
 // full-frame shortcut - everything that turns a pointer event on the frame
 // overlay into a zone edit.
@@ -24,8 +24,7 @@
 
 // Page state for the draft polygon and the in-flight drag: the imports of
 // the pointer code moved with it. web/zone_page_events.js still clears
-// draftPolygon on
-// Escape, so it stays a page global (WEB_SHARED_GLOBALS).
+// draftPolygon on Escape, so it stays a page global (WEB_SHARED_GLOBALS).
 let draftPolygon = null;
 let zoneDrag = null;
 

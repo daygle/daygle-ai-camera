@@ -1,4 +1,4 @@
-// The card binders for the Zones page, split out of web/zone_page_events.js: the event
+// The card binders for the Zones page, split out of web/zones.js: the event
 // wiring for every per-area rule card - object classes, motion, face, line
 // crossing, co-presence, loitering, AI tag alerts, unusual time and the
 // activity spike - plus bindObjectRuleControls, which the renderer calls.

@@ -1,4 +1,4 @@
-// Zone normalization for the Zones page, split out of web/zone_page_events.js: one
+// Zone normalization for the Zones page, split out of web/zones.js: one
 // zone in, the same zone with its points, rule list, derived motion and face
 // flags, optional tripwire, co-presence, loiter, time and activity rules and
 // its bounds brought to the shape the backend stores.

@@ -1,4 +1,4 @@
-// The detect window controls for a zone rule, split out of web/zone_page_events.js: the
+// The detect window controls for a zone rule, split out of web/zones.js: the
 // Detect From and Detect Until selects, in 15 minute steps, with "Any Time"
 // for no window.
 //

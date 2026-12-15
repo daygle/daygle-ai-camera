@@ -1,9 +1,9 @@
-// The page-level wiring for the Zones page, split out of web/zone_page_events.js: the
+// The page-level wiring for the Zones page, split out of web/zones.js: the
 // two Save buttons, the overlay sync on resize, the Escape, Ctrl/Cmd+S and
 // Ctrl/Cmd+Z shortcuts, and the guard that warns about unsaved changes.
 //
 // This is a classic script with no bundler: it loads last on the page, after
-// web/zone_page_events.js (see web/zones.html), and only registers listeners. It shares
+// every other zone script (see web/zones.html), and only registers listeners. It shares
 // its names through the page globals, exactly as before the split, and adds
 // no new ones.
 //

@@ -1,4 +1,4 @@
-// The detection cards for one zone, split out of web/zone_page_events.js: the
+// The detection cards for one zone, split out of web/zones.js: the
 // object-class cards (size and shape limits included), the Motion card with
 // its trigger presets and "must last" checks, and the Face card.
 //

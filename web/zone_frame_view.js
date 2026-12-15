@@ -1,5 +1,5 @@
 // The camera-frame and overlay view helpers for the Zones page, split out of
-// web/zone_page_events.js: the visible image rectangle inside the frame (letterboxing
+// web/zones.js: the visible image rectangle inside the frame (letterboxing
 // included), the overlay position and size, the area counter beside the zone
 // list, and the selected-row and selected-shape classes.
 //
