@@ -947,7 +947,9 @@ def purge_camera_diagnostics_by_policy() -> int:
         # Not started yet (or a unit test without a database): nothing to purge.
         return 0
     try:
-        retention_days = max(1, int(effective_recording_config().get('retention_days', 14)))
+        retention_days = int(effective_recording_config().get('retention_days', 14))
+        if retention_days <= 0:
+            return 0
         older_than = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
         return _state.database.purge_camera_diagnostics_older_than(older_than)
     except Exception as exc:  # noqa: BLE001 - retention is best-effort and retried on the next tick
@@ -968,7 +970,9 @@ def purge_ai_diagnostics_by_policy() -> int:
         # Not started yet (or a unit test without a database): nothing to purge.
         return 0
     try:
-        retention_days = max(1, int(effective_recording_config().get('retention_days', 14)))
+        retention_days = int(effective_recording_config().get('retention_days', 14))
+        if retention_days <= 0:
+            return 0
         older_than = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
         return _state.database.purge_ai_diagnostics_older_than(older_than)
     except Exception as exc:  # noqa: BLE001 - retention is best-effort and retried on the next tick

@@ -77,7 +77,6 @@ if [[ -n "${REPO_REMOTE}" ]]; then
 fi
 
 rsync -a --delete \
-  --exclude '.git' \
   --exclude '.venv' \
   --exclude '__pycache__' \
   --exclude 'data' \

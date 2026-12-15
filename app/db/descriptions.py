@@ -12,7 +12,8 @@ from app.utils import _normalize_iso_to_utc
 # a declared cascade would never fire). ``porter`` stemming lets "carrying"
 # match "carry" and "cars" match "car".
 _FTS_TABLE = 'event_description_fts'
-_DESCRIPTION_JSON = "json_extract(e.metadata, '$.ai_description.text')"
+_SAFE_METADATA = "CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{}' END"
+_DESCRIPTION_JSON = f"json_extract({_SAFE_METADATA}, '$.ai_description.text')"
 
 # Exact DDL, also allowlisted by app.backup: a restored backup may carry this
 # virtual table and trigger, but no other virtual table or trigger.
@@ -39,6 +40,35 @@ class EventDescriptionsMixin:
             for ddl in EVENT_DESCRIPTION_TRIGGERS.values():
                 db.execute(ddl)
             self._description_fts = True
+            # Backfill descriptions written before the FTS table existed.
+            rows = db.execute(
+                f"""
+                SELECT e.id, e.metadata FROM events e
+                WHERE e.id NOT IN (SELECT rowid FROM {_FTS_TABLE})
+                  AND e.metadata IS NOT NULL AND e.metadata != ''
+                """
+            ).fetchall()
+            indexed_rows: list[tuple[int, str]] = []
+            for row in rows:
+                try:
+                    metadata = json.loads(row['metadata'])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(metadata, dict):
+                    continue
+                description = metadata.get('ai_description')
+                if not isinstance(description, dict):
+                    continue
+                text = str(description.get('text') or '').strip()
+                tags = [str(tag) for tag in description.get('tags') or [] if str(tag).strip()]
+                indexed = ' '.join([text, *tags]).strip()
+                if indexed:
+                    indexed_rows.append((int(row['id']), indexed))
+            if indexed_rows:
+                db.executemany(
+                    f"INSERT INTO {_FTS_TABLE}(rowid, description) VALUES (?, ?)",
+                    indexed_rows,
+                )
         except sqlite3.OperationalError:
             # SQLite built without FTS5: search falls back to LIKE over the
             # description stored in the event metadata.
@@ -53,7 +83,7 @@ class EventDescriptionsMixin:
         indexed = ' '.join([text, *tags]).strip()
         with self.connect() as db:
             cursor = db.execute(
-                "UPDATE events SET metadata = json_patch(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
+                "UPDATE events SET metadata = json_patch(COALESCE(NULLIF(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, ''), '{}'), ?) WHERE id = ?",
                 (json.dumps({'ai_description': record}), int(event_id)),
             )
             if cursor.rowcount == 0:
@@ -102,7 +132,7 @@ class EventDescriptionsMixin:
         """
         clauses = ["e.snapshot_path IS NOT NULL", "e.snapshot_path != ''",
                    f"{_DESCRIPTION_JSON} IS NULL",
-                   "COALESCE(json_extract(e.metadata, '$.source'), '') != 'sound-detection'"]
+                   f"COALESCE(json_extract({_SAFE_METADATA}, '$.source'), '') != 'sound-detection'"]
         params: list[Any] = []
         if since:
             clauses.append("e.created_at >= ?")
@@ -164,7 +194,7 @@ class EventDescriptionsMixin:
                 params.extend(f'%{_like_escape(term.lower())}%' for term in group)
         if camera_ids:
             clauses.append(
-                "json_extract(e.metadata, '$.camera_id') IN (" + ','.join('?' * len(camera_ids)) + ')'
+                f"json_extract({_SAFE_METADATA}, '$.camera_id') IN (" + ','.join('?' * len(camera_ids)) + ')'
             )
             params.extend(camera_ids)
         if since:

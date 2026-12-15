@@ -187,7 +187,7 @@ python scripts/evaluate_detection.py \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --post-pipeline \
-  --camera-config fixtures/front-door-camera.json \
+  --camera-config /path/to/front-door-camera.json \
   --confirm-frames 2 --confirm-window 3 \
   --output reports/front-door-tuned.json
 ```

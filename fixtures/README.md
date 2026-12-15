@@ -67,7 +67,7 @@ python scripts/evaluate_detection.py \
 
 With the post-pipeline decision path and a real model, on your own footage
 (the gates below are realistic for a *real* labelled clip, not for these
-scenes):
+scenes). `--camera-config` expects a JSON camera settings object, not YAML:
 
 ```bash
 python scripts/evaluate_detection.py \
@@ -75,9 +75,9 @@ python scripts/evaluate_detection.py \
   --ground-truth fixtures/driveway.json \
   --model models/yolo11n.onnx \
   --post-pipeline \
-  --camera-config config.yaml \
+  --camera-config /path/to/camera-settings.json \
   --scenarios \
-  --output reports/driveway.json
+  --output /path/to/driveway-report.json
 ```
 
 ## Adding a scene

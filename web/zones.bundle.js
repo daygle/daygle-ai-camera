@@ -1017,6 +1017,7 @@ function updateDraggedZone(event) {
     if (!wire) return;
     wire[zoneDrag.end] = normalizePoint(point);
   }
+  zoneDrag.moved = true;
   normalizeZone(zone);
   renderZones();
   markZoneUnsaved();
@@ -1165,9 +1166,10 @@ function bindZoneDrawing() {
         pointIndex: pointHandle ? Number(pointHandle.dataset.pointIndex) : null,
         startPoint: pointFromEvent(event),
         startPoints: zone.points.map((zonePoint) => ({ ...zonePoint })),
+        moved: false,
       };
       liveEls.zoneOverlay.setPointerCapture(event.pointerId);
-      renderZones();
+      updateSelectionStyles();
     }
   });
   liveEls.zoneOverlay.addEventListener('pointermove', (event) => {
@@ -1181,9 +1183,10 @@ function bindZoneDrawing() {
   });
   liveEls.zoneOverlay.addEventListener('pointerup', (event) => {
     if (zoneDrag) {
-      updateDraggedZone(event);
+      const moved = zoneDrag.moved;
+      if (moved) updateDraggedZone(event);
       zoneDrag = null;
-      renderZones();
+      if (moved) renderZones(); else updateSelectionStyles();
     }
   });
   liveEls.zoneOverlay.addEventListener('pointercancel', () => {
@@ -1666,7 +1669,7 @@ function bindObjectRuleControls() {
         // Keep the derived flag consistent before the next renderZones().
         zones[zoneIndex].monitor_motion = false;
       }
-      zones[zoneIndex].object_labels = zones[zoneIndex].object_rules.filter((r) => r.label !== 'motion').map((r) => r.label);
+      zones[zoneIndex].object_labels = zones[zoneIndex].object_rules.filter((r) => r.label !== 'motion' && r.label !== 'face').map((r) => r.label);
       renderZones();
       markZoneUnsaved();
     });
@@ -1690,7 +1693,7 @@ function bindMotionControls() {
       // Keep the derived flag in sync immediately; normalizeZone() also
       // derives it from the enabled motion rule on every render/save.
       zone.monitor_motion = cb.checked;
-      zone.object_labels = zone.object_rules.filter((r) => r.label !== 'motion').map((r) => r.label);
+      zone.object_labels = zone.object_rules.filter((r) => r.label !== 'motion' && r.label !== 'face').map((r) => r.label);
       // Re-render so the sensitivity/gate body appears or collapses with the toggle.
       renderObjectDetectionRules();
       markZoneUnsaved();
@@ -2803,7 +2806,7 @@ function bindRuleFields() {
         const { zoneIndex, rule } = parseZoneRuleKey(cb.dataset[datasetKey]);
         if (!rule) return;
         rule[ruleKey] = cb.checked;
-        cameraDetection().zones[zoneIndex].object_labels = normalizeObjectRules(cameraDetection().zones[zoneIndex]).filter((item) => item.label !== 'motion').map((item) => item.label);
+        cameraDetection().zones[zoneIndex].object_labels = normalizeObjectRules(cameraDetection().zones[zoneIndex]).filter((item) => item.label !== 'motion' && item.label !== 'face').map((item) => item.label);
         // Re-render so the row's On/Off pill and enabled styling update live.
         renderObjectDetectionRules();
         markZoneUnsaved();
@@ -2828,7 +2831,7 @@ function bindRuleFields() {
       const value = clamp(Number(inp.value) || MIN_CONF, MIN_CONF, 1);
       rule.min_confidence = value;
       inp.value = value;
-      cameraDetection().zones[zoneIndex].object_labels = normalizeObjectRules(cameraDetection().zones[zoneIndex]).filter((item) => item.label !== 'motion').map((item) => item.label);
+      cameraDetection().zones[zoneIndex].object_labels = normalizeObjectRules(cameraDetection().zones[zoneIndex]).filter((item) => item.label !== 'motion' && item.label !== 'face').map((item) => item.label);
       markZoneUnsaved();
     });
   });
@@ -2856,7 +2859,7 @@ function bindRuleFields() {
         if (!rule) return;
         rule[ruleKey] = transform(inp.value);
         Object.assign(rule, objectBoxLimits(rule));
-        cameraDetection().zones[zoneIndex].object_labels = normalizeObjectRules(cameraDetection().zones[zoneIndex]).filter((item) => item.label !== 'motion').map((item) => item.label);
+        cameraDetection().zones[zoneIndex].object_labels = normalizeObjectRules(cameraDetection().zones[zoneIndex]).filter((item) => item.label !== 'motion' && item.label !== 'face').map((item) => item.label);
         // Show the clamped value and refresh the toggle's limit count in place
         // (a full re-render would steal focus while tabbing between fields).
         const shown = rule[ruleKey];

@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.request_helpers import admin_json_object
+from app.request_helpers import admin_json_object, write_audit_log
 from app.auth import utc_now
 from app.auth_gates import require_admin
 from app.camera_health import effective_camera_offline_alert_settings
@@ -33,12 +33,20 @@ def update_camera_offline_alert_settings(request: Request, db=Depends(get_databa
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail='Invalid settings payload')
     validated = {'enabled': normalize_bool_setting(payload.get('enabled', False), False)}
+    raw_delay = payload.get('offline_delay_minutes', 1)
     try:
-        validated['offline_delay_minutes'] = max(1, int(payload.get('offline_delay_minutes', 1)))
-    except (TypeError, ValueError):
-        validated['offline_delay_minutes'] = 1
+        if isinstance(raw_delay, bool) or (isinstance(raw_delay, float) and not raw_delay.is_integer()):
+            raise ValueError
+        delay = int(raw_delay)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail='offline_delay_minutes must be an integer between 1 and 60.') from exc
+    if not 1 <= delay <= 60:
+        raise HTTPException(status_code=400, detail='offline_delay_minutes must be an integer between 1 and 60.')
+    validated['offline_delay_minutes'] = delay
     # Email addresses and ``user:<id>`` references (resolved at send time).
     validated['recipients'] = normalize_email_recipients(payload.get('recipients') or [])
     # Users whose own ntfy topic gets the offline/online pushes.
     validated['push_recipients'] = normalize_push_recipients(payload.get('push_recipients') or [])
-    return db.set_setting('camera_offline_alert', validated, utc_now())
+    result = db.set_setting('camera_offline_alert', validated, utc_now())
+    write_audit_log(request, db, 'update', 'settings.camera_offline')
+    return result

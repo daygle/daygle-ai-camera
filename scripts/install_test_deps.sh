@@ -9,7 +9,7 @@
 # importing app.main does import cv2 and numpy at module scope, so the light
 # native pair stays.
 #
-# The coverage gate in pytest.ini (60% of the whole app) cannot be met by one
+# The coverage gate in pytest.ini (86% of the whole app) cannot be met by one
 # suite, so targeted runs pass --no-cov.
 #
 # Usage:
@@ -43,5 +43,5 @@ else
 fi
 
 echo
-echo "Targeted suites (coverage gate off, as pytest.ini's 60% is app-wide):"
+echo "Targeted suites (coverage gate off, as pytest.ini's 86% floor is app-wide):"
 echo "  $VENV_PY -m pytest tests/test_middleware.py tests/test_web_auth_router_integration.py -q --no-cov"

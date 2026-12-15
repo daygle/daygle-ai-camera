@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.auth_gates import require_admin
 from app.deps import get_database
@@ -34,7 +34,10 @@ def list_camera_log(
     date_from, date_to = validate_log_date_range(date_from, date_to)
     # Resolve the requested calendar days in the viewer's timezone so the window
     # matches what they selected (mirrors /api/recordings/timeline).
-    start, end = local_day_bounds_to_utc(date_from, date_to, tz_offset_minutes)
+    try:
+        start, end = local_day_bounds_to_utc(date_from, date_to, tz_offset_minutes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     created_after = start.isoformat() if start else None
     created_before = end.isoformat() if end else None
     entries = db.list_camera_diagnostics(

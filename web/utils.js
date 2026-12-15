@@ -215,7 +215,10 @@ function renderIncrementally(container, items, renderItem, options = {}) {
   };
 
   if (!list.length) {
-    if (!append) container.innerHTML = '';
+    if (!append) {
+      releaseMediaLifecycle(container);
+      container.innerHTML = '';
+    }
     if (onComplete) onComplete();
     return cancel;
   }
@@ -228,7 +231,10 @@ function renderIncrementally(container, items, renderItem, options = {}) {
   // appended straight into it: rows land exactly where the page put them -
   // the existing <tbody> for the table pages, the gallery for snapshots.
   // In append mode the existing rows are the previous page's and are kept.
-  if (!append) container.innerHTML = '';
+  if (!append) {
+    releaseMediaLifecycle(container);
+    container.innerHTML = '';
+  }
 
   let index = 0;
   const paint = (count) => {
@@ -314,9 +320,19 @@ function _daygleMediaVisibilityChanged(entries) {
   }
 }
 
+// Release media elements before their container is replaced so the shared
+// IntersectionObserver never retains detached DOM nodes.
+function releaseMediaLifecycle(root) {
+  if (!_daygleMediaObserver || !root) return;
+  for (const media of root.querySelectorAll('video, img[data-daygle-release], img.lazy-media')) {
+    _daygleMediaObserver.unobserve(media);
+  }
+}
+
 /**
  * Register a subtree's media elements for visibility-driven lifecycle.
- * Safe to call repeatedly on the same root; only the first call observes.
+ * Safe to call repeatedly; repeated calls observe the same media again
+ * without creating another observer.
  */
 // eslint-disable-next-line no-unused-vars -- ESLint: exported for later scripts
 function observeMediaLifecycle(root) {

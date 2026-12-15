@@ -16,6 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.auth import utc_now
 from app.auth_gates import require_admin, require_user
+from app.api.events_router import _scope_event_recordings
+from app.api.recordings_router import _visible_recording
 from app.deps import get_database
 from app.false_positives import (
     SETTINGS_KEY,
@@ -86,6 +88,9 @@ def mark_event_false_positive(event_id: DbRowId, request: Request, db=Depends(ge
                               payload: dict[str, Any] = Depends(user_json_object)):
     """Mark an event (or its snapshot) as a false positive, real, or undecided."""
     user = require_user(request)
+    event = db.get_event(event_id)
+    if event is None or _scope_event_recordings(event, user) is None:
+        raise HTTPException(status_code=404, detail='Event not found')
     value, reason = _decision(payload)
     if not db.set_event_false_positive(event_id, value, by='user', at=utc_now(), reason=reason,
                                        user=user.get('username'), role=user.get('role')):
@@ -100,9 +105,7 @@ def mark_recording_false_positive(recording_id: DbRowId, request: Request, db=De
     """Apply one decision to every event in a recording."""
     user = require_user(request)
     value, reason = _decision(payload)
-    recording = db.get_recording(recording_id)
-    if recording is None:
-        raise HTTPException(status_code=404, detail='Recording not found')
+    _visible_recording(user, db, recording_id)
     changed = db.set_recording_false_positive(recording_id, value, by='user', at=utc_now(), reason=reason,
                                               user=user.get('username'), role=user.get('role'))
     if not changed:

@@ -68,7 +68,10 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
     data = await form_data(request)
     # Double-submit CSRF check, constant-time (see middleware note).
     if not _csrf_double_submit_ok(data, request):
-        return login_page(request, 'Security token expired. Try again.', return_to=data.get('return_to'), auth=auth, auth_enabled=auth_enabled)
+        return await run_in_threadpool(
+            login_page, request, 'Security token expired. Try again.',
+            return_to=data.get('return_to'), auth=auth, auth_enabled=auth_enabled,
+        )
     username = data.get('username', '')
     ip = _request_ip(request)
 
@@ -91,8 +94,8 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
             details={'reason': f'Rate limited - retry after {retry_after}s.'},
         ), logger)
         error_msg = f'Too many login attempts. Please wait {retry_after} seconds before trying again.'
-        response = login_page(
-            request, error_msg, return_to=data.get('return_to'),
+        response = await run_in_threadpool(
+            login_page, request, error_msg, return_to=data.get('return_to'),
             auth=auth, auth_enabled=auth_enabled, status_code=429,
         )
         response.headers['Retry-After'] = retry_after
@@ -122,7 +125,10 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
         safe_error = 'Invalid username or password.'
         if str(exc) == 'Too many failed login attempts. Try again later.':
             safe_error = 'Too many failed login attempts. Try again later.'
-        return login_page(request, safe_error, return_to=data.get('return_to'), auth=auth, auth_enabled=auth_enabled)
+        return await run_in_threadpool(
+            login_page, request, safe_error,
+            return_to=data.get('return_to'), auth=auth, auth_enabled=auth_enabled,
+        )
 
     login_limiter.record_success(ip)
     user_id, user_name = int(_user['id']), str(_user['username'])
@@ -154,19 +160,15 @@ async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(g
     if await run_in_threadpool(auth.users_exist):
         return RedirectResponse('/login', status_code=303)
     # round-5 / M3: per-IP setup brute-force throttle. 10 POSTs per 5
-    # minutes per IP. The first-admin bootstrap is a one-time event; a
-    # legitimate operator on a stable LAN typically issues <3 attempts;
-    # bursting beyond the budget is a brute-force signal. Audit-log the
-    # rate-limit drop so an admin investigating later can see the prior
-    # fault.
+    # minutes per IP. Check before reading the body, but only spend a slot
+    # after the CSRF token validates, so junk requests cannot exhaust the
+    # real operator's bootstrap budget. Audit-log the rate-limit drop so an
+    # admin investigating later can see the prior fault.
     setup_ip = _request_ip(request)
     if setup_ip and setup_limiter.is_rate_limited(setup_ip):
-        try:
+        def _audit_setup_rate_limit() -> None:
             from app.request_helpers import write_audit_log
             from app.database import EventDatabase
-            # EventDatabase opens/commits/closes a fresh connection per call
-            # (see ``EventDatabase.connect``); there is no ``.close()`` on the
-            # instance and none is needed.
             db_for_audit = EventDatabase(str(auth.database_path))
             write_audit_log(
                 request=request,
@@ -176,23 +178,28 @@ async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(g
                 status='failure',
                 details={'ip': setup_ip},
             )
+        try:
+            await run_in_threadpool(_audit_setup_rate_limit)
         except Exception as exc:  # noqa: BLE001 - an audit write must never fail the request
-            # R9 H3: telemetrize the failure so admins can detect a
-            # degraded audit pipeline; keep best-effort so a logger
-            # fault STILL does not crash the request path.
             logger.warning('Setup audit-log write failed (%s): %s', type(exc).__name__, exc)
         raise HTTPException(
             status_code=429,
             detail='Setup rate-limited; try again in a few minutes.',
             headers={'Retry-After': '60'},
         )
-    if setup_ip:
-        setup_limiter.record(setup_ip)
     data = await form_data(request)
     if not _csrf_double_submit_ok(data, request):
-        return setup_page(request, 'Security token expired. Try again.', auth=auth, auth_enabled=auth_enabled)
+        return await run_in_threadpool(
+            setup_page, request, 'Security token expired. Try again.',
+            auth=auth, auth_enabled=auth_enabled,
+        )
+    if setup_ip:
+        setup_limiter.record(setup_ip)
     if data.get('password') != data.get('confirm_password'):
-        return setup_page(request, 'Passwords do not match.', auth=auth, auth_enabled=auth_enabled)
+        return await run_in_threadpool(
+            setup_page, request, 'Passwords do not match.',
+            auth=auth, auth_enabled=auth_enabled,
+        )
     try:
         await run_in_threadpool(
             auth.create_initial_admin,
@@ -203,7 +210,8 @@ async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(g
             email=data.get('email', ''),
         )
     except AuthError:
-        return setup_page(
+        return await run_in_threadpool(
+            setup_page,
             request,
             'Unable to create the administrator account. Check the submitted values.',
             auth=auth,

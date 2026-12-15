@@ -62,7 +62,7 @@ function bindObjectRuleControls() {
         // Keep the derived flag consistent before the next renderZones().
         zones[zoneIndex].monitor_motion = false;
       }
-      zones[zoneIndex].object_labels = zones[zoneIndex].object_rules.filter((r) => r.label !== 'motion').map((r) => r.label);
+      zones[zoneIndex].object_labels = zones[zoneIndex].object_rules.filter((r) => r.label !== 'motion' && r.label !== 'face').map((r) => r.label);
       renderZones();
       markZoneUnsaved();
     });
@@ -86,7 +86,7 @@ function bindMotionControls() {
       // Keep the derived flag in sync immediately; normalizeZone() also
       // derives it from the enabled motion rule on every render/save.
       zone.monitor_motion = cb.checked;
-      zone.object_labels = zone.object_rules.filter((r) => r.label !== 'motion').map((r) => r.label);
+      zone.object_labels = zone.object_rules.filter((r) => r.label !== 'motion' && r.label !== 'face').map((r) => r.label);
       // Re-render so the sensitivity/gate body appears or collapses with the toggle.
       renderObjectDetectionRules();
       markZoneUnsaved();

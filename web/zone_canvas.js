@@ -59,6 +59,7 @@ function updateDraggedZone(event) {
     if (!wire) return;
     wire[zoneDrag.end] = normalizePoint(point);
   }
+  zoneDrag.moved = true;
   normalizeZone(zone);
   renderZones();
   markZoneUnsaved();
@@ -207,9 +208,10 @@ function bindZoneDrawing() {
         pointIndex: pointHandle ? Number(pointHandle.dataset.pointIndex) : null,
         startPoint: pointFromEvent(event),
         startPoints: zone.points.map((zonePoint) => ({ ...zonePoint })),
+        moved: false,
       };
       liveEls.zoneOverlay.setPointerCapture(event.pointerId);
-      renderZones();
+      updateSelectionStyles();
     }
   });
   liveEls.zoneOverlay.addEventListener('pointermove', (event) => {
@@ -223,9 +225,10 @@ function bindZoneDrawing() {
   });
   liveEls.zoneOverlay.addEventListener('pointerup', (event) => {
     if (zoneDrag) {
-      updateDraggedZone(event);
+      const moved = zoneDrag.moved;
+      if (moved) updateDraggedZone(event);
       zoneDrag = null;
-      renderZones();
+      if (moved) renderZones(); else updateSelectionStyles();
     }
   });
   liveEls.zoneOverlay.addEventListener('pointercancel', () => {

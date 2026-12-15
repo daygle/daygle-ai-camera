@@ -246,7 +246,10 @@ class _YamnetBackend:
         p = _YamnetBackend._METADATA_PATH
         if p.exists():
             try:
-                return json.loads(p.read_text(encoding='utf-8'))
+                value = json.loads(p.read_text(encoding='utf-8'))
+                if isinstance(value, dict):
+                    return value
+                logger.warning('Ignoring invalid YAMNet metadata %s: expected a JSON object', p)
             except (OSError, ValueError) as exc:
                 logger.warning('Ignoring unreadable YAMNet metadata %s: %s', p, exc)
         return {}
@@ -330,6 +333,11 @@ class _YamnetBackend:
             had_working_model = self._available is True and self._model is not None
             previous_reason = self._unavailable_reason
             previous_metadata = self._read_metadata()
+            previous_state = {
+                name: getattr(self, name, None)
+                for name in ('_model', '_input_details', '_output_details', '_class_indices',
+                             '_available', '_unavailable_reason', '_dynamic_target_len')
+            }
             asset_rollback_failed = False
             reload_failed_after_commit = False
             assets_committed = False
@@ -471,19 +479,20 @@ class _YamnetBackend:
                             severity='error',
                             details={'step': 'rollback', 'asset': 'assets', 'error': str(restore_exc)},
                         )
-                if had_working_model and not asset_rollback_failed and not reload_failed_after_commit:
+                if reload_failed_after_commit:
+                    # Restore the old in-memory interpreter so memory matches
+                    # the rolled-back assets on disk.
+                    for name, value in previous_state.items():
+                        setattr(self, name, value)
+                if had_working_model:
                     # Reload is a refresh operation, not a destructive reset:
                     # retain the already allocated interpreter when the new
-                    # assets or interpreter cannot be prepared.
-                    self._unavailable_reason = previous_reason
-                    self._available = True
-                    return True
-                if had_working_model and (asset_rollback_failed or reload_failed_after_commit):
-                    # The old in-memory interpreter remains usable, but the
-                    # on-disk asset pair could not be restored consistently.
-                    # Report reload failure so operators repair the assets
-                    # before the next process restart.
-                    self._unavailable_reason = failure_reason
+                    # assets or interpreter cannot be prepared. Report the
+                    # failure so the UI does not claim the update succeeded.
+                    self._unavailable_reason = (
+                        previous_reason if not (asset_rollback_failed or reload_failed_after_commit)
+                        else failure_reason
+                    )
                     self._available = True
                     return False
                 self._unavailable_reason = failure_reason
@@ -821,9 +830,12 @@ class SoundDetector:
 
         new_confidences: dict[str, float] = {}
         for rule in self.rules:
-            if not self._rule_active_now(rule):
-                continue
             class_id = str(rule.get('class') or '')
+            if not class_id:
+                continue
+            if not self._rule_active_now(rule):
+                new_confidences[class_id] = 0.0
+                continue
             confidence = yamnet_scores.get(class_id, 0.0)
             new_confidences[class_id] = confidence
 

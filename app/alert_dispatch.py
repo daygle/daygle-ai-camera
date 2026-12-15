@@ -216,7 +216,7 @@ def _now_hm_in_admin_tz() -> str:
     tz_name, _, _ = _alert_datetime_prefs()  # bare name in this module
     try:
         now_local = datetime.now(UTC).astimezone(ZoneInfo(tz_name))
-    except (ZoneInfoNotFoundError, KeyError):
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
         now_local = datetime.now(UTC)
     return now_local.strftime('%H:%M')
 
@@ -251,7 +251,7 @@ def _format_alert_datetime(iso_str: str) -> str:
     try:
         dt = dt.astimezone(ZoneInfo(tz_name))
         tz_label = dt.strftime('%Z')
-    except (ZoneInfoNotFoundError, KeyError):
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
         dt = dt.astimezone(UTC)
         tz_label = 'UTC'
     date_str = dt.strftime({'us': '%m/%d/%Y', 'au': '%d/%m/%Y'}.get(date_fmt, '%Y-%m-%d'))

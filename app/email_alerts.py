@@ -355,7 +355,9 @@ class EmailAlertService:
         """
         if smtp is None:
             with self._create_smtp_session() as session:
-                self._send_via(session, message)
+                used = self._send_via(session, message)
+            if used is not session:
+                self._discard(used)
             return None
         return self._send_via(smtp, message)
 

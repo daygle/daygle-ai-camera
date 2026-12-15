@@ -392,21 +392,52 @@ class CloudflaredUpdater:
                 cwd=str(BASE_DIR),
             )
             deadline = time.monotonic() + UPDATE_TIMEOUT_SECONDS
-            for line in process.stdout or ():
-                line = line.rstrip()
-                if line:
-                    with self._lock:
-                        self._log.append(line)
-                    logger.info('cloudflared update: %s', line)
-                if time.monotonic() > deadline:
+            timed_out = threading.Event()
+
+            def _kill_on_timeout() -> None:
+                timed_out.set()
+                try:
                     process.kill()
+                except Exception:  # noqa: BLE001 - best-effort kill from a timer thread
+                    pass
+
+            timer = threading.Timer(UPDATE_TIMEOUT_SECONDS, _kill_on_timeout)
+            timer.daemon = True
+            timer.start()
+            try:
+                for line in process.stdout or ():
+                    line = line.rstrip()
+                    if line:
+                        with self._lock:
+                            self._log.append(line)
+                        logger.info('cloudflared update: %s', line)
+                    if timed_out.is_set() or time.monotonic() > deadline:
+                        timed_out.set()
+                        try:
+                            process.kill()
+                        except Exception:  # noqa: BLE001 - the process may have exited already
+                            pass
+                        error = f'The update timed out after {UPDATE_TIMEOUT_SECONDS // 60} minutes.'
+                        break
+                if timed_out.is_set() and error is None:
                     error = f'The update timed out after {UPDATE_TIMEOUT_SECONDS // 60} minutes.'
-                    break
-            returncode = process.wait(timeout=30)
-            if error is None:
-                ok = returncode == 0
-                if not ok:
-                    error = f'The installer exited with status {returncode}; see the output below.'
+                try:
+                    returncode = process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    try:
+                        process.kill()
+                    except Exception:  # noqa: BLE001 - best-effort kill after wait timeout
+                        pass
+                    process.wait()
+                    returncode = None
+                    if error is None:
+                        error = f'The update timed out after {UPDATE_TIMEOUT_SECONDS // 60} minutes.'
+                if error is None and returncode is not None:
+                    ok = returncode == 0
+                    if not ok:
+                        error = f'The installer exited with status {returncode}; see the output below.'
+            finally:
+                timer.cancel()
         except Exception as exc:  # noqa: BLE001 - reported to the page, never raised on the worker thread
             logger.warning('cloudflared update could not run: %s', exc)
             # Nothing from the exception reaches the page; the log has the detail.

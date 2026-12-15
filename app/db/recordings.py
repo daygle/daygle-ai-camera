@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta, UTC
+from pathlib import Path
 from typing import Any
 
 from app.db.batching import batched as _batched
@@ -385,7 +387,7 @@ class RecordingsMixin:
                     OR (
                         r.camera_id IS NULL
                         -- prefer json_extract for metadata camera_id
-                        AND json_extract(e.metadata, '$.camera_id') = ?
+                        AND json_extract(CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{}' END, '$.camera_id') = ?
                     )
                 )
                 AND r.started_at < ?
@@ -479,6 +481,37 @@ class RecordingsMixin:
         """Delete recordings whose files were never written (e.g. service restarted mid-capture)."""
         with self.write_slot(), self.connect() as db:
             rows = db.execute("SELECT * FROM recordings").fetchall()
+            # An unmounted or missing recordings root makes every stored file
+            # look absent. Refuse the mass cleanup instead of deleting rows
+            # (and later their media via the orphan sweep).
+            from app.config_facades import effective_storage_config
+            storage_config = effective_storage_config()
+            data_dir = Path(str(storage_config.get('data_dir') or 'data')).expanduser()
+            raw_root = storage_config.get('recordings_dir') or data_dir / 'recordings'
+            root = Path(str(raw_root)).expanduser()
+            if not root.is_absolute():
+                root = Path.cwd() / root
+            root = root.resolve(strict=False)
+            if not root.is_dir():
+                under_root = False
+                for row in rows:
+                    raw_path = str(row['file_path'] or '').strip()
+                    if not raw_path:
+                        continue
+                    candidate = Path(raw_path).expanduser()
+                    if not candidate.is_absolute():
+                        candidate = Path.cwd() / candidate
+                    try:
+                        candidate.resolve(strict=False).relative_to(root)
+                    except ValueError:
+                        continue
+                    under_root = True
+                    break
+                if under_root:
+                    logging.getLogger('daygle.ai.storage').warning(
+                        'Skipping incomplete-recording cleanup: recordings directory %s is unavailable.', root
+                    )
+                    return []
             incomplete = []
             for row in rows:
                 file_path = row["file_path"]

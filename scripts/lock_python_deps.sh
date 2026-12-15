@@ -62,23 +62,23 @@ else
   ' "${REQUIREMENTS_FILE}" > "${TMP_REQUIREMENTS}"
 fi
 
-# Generate the hash-annotated lock file via pip-compile (vendored under
-# pip-tools). If pip-compile is unavailable, preserve the selected variant
-# constraints as a non-hash fallback; the runtime installer will not pretend
-# that this fallback is hash-verified.
-if command -v pip-compile >/dev/null 2>&1; then
-  echo "Generating ${LOCK_FILE} for ${VARIANT} via pip-compile --generate-hashes ..."
-  pip-compile \
+# Generate the hash-annotated lock file with uv pip compile (the same
+# resolver recorded in the lock header and documented in CONTRIBUTING.md).
+# Fail instead of writing an unhashed fallback: the runtime installer relies
+# on --require-hashes for reproducible CPU installs.
+if command -v uv >/dev/null 2>&1; then
+  echo "Generating ${LOCK_FILE} for ${VARIANT} via uv pip compile --generate-hashes ..."
+  uv pip compile \
     --quiet \
     --generate-hashes \
+    --python-version 3.11 \
+    --python-platform linux \
     --output-file "${TMP_OUTPUT}" \
     "${TMP_REQUIREMENTS}"
 else
-  echo "pip-compile not on PATH; falling back to constraint-only rewrite." >&2
-  echo "  Install with: 'pip install pip-tools' then re-run this script." >&2
-  echo "  Until pip-compile is available, ${LOCK_FILE} will contain the selected" >&2
-  echo "  constraints without hashes and will be installed without --require-hashes." >&2
-  cp "${TMP_REQUIREMENTS}" "${TMP_OUTPUT}"
+  echo "ERROR: uv is required to generate a hash-locked requirements file." >&2
+  echo "  Install it from https://docs.astral.sh/uv/ and re-run this script." >&2
+  exit 1
 fi
 
 mv "${TMP_OUTPUT}" "${LOCK_FILE}"
