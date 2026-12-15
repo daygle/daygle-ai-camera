@@ -11,10 +11,14 @@ running connector (a live process keeps the binary it started with).
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, main as unittest_main
+
+import pytest
 
 from app.cloudflared_updater import (
     ASSET_BY_ARCH,
@@ -45,16 +49,12 @@ INSTALLED_AMD64 = 'cloudflared version 2026.11.1 (built 2026-11-17-15:10 UTC)'
 
 
 class FakeProcess:
-    def __init__(self, lines, returncode: int = 0) -> None:
-        self.stdout = iter(lines)
+    def __init__(self, output, lines, returncode: int = 0) -> None:
+        output.write(('\n'.join(lines) + '\n').encode())
         self._returncode = returncode
-        self.killed = False
 
-    def wait(self, timeout=None):
+    def poll(self):
         return self._returncode
-
-    def kill(self) -> None:
-        self.killed = True
 
 
 class FakeTunnel:
@@ -79,7 +79,7 @@ def make_updater(**overrides):
     options = {
         'which': lambda name: None,
         'run': lambda *a, **k: SimpleNamespace(stdout=INSTALLED_AMD64, stderr=''),
-        'popen': lambda *a, **k: FakeProcess(['Downloading cloudflared...', 'cloudflared installed.']),
+        'popen': lambda _command, *, stdout, **_kwargs: FakeProcess(stdout, ['Downloading cloudflared...', 'cloudflared installed.']),
         'fetch': lambda url: RELEASE_PAYLOAD,
         'is_root': lambda: False,
         'container': lambda: False,
@@ -303,6 +303,8 @@ class UpdateTests(TestCase):
         # No force flag: this only ever installs a release newer than the one
         # running, and the installer itself protects the reverse case.
         self.assertFalse([part for part in command if part.startswith('DAYGLE_CLOUDFLARED_FORCE_UPDATE')])
+        self.assertIn('timeout', command)
+        self.assertIn('--kill-after=5s', command)
         self.assertIn('bash', command)
         self.assertEqual(command[-1], str(INSTALL_SCRIPT))
         self.assertTrue(any('DAYGLE_CLOUDFLARED_PATH=' in part for part in command))
@@ -330,7 +332,7 @@ class UpdateTests(TestCase):
     def test_failed_installer_is_reported_and_leaves_the_tunnel_alone(self):
         tunnel = FakeTunnel(running=True)
         updater, _ = self._checked(
-            popen=lambda *a, **k: FakeProcess(['sha256sum: FAILED'], returncode=1),
+            popen=lambda _command, *, stdout, **_kwargs: FakeProcess(stdout, ['sha256sum: FAILED'], returncode=1),
         )
         updater._tunnel_provider = lambda: tunnel
         updater.start_update()
@@ -347,7 +349,7 @@ class UpdateTests(TestCase):
             updater.start_update()
 
     def test_refuses_a_second_concurrent_update(self):
-        updater, _ = self._checked(popen=lambda *a, **k: FakeProcess([], returncode=0))
+        updater, _ = self._checked()
         with updater._lock:
             updater._update['running'] = True
         with self.assertRaises(RuntimeError):
@@ -391,6 +393,24 @@ class UpdateTests(TestCase):
         self.assertFalse(status['update']['restarted_tunnel'])
         self.assertIn('restart', status['update']['warning'])
 
+
+
+@pytest.mark.skipif(not shutil.which('timeout'), reason='requires GNU timeout')
+def test_update_times_out_with_silent_installer_child(monkeypatch, tmp_path):
+    from app import cloudflared_updater
+
+    script = tmp_path / 'install.sh'
+    script.write_text('sleep 60 & wait\n', encoding='utf-8')
+    monkeypatch.setattr(cloudflared_updater, 'INSTALL_SCRIPT', script)
+    monkeypatch.setattr(cloudflared_updater, 'UPDATE_TIMEOUT_SECONDS', 0.25)
+    updater, _ = make_updater(popen=subprocess.Popen)
+    updater.check()
+    updater.start_update()
+
+    update = wait_for_update(updater)['update']
+    assert update['running'] is False
+    assert update['ok'] is False
+    assert 'timed out' in update['error']
 
 if __name__ == '__main__':
     unittest_main()

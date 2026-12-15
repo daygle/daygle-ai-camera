@@ -187,3 +187,31 @@ def test_database_media_checks_ignore_out_of_tree_recording_paths(monkeypatch, t
 
     assert [row["id"] for row in removed] == [recording_id]
     assert external.read_bytes() == b"must remain"
+
+
+def test_startup_preserves_missing_recording_on_recreated_mount_directory(monkeypatch, tmp_path):
+    from app import state
+    from app.database import EventDatabase
+    from app.storage import Storage
+
+    root = tmp_path / 'recordings'
+    config = {'storage': {'data_dir': str(tmp_path), 'recordings_dir': str(root)}}
+    database = EventDatabase(str(tmp_path / 'events.sqlite3'))
+    monkeypatch.setattr(state, 'config', config)
+    monkeypatch.setattr(state, 'database', database)
+    now = '2026-01-01T00:00:00+00:00'
+
+    def add_recording(name):
+        return database.add_recording(
+            event_id=None, camera_id='cam-1', started_at=now, ended_at=now,
+            duration_seconds=1, file_path=str(root / name), thumbnail_path=None,
+            source='rtsp', created_at=now,
+        )
+
+    missing_id = add_recording('previous.mp4')
+    Storage(config)
+    incomplete_id = add_recording('empty.mp4')
+    (root / 'empty.mp4').touch()
+
+    assert [row['id'] for row in database.cleanup_incomplete_recordings()] == [incomplete_id]
+    assert database.get_recording(missing_id) is not None

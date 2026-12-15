@@ -15,6 +15,7 @@ from app.db.library_filters import (
 )
 from app.db.false_positives import event_false_positive_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
+from app.db.event_metadata import patch_event_metadata
 from app.db.batching import batched as _batched
 from app.utils import _normalize_iso_to_utc, parse_json_object
 
@@ -668,11 +669,7 @@ class EventsMixin:
         alert verification. Returns False when the event no longer exists.
         """
         with self.connect() as db:
-            cursor = db.execute(
-                "UPDATE events SET metadata = json_patch(COALESCE(NULLIF(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, ''), '{}'), ?) WHERE id = ?",
-                (json.dumps(patch), int(event_id)),
-            )
-            return cursor.rowcount > 0
+            return patch_event_metadata(db, event_id, patch)
 
     def stats(self, since: str | None = None) -> dict[str, Any]:
         # Same normalisation as ``search_events`` / ``alerts``: the frontend

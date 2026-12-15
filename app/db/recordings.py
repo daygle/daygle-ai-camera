@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import contextlib
 import json
-import logging
 import sqlite3
+import stat
 from datetime import datetime, timedelta, UTC
-from pathlib import Path
 from typing import Any
 
 from app.db.batching import batched as _batched
@@ -478,48 +477,22 @@ class RecordingsMixin:
         return {str(row["file_path"]) for row in rows}
 
     def cleanup_incomplete_recordings(self) -> list[dict[str, Any]]:
-        """Delete recordings whose files were never written (e.g. service restarted mid-capture)."""
+        """Delete rows whose recordings are known to be incomplete."""
         with self.write_slot(), self.connect() as db:
             rows = db.execute("SELECT * FROM recordings").fetchall()
-            # An unmounted or missing recordings root makes every stored file
-            # look absent. Refuse the mass cleanup instead of deleting rows
-            # (and later their media via the orphan sweep).
-            from app.config_facades import effective_storage_config
-            storage_config = effective_storage_config()
-            data_dir = Path(str(storage_config.get('data_dir') or 'data')).expanduser()
-            raw_root = storage_config.get('recordings_dir') or data_dir / 'recordings'
-            root = Path(str(raw_root)).expanduser()
-            if not root.is_absolute():
-                root = Path.cwd() / root
-            root = root.resolve(strict=False)
-            if not root.is_dir():
-                under_root = False
-                for row in rows:
-                    raw_path = str(row['file_path'] or '').strip()
-                    if not raw_path:
-                        continue
-                    candidate = Path(raw_path).expanduser()
-                    if not candidate.is_absolute():
-                        candidate = Path.cwd() / candidate
-                    try:
-                        candidate.resolve(strict=False).relative_to(root)
-                    except ValueError:
-                        continue
-                    under_root = True
-                    break
-                if under_root:
-                    logging.getLogger('daygle.ai.storage').warning(
-                        'Skipping incomplete-recording cleanup: recordings directory %s is unavailable.', root
-                    )
-                    return []
             incomplete = []
             for row in rows:
-                file_path = row["file_path"]
-                if not file_path:
+                path = safe_storage_path(row['file_path'], roots=('recordings_dir',))
+                if path is None:
                     incomplete.append(dict(row))
                     continue
-                path = safe_storage_path(file_path, roots=('recordings_dir',))
-                if path is None or not (path.exists() and path.is_file() and path.stat().st_size > 0):
+                try:
+                    media = path.stat()
+                except OSError:
+                    # A missing file is indistinguishable from an unmounted
+                    # volume, even after startup recreated its mount directory.
+                    continue
+                if not stat.S_ISREG(media.st_mode) or media.st_size == 0:
                     incomplete.append(dict(row))
             if incomplete:
                 ids = [int(r["id"]) for r in incomplete]

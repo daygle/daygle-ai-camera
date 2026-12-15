@@ -46,6 +46,7 @@ function updateDraggedZone(event) {
   if (!zone) return;
   const dx = point.x - zoneDrag.startPoint.x;
   const dy = point.y - zoneDrag.startPoint.y;
+  if (!zoneDrag.moved && dx === 0 && dy === 0) return;
   if (zoneDrag.mode === 'move') {
     const xs = zoneDrag.startPoints.map((startPoint) => startPoint.x);
     const ys = zoneDrag.startPoints.map((startPoint) => startPoint.y);
@@ -201,6 +202,7 @@ function bindZoneDrawing() {
       event.preventDefault();
       const index = Number((pointHandle || zoneBox).dataset.zoneIndex);
       const zone = cameraDetection().zones[index];
+      const selectionChanged = selectedZoneIndex !== index;
       selectedZoneIndex = index;
       zoneDrag = {
         index,
@@ -208,6 +210,7 @@ function bindZoneDrawing() {
         pointIndex: pointHandle ? Number(pointHandle.dataset.pointIndex) : null,
         startPoint: pointFromEvent(event),
         startPoints: zone.points.map((zonePoint) => ({ ...zonePoint })),
+        selectionChanged,
         moved: false,
       };
       liveEls.zoneOverlay.setPointerCapture(event.pointerId);
@@ -225,10 +228,10 @@ function bindZoneDrawing() {
   });
   liveEls.zoneOverlay.addEventListener('pointerup', (event) => {
     if (zoneDrag) {
-      const moved = zoneDrag.moved;
-      if (moved) updateDraggedZone(event);
+      updateDraggedZone(event);
+      const refreshHandles = zoneDrag.selectionChanged && !zoneDrag.moved;
       zoneDrag = null;
-      if (moved) renderZones(); else updateSelectionStyles();
+      if (refreshHandles) renderZones();
     }
   });
   liveEls.zoneOverlay.addEventListener('pointercancel', () => {

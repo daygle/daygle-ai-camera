@@ -4,7 +4,8 @@ import json
 import sqlite3
 from typing import Any
 
-from app.utils import _normalize_iso_to_utc
+from app.db.event_metadata import patch_event_metadata
+from app.utils import _normalize_iso_to_utc, utc_now
 
 # Full-text index over the AI event descriptions (app.ai_descriptions). The
 # FTS5 rowid IS the event id, so no side table is needed; a trigger removes the
@@ -12,6 +13,7 @@ from app.utils import _normalize_iso_to_utc
 # a declared cascade would never fire). ``porter`` stemming lets "carrying"
 # match "carry" and "cars" match "car".
 _FTS_TABLE = 'event_description_fts'
+_DESCRIPTION_BACKFILL_KEY = '_migration_event_description_fts_v1'
 _SAFE_METADATA = "CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{}' END"
 _DESCRIPTION_JSON = f"json_extract({_SAFE_METADATA}, '$.ai_description.text')"
 
@@ -29,64 +31,73 @@ EVENT_DESCRIPTION_TRIGGERS: dict[str, str] = {
 }
 
 
+def _description_index_text(record: dict[str, Any]) -> str:
+    text = str(record.get('text') or '').strip()
+    # Index tags as well as the caption so they can match search terms.
+    raw_tags = record.get('tags')
+    tags = [str(tag) for tag in raw_tags if str(tag).strip()] if isinstance(raw_tags, list) else []
+    return ' '.join([text, *tags]).strip()
+
+
 class EventDescriptionsMixin:
     """Store and search the AI-written event descriptions."""
 
     _description_fts: bool = False
 
     def ensure_event_description_index(self, db: sqlite3.Connection) -> None:
+        index_exists = db.execute(
+            'SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?', ('table', _FTS_TABLE),
+        ).fetchone() is not None
         try:
             db.execute(EVENT_DESCRIPTION_FTS_DDL)
             for ddl in EVENT_DESCRIPTION_TRIGGERS.values():
                 db.execute(ddl)
-            self._description_fts = True
-            # Backfill descriptions written before the FTS table existed.
-            rows = db.execute(
-                f"""
-                SELECT e.id, e.metadata FROM events e
-                WHERE e.id NOT IN (SELECT rowid FROM {_FTS_TABLE})
-                  AND e.metadata IS NOT NULL AND e.metadata != ''
-                """
-            ).fetchall()
-            indexed_rows: list[tuple[int, str]] = []
-            for row in rows:
-                try:
-                    metadata = json.loads(row['metadata'])
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(metadata, dict):
-                    continue
-                description = metadata.get('ai_description')
-                if not isinstance(description, dict):
-                    continue
-                text = str(description.get('text') or '').strip()
-                tags = [str(tag) for tag in description.get('tags') or [] if str(tag).strip()]
-                indexed = ' '.join([text, *tags]).strip()
-                if indexed:
-                    indexed_rows.append((int(row['id']), indexed))
-            if indexed_rows:
-                db.executemany(
-                    f"INSERT INTO {_FTS_TABLE}(rowid, description) VALUES (?, ?)",
-                    indexed_rows,
-                )
         except sqlite3.OperationalError:
             # SQLite built without FTS5: search falls back to LIKE over the
             # description stored in the event metadata.
             self._description_fts = False
+            return
+        self._description_fts = True
+
+        # The marker and backfill commit together. If the index was dropped
+        # or is absent in a restored database, populate the new one regardless.
+        marker = db.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES (?, 'true', ?) "
+            "ON CONFLICT(key) DO NOTHING",
+            (_DESCRIPTION_BACKFILL_KEY, utc_now()),
+        )
+        if index_exists and marker.rowcount == 0:
+            return
+
+        last_id = 0
+        while batch := db.execute(
+            f"""SELECT e.id, e.metadata FROM events e
+                WHERE e.id > ? AND NOT EXISTS (SELECT 1 FROM {_FTS_TABLE} WHERE rowid = e.id)
+                  AND CASE WHEN json_valid(e.metadata) THEN json_type(e.metadata, '$.ai_description') = 'object'
+                           ELSE e.metadata IS NOT NULL AND e.metadata != '' END
+                ORDER BY e.id LIMIT 400""",
+            (last_id,),
+        ).fetchall():
+            last_id = batch[-1]['id']
+            indexed_rows = []
+            for row in batch:
+                try:
+                    metadata = json.loads(row['metadata'])
+                except (TypeError, ValueError, RecursionError):
+                    continue
+                description = metadata.get('ai_description') if isinstance(metadata, dict) else None
+                if not isinstance(description, dict):
+                    continue
+                indexed = _description_index_text(description)
+                if indexed:
+                    indexed_rows.append((row['id'], indexed))
+            db.executemany(f"INSERT INTO {_FTS_TABLE}(rowid, description) VALUES (?, ?)", indexed_rows)
 
     def set_event_description(self, event_id: int, record: dict[str, Any]) -> bool:
         """Store the description record in the event metadata and index its text."""
-        text = str(record.get('text') or '').strip()
-        # Tags are indexed with the sentence so "ladder" finds an event whose
-        # caption only said "tools" but whose tags named the ladder.
-        tags = [str(tag) for tag in record.get('tags') or [] if str(tag).strip()]
-        indexed = ' '.join([text, *tags]).strip()
+        indexed = _description_index_text(record)
         with self.connect() as db:
-            cursor = db.execute(
-                "UPDATE events SET metadata = json_patch(COALESCE(NULLIF(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, ''), '{}'), ?) WHERE id = ?",
-                (json.dumps({'ai_description': record}), int(event_id)),
-            )
-            if cursor.rowcount == 0:
+            if not patch_event_metadata(db, event_id, {'ai_description': record}):
                 return False
             if self._description_fts:
                 db.execute(f"DELETE FROM {_FTS_TABLE} WHERE rowid = ?", (int(event_id),))
