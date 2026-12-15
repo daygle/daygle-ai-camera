@@ -8,7 +8,10 @@ then ran detection on the CPU.
 from __future__ import annotations
 
 import importlib
+import os
+import shlex
 import subprocess
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -24,13 +27,62 @@ def test_update_script_gets_a_long_timeout(monkeypatch):
         raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
 
     monkeypatch.setattr(router, 'require_admin', lambda _request: None)
-    monkeypatch.setattr(router.subprocess, 'run', fake_run)
+    monkeypatch.setattr(router, '_run_update_script', fake_run)
     monkeypatch.setattr(state, '_update_in_progress', False)
     with pytest.raises(HTTPException) as exc:
         router.apply_update(object(), logger=router.logger)
     assert calls[0]['timeout'] == router.UPDATE_TIMEOUT_SECONDS >= 1800
     assert exc.value.status_code == 504 and '30 minutes' in exc.value.detail
     assert state._update_in_progress is False
+
+
+def _pid_is_running(pid: int) -> bool:
+    """Return False for missing or zombie processes."""
+    try:
+        fields = open(f'/proc/{pid}/stat', encoding='utf-8').read().split()
+    except FileNotFoundError:
+        return False
+    return len(fields) > 2 and fields[2] != 'Z'
+
+
+def test_update_timeout_kills_full_child_process_tree(monkeypatch, tmp_path):
+    """A timeout must stop update.sh and the child processes it started."""
+    if os.name != 'posix' or not os.path.isdir('/proc'):
+        pytest.skip('process-group timeout test requires POSIX /proc')
+    router = importlib.import_module('app.api.update_router')
+    state = importlib.import_module('app.state')
+    scripts = tmp_path / 'scripts'
+    scripts.mkdir()
+    parent_pid_file = tmp_path / 'parent.pid'
+    child_pid_file = tmp_path / 'child.pid'
+    (scripts / 'update.sh').write_text(
+        '#!/usr/bin/env bash\n'
+        f'echo "$$" > {shlex.quote(str(parent_pid_file))}\n'
+        'sleep 60 &\n'
+        f'echo "$!" > {shlex.quote(str(child_pid_file))}\n'
+        'wait\n',
+        encoding='utf-8',
+    )
+
+    monkeypatch.setattr(router, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(router, 'UPDATE_TIMEOUT_SECONDS', 1)
+    monkeypatch.setattr(router, 'require_admin', lambda _request: None)
+    monkeypatch.setattr(state, '_update_in_progress', False)
+
+    with pytest.raises(HTTPException) as exc:
+        router.apply_update(object(), logger=router.logger)
+
+    assert exc.value.status_code == 504
+    assert state._update_in_progress is False
+    parent_pid = int(parent_pid_file.read_text(encoding='utf-8').strip())
+    child_pid = int(child_pid_file.read_text(encoding='utf-8').strip())
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and (
+        _pid_is_running(parent_pid) or _pid_is_running(child_pid)
+    ):
+        time.sleep(0.05)
+    assert not _pid_is_running(parent_pid)
+    assert not _pid_is_running(child_pid)
 
 
 def test_systemctl_probe_os_error_does_not_leave_update_locked(monkeypatch, tmp_path):
