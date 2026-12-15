@@ -12,8 +12,9 @@
 //
 //   npm run build:zones
 //
-// ZONE_SCRIPTS is the single list of the zone scripts in load order. The
-// ordering tests in tests/test_zone_canvas_selectors.test.js read it from here.
+// ZONE_SCRIPTS is the single list of the zone scripts in load order.
+// tests/test_page_script_load_order.test.js reads it from here to check that
+// no script uses a name, while it loads, that a later script declares.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
