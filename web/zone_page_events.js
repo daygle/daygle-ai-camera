@@ -2,8 +2,8 @@
 // two Save buttons, the overlay sync on resize, the Escape, Ctrl/Cmd+S and
 // Ctrl/Cmd+Z shortcuts, and the guard that warns about unsaved changes.
 //
-// This is a classic script with no bundler: it loads last on the page, after
-// every other zone script (see web/zones.html), and only registers listeners. It shares
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads last on the page, after
+// every other zone script (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs), and only registers listeners. It shares
 // its names through the page globals, exactly as before the split, and adds
 // no new ones.
 //

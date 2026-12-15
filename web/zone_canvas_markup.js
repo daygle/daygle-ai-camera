@@ -3,9 +3,9 @@
 // and label, its corner and mid-edge handles, its ignore-area boxes, and the
 // tripwire line with its direction arrow and endpoint handles.
 //
-// This is a classic script with no bundler: it loads after
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after
 // web/zone_rule_shapes.js and web/zone_canvas.js, and before web/zone_page_events.js
-// (see web/zones.html). It shares its names through the page globals, exactly
+// (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs). It shares its names through the page globals, exactly
 // as before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.
 //

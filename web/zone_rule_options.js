@@ -2,8 +2,8 @@
 // umbrella group labels from the Objects page, and the Add Object list of
 // object classes and groups.
 //
-// This is a classic script with no bundler: it loads after web/live.js and
-// before web/zone_rules_panel.js (see web/zones.html). The
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after web/live.js and
+// before web/zone_rules_panel.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs). The
 // rule cards call it at render time, so their load order does not matter.
 // It shares its names through the page globals, exactly as before the
 // split. Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.

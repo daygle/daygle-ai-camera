@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "test": "node --test --test-reporter=spec \"tests/*.test.js\"",
+    "build:zones": "node scripts/build_zones_bundle.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",
+    "espree": "^11.2.0",
     "globals": "^17.15.0"
   },
   "engines": {

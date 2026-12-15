@@ -2,9 +2,9 @@
 // per-group colours from the Objects settings, the fallback to the shared
 // overlay palette, and the first paint once both colour tables are in.
 //
-// This is a classic script with no bundler: it loads after web/overlay.js and
-// web/live.js, and before web/zone_rules_panel.js (see
-// web/zones.html). It shares its names through the page globals, exactly as
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after web/overlay.js and
+// web/live.js, and before web/zone_rules_panel.js (see ZONE_SCRIPTS in
+// scripts/build_zones_bundle.mjs). It shares its names through the page globals, exactly as
 // before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.
 //

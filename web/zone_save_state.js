@@ -2,9 +2,9 @@
 // the dirty flag, the unsaved banner, the per-area Save reveal, and the
 // busy state that disables every Save control while a save is in flight.
 //
-// This is a classic script with no bundler: it loads after
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after
 // web/zone_rule_field_bindings.js and before web/zone_list.js and
-// web/zone_page_events.js (see web/zones.html). It shares its names through the page
+// web/zone_page_events.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs). It shares its names through the page
 // globals, exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js.
 //

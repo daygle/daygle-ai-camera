@@ -3,8 +3,8 @@
 // and activity spike), their alert schedules, and the shared On/Off pill used
 // by every detection table.
 //
-// This is a classic script with no bundler: it loads after web/utils.js and
-// before web/zone_page_events.js (see web/zones.html) and shares its names through the
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after web/utils.js and
+// before web/zone_page_events.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs) and shares its names through the
 // page globals, exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js. The pure geometry/normalisation
 // helpers stay in web/utils.js; these functions locate and materialise the

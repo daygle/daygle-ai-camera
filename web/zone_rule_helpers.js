@@ -3,9 +3,9 @@
 // and face rule lookup and defaults, the optional object size/shape limits
 // and normalizeObjectRules.
 //
-// This is a classic script with no bundler: it loads after
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after
 // web/zone_rule_cards.js and before the card renderers and web/zone_page_events.js
-// (see web/zones.html). It shares its names through the page globals,
+// (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs). It shares its names through the page globals,
 // exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js.
 //

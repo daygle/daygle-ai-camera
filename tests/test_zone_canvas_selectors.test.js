@@ -10,18 +10,28 @@
 //      named for it still builds that hook
 //   2. zones.html loads the canvas script after live.js (it reads liveEls at
 //      load time) and before the page wiring
+//
+// zones.html loads the zone scripts as one file, web/zones.bundle.js, built
+// from ZONE_SCRIPTS in that order (scripts/build_zones_bundle.mjs). The order
+// checks below read the effective load order: the page with the bundle tag
+// expanded into one tag per zone script, in bundle order.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUNDLE_NAME, ZONE_SCRIPTS } from '../scripts/build_zones_bundle.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(path.resolve(here, '../web', name), 'utf8').replace(/\r\n/g, '\n');
 
 const canvas = read('zone_canvas.js');
 const markup = read('zone_canvas_markup.js');
-const html = read('zones.html');
+const bundleTag = `<script src="/static/${BUNDLE_NAME}"></script>`;
+const html = read('zones.html').replace(
+  bundleTag,
+  ZONE_SCRIPTS.map((name) => `<script src="/static/${name}"></script>`).join('\n'),
+);
 
 // Drag hook -> the script that must render it. zone_canvas_markup.js builds
 // the zone polygon, label and tripwire overlay handles; zone_canvas.js builds
