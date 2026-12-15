@@ -300,8 +300,8 @@ async def _buffer_body(response) -> bytes:
 # ``ReferenceError: renderIncrementally is not defined`` on /events: events.js
 # had been redeployed while the browser still held the previous utils.js.
 #
-# The origin already answers /static/* with ``no-cache, must-revalidate``
-# (asserted by tests/test_middleware.py), but the header is only a request to
+# The origin answers an unversioned /static/* request with ``no-cache,
+# must-revalidate`` (asserted by tests/test_middleware.py), but the header is only a request to
 # revalidate -- it cannot help once a proxy in front of us has decided to
 # rewrite it (a Cloudflare Browser Cache TTL currently turns it into
 # ``max-age=1800``). Versioning the URL sidesteps every layer: the rewrite below
@@ -369,6 +369,26 @@ def _version_static_refs(web_dir: Path | None, html: str) -> str:
     return _STATIC_REF_RE.sub(_replace, html)
 
 
+# A URL whose ``?v=`` is the file's current content hash names exactly one
+# version of that file, so the browser may keep it for a year without asking:
+# a change to the file changes the hash the HTML links to, which is a new URL.
+# Every other request (no ``?v=``, a hand-pinned ``?v=``, an outdated hash, an
+# error) keeps the revalidate-every-load policy below, so a URL that could
+# point at changed content is never served as immutable.
+_IMMUTABLE_STATIC_CACHE_CONTROL = 'private, max-age=31536000, immutable'
+_REVALIDATE_STATIC_CACHE_CONTROL = 'no-cache, must-revalidate'
+
+
+def _static_cache_control(request: Request, path: str, status_code: int) -> str:
+    """Cache-Control for a ``/static/*`` response."""
+    requested = request.query_params.get('v')
+    if requested and status_code in (200, 304):
+        asset = path[len('/static/'):]
+        if requested == _static_asset_version(_web_dir_or_none(request), asset):
+            return _IMMUTABLE_STATIC_CACHE_CONTROL
+    return _REVALIDATE_STATIC_CACHE_CONTROL
+
+
 async def _versioned_html_body(request: Request, body: bytes, *, inject_nav: bool) -> bytes:
     """Version static refs in an HTML body and (optionally) add ``nav.js``.
 
@@ -433,10 +453,14 @@ async def app_navigation_middleware(request: Request, call_next):
         # stopped at 10am local for UTC+10 operators) until the tab was
         # hard-refreshed. The ETag / Last-Modified validators Starlette emits
         # make the revalidation cheap (304) when the file is unchanged.
+        # The one exception is a URL carrying the file's current content hash
+        # (the ``?v=`` the HTML rewrite adds): that URL can never point at
+        # other content, so it is cached as immutable and costs no request at
+        # all (see ``_static_cache_control``).
         # Direct assignment (not setdefault) deliberately overrides any
         # Cache-Control StaticFiles/FileResponse might emit.
         if path.startswith('/static/'):
-            response.headers['Cache-Control'] = 'no-cache, must-revalidate'
+            response.headers['Cache-Control'] = _static_cache_control(request, path, response.status_code)
         # Public HTML pages (login, setup) should also not be cached, so a
         # stale copy isn't shown after the auth state changes. They still get
         # versioned asset URLs -- a stale stylesheet is only cosmetic, but the

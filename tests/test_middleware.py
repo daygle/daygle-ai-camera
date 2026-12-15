@@ -189,6 +189,50 @@ def test_static_assets_must_revalidate_every_load(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
+def test_static_assets_at_their_current_hash_are_immutable(tmp_path, monkeypatch):
+    """A ``/static`` URL carrying the file's current content hash is cached for
+    a year without revalidation; any other ``?v=`` still revalidates.
+
+    The HTML rewrite links every asset as ``?v=<content hash>``, so that URL
+    names one version of the file: a change to the file changes the URL the
+    page links to. Caching it as immutable removes the per-file 304 round trip
+    on every page load. A stale or hand-pinned version is not the current
+    content, so it keeps ``no-cache`` and the browser cannot run an old
+    script under it.
+    """
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    server, thread, base_url = _server(app)
+    try:
+        client = LocalClient(base_url)
+        _setup_admin(client)
+        _login(client)
+        _status, _headers, body = client.request("/zones")
+        ref = next(ref for ref in STATIC_REF_RE.findall(body) if ref.startswith("/static/utils.js?v="))
+
+        status, headers, _body = client.request(ref)
+        assert status == 200
+        cache_control = LocalClient.header(headers, "Cache-Control") or ""
+        assert "immutable" in cache_control and "max-age=31536000" in cache_control, (
+            f"{ref} is the current hash and should be immutable; got {cache_control!r}"
+        )
+        assert "private" in cache_control, f"{ref} should not be stored by shared caches; got {cache_control!r}"
+
+        for stale in ("/static/utils.js?v=000000000000", "/static/utils.js?v=recordings-motion-fallback-1"):
+            status, headers, _body = client.request(stale)
+            assert status == 200
+            cache_control = LocalClient.header(headers, "Cache-Control") or ""
+            assert cache_control == "no-cache, must-revalidate", (
+                f"{stale} is not the current hash and must revalidate; got {cache_control!r}"
+            )
+
+        status, headers, _body = client.request("/static/no-such-file.js?v=000000000000")
+        assert status == 404
+        assert (LocalClient.header(headers, "Cache-Control") or "") == "no-cache, must-revalidate"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 # ---------------------------------------------------------------------------
 # 2. No users exist yet (admin setup not done) -- redirect to /setup.
 # ---------------------------------------------------------------------------
