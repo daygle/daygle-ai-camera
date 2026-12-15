@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -58,34 +59,28 @@ def _terminate_process_group(process: subprocess.Popen[str]) -> None:
 
 def _run_update_script(command: list[str], *, cwd: str, timeout: float) -> subprocess.CompletedProcess[str]:
     """Run the update script in a new process group and kill the whole group on timeout."""
-    if os.name == 'posix':
+    # A child can keep inherited output handles open after the update shell
+    # exits. Regular files let us wait for the shell without waiting for EOF.
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
+            command, cwd=cwd, stdout=stdout, stderr=stderr,
+            start_new_session=os.name == 'posix',
         )
-    else:
-        process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _terminate_process_group(process)
         try:
-            process.communicate(timeout=5)
+            returncode = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate()
-        raise
-    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            _terminate_process_group(process)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                logger.warning('Update process did not exit after termination.')
+            raise
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(
+            command, returncode, stdout.read().decode('utf-8', errors='replace'),
+            stderr.read().decode('utf-8', errors='replace'),
+        )
 
 
 @router.post('/api/update/check')

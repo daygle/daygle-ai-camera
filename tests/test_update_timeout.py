@@ -109,3 +109,31 @@ def test_systemctl_probe_os_error_does_not_leave_update_locked(monkeypatch, tmp_
     assert result['ok'] is True
     assert result['service_restart_scheduled'] is False
     assert state._update_in_progress is False
+
+
+def test_update_timeout_returns_504_if_reaping_also_times_out(monkeypatch, tmp_path):
+    router = importlib.import_module('app.api.update_router')
+    state = importlib.import_module('app.state')
+    scripts = tmp_path / 'scripts'
+    scripts.mkdir()
+    (scripts / 'update.sh').touch()
+    waits = []
+
+    class PendingUpdate:
+        def wait(self, *, timeout):
+            waits.append(timeout)
+            raise subprocess.TimeoutExpired(['update.sh'], timeout)
+
+    process = PendingUpdate()
+    monkeypatch.setattr(router.subprocess, 'Popen', lambda *_args, **_kwargs: process)
+    monkeypatch.setattr(router, '_terminate_process_group', lambda _process: None)
+    monkeypatch.setattr(router, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(router, 'require_admin', lambda _request: None)
+    monkeypatch.setattr(state, '_update_in_progress', False)
+
+    with pytest.raises(HTTPException) as exc:
+        router.apply_update(object(), logger=router.logger)
+
+    assert exc.value.status_code == 504
+    assert waits == [router.UPDATE_TIMEOUT_SECONDS, 5]
+    assert state._update_in_progress is False
