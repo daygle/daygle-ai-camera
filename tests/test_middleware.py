@@ -673,11 +673,36 @@ def test_served_html_versions_static_asset_urls(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
-def test_hand_pinned_static_versions_are_left_alone(tmp_path, monkeypatch):
-    """``recordings.html`` pins ``?v=recordings-motion-fallback-1`` itself.
+def test_hand_pinned_static_versions_are_left_alone():
+    """A ``/static`` reference that already carries ``?v=`` is left as written.
 
-    The rewrite must neither double-version that reference
-    (``...?v=...?v=...``) nor strip the pin the page author chose.
+    No page pins a version today, so this runs the rewrite on a sample page:
+    it must neither double-version the reference (``...?v=...?v=...``) nor
+    strip the pin, while the unpinned reference beside it is still hashed.
+    """
+    from app.middleware import _version_static_refs
+
+    web_dir = Path(__file__).resolve().parents[1] / "web"
+    html = (
+        '<script src="/static/utils.js?v=hand-pinned-1"></script>'
+        '<script src="/static/nav.js"></script>'
+    )
+    rewritten = _version_static_refs(web_dir, html)
+    assert '<script src="/static/utils.js?v=hand-pinned-1"></script>' in rewritten, (
+        "a hand-pinned ?v= must survive the rewrite"
+    )
+    assert "?v=hand-pinned-1?v=" not in rewritten, "an already-versioned ref must not be versioned a second time"
+    assert re.search(r'<script src="/static/nav\.js\?v=[0-9a-f]{12}"></script>', rewritten), (
+        "the unpinned ref beside it must still be content-versioned"
+    )
+
+
+def test_recordings_page_versions_utils_like_every_other_page(tmp_path, monkeypatch):
+    """``/recordings`` links the same content-hashed ``utils.js`` URL as ``/``.
+
+    It used to pin ``utils.js?v=recordings-motion-fallback-1``, which kept its
+    copy out of the immutable cache and apart from the one every other page
+    shares, so the Recordings page downloaded utils.js a second time.
     """
     app, _database_path = _load_app(tmp_path, monkeypatch)
     server, thread, base_url = _server(app)
@@ -685,16 +710,17 @@ def test_hand_pinned_static_versions_are_left_alone(tmp_path, monkeypatch):
         client = LocalClient(base_url)
         _setup_admin(client)
         _login(client)
-        status, headers, body = client.request("/recordings")
+        status, _headers, recordings = client.request("/recordings")
         assert status == 200, f"GET /recordings expected 200, got {status}"
-        assert isinstance(body, str)
-        assert "/static/utils.js?v=recordings-motion-fallback-1" in body, (
-            "the hand-pinned ?v= on recordings.html must survive the rewrite"
-        )
-        assert "?v=recordings-motion-fallback-1?v=" not in body, (
-            "an already-versioned ref must not be versioned a second time"
-        )
-        _assert_all_refs_versioned(body, "GET /recordings")
+        _status, _headers, dashboard = client.request("/")
+        utils_refs = {
+            name: [ref for ref in STATIC_REF_RE.findall(body) if ref.startswith("/static/utils.js")]
+            for name, body in (("/recordings", recordings), ("/", dashboard))
+        }
+        assert len(utils_refs["/recordings"]) == 1, utils_refs
+        assert utils_refs["/recordings"] == utils_refs["/"], utils_refs
+        assert re.search(r"\?v=[0-9a-f]{12}$", utils_refs["/recordings"][0]), utils_refs
+        _assert_all_refs_versioned(recordings, "GET /recordings")
     finally:
         server.should_exit = True
         thread.join(timeout=5)

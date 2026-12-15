@@ -311,10 +311,11 @@ async def _buffer_body(response) -> bytes:
 # the old URL can never be reused for the new page. HTML itself is never cached
 # (``no-store``), so the version in it is always current.
 #
-# References that already carry a query string (recordings.html pins
-# ``utils.js?v=recordings-motion-fallback-1``) are left untouched -- the asset
-# group stops at ``?``, so the rewrite is idempotent. A pinned script is NOT
-# re-versioned when it changes, so only pin deliberately.
+# References that already carry a query string (a hand-pinned
+# ``utils.js?v=some-name``) are left untouched -- the asset group stops at
+# ``?``, so the rewrite is idempotent. A pinned script is NOT re-versioned when
+# it changes, never gets the immutable caching below, and is cached apart from
+# the hashed URL every other page uses, so do not pin: no page does today.
 _STATIC_REF_RE = re.compile(
     r'(?P<attr>(?:src|href)\s*=\s*)(?P<quote>["\'])/static/(?P<asset>[^"\'\s?]+)(?P=quote)'
 )
