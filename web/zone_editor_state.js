@@ -3,8 +3,8 @@
 // cards. web/zones.js held nothing else, so this file replaces it on
 // web/zones.html and the old script tag is gone.
 //
-// This is a classic script with no bundler: it loads after live.js and before
-// web/zone_canvas.js (see web/zones.html). It only declares the three names and
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after live.js and before
+// web/zone_canvas.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs). It only declares the three names and
 // reads nothing at load time, and the page shares them exactly as before the
 // split. Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //

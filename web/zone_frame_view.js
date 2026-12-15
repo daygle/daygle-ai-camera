@@ -3,9 +3,9 @@
 // included), the overlay position and size, the area counter beside the zone
 // list, and the selected-row and selected-shape classes.
 //
-// This is a classic script with no bundler: it loads after
-// web/zone_geometry.js and before web/zone_list.js (see
-// web/zones.html). It shares its names through the page globals, exactly as
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after
+// web/zone_geometry.js and before web/zone_list.js (see ZONE_SCRIPTS in
+// scripts/build_zones_bundle.mjs). It shares its names through the page globals, exactly as
 // before the split. Those names are listed in WEB_SHARED_GLOBALS in
 // eslint.config.js.
 //

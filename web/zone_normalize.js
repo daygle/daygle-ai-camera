@@ -3,9 +3,9 @@
 // flags, optional tripwire, co-presence, loiter, time and activity rules and
 // its bounds brought to the shape the backend stores.
 //
-// This is a classic script with no bundler: it loads after
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after
 // web/zone_rule_helpers.js and web/zone_geometry.js, and before
-// web/zone_list.js (see web/zones.html). It shares its
+// web/zone_list.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs). It shares its
 // names through the page globals, exactly as before the split. Those names
 // are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //

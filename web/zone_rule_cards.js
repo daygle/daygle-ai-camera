@@ -4,8 +4,8 @@
 // control, the label chips and pickers, the editable body of each card, and
 // the card shell itself.
 //
-// This is a classic script with no bundler: it loads after
-// web/zone_rule_shapes.js and before web/zone_page_events.js (see web/zones.html), and
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after
+// web/zone_rule_shapes.js and before web/zone_page_events.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs), and
 // shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js. The rule
 // shapes (tripwireOf, ensureTripwire, ...) live in web/zone_rule_shapes.js;

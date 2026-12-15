@@ -3,8 +3,8 @@
 // full-frame shortcut - everything that turns a pointer event on the frame
 // overlay into a zone edit.
 //
-// This is a classic script with no bundler: it loads after web/live.js and
-// before web/zone_page_events.js (see web/zones.html), and shares its names through
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after web/live.js and
+// before web/zone_page_events.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs), and shares its names through
 // the page globals, exactly as before the split. Those names are listed in
 // WEB_SHARED_GLOBALS in eslint.config.js.
 //

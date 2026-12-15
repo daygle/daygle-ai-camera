@@ -3,8 +3,8 @@
 // crossing, co-presence, loitering, AI tag alerts, unusual time and the
 // activity spike - plus bindObjectRuleControls, which the renderer calls.
 //
-// This is a classic script with no bundler: it loads after
-// web/zone_detection_cards.js and before web/zone_page_events.js (see web/zones.html).
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after
+// web/zone_detection_cards.js and before web/zone_page_events.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs).
 // It shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //

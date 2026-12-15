@@ -99,6 +99,10 @@ The repository carries two independent suites and CI (`.github/workflows/python-
   then call through `LocalClient`.
 - Frontend tests live in `tests/*.test.js` and run under
   `node --test` against the browser-vanilla `web/` scripts.
+- The Zones page loads its editor as one file, `web/zones.bundle.js`, built
+  from the `web/zone_*.js` sources. Edit the sources, then run
+  `npm run build:zones` and commit the rebuilt bundle;
+  `tests/test_zones_bundle.test.js` fails while it is out of date.
 - Coverage is enforced on every pytest run via `pytest.ini`
   (`--cov-fail-under=60`). **The floor is a floor, not a target** - raise it
   deliberately as coverage grows rather than relying on the headroom.
@@ -179,7 +183,9 @@ is a **derived** artifact - the output of
   `app/middleware.py`, shared state in `app/state.py`).
 - `web/` - vanilla-JS dashboard (no bundler; classic scripts sharing
   `window` globals, loaded in a fixed per-page order; cross-script names are
-  declared in `WEB_SHARED_GLOBALS` in `eslint.config.js`).
+  declared in `WEB_SHARED_GLOBALS` in `eslint.config.js`). The one generated
+  file is `web/zones.bundle.js`, a plain concatenation of the zone scripts
+  (`scripts/build_zones_bundle.mjs`).
 - `scripts/` - installers, updater, dependency lock generator.
 - `docs/` - feature and operations runbooks (`docs/operations.md` covers
   monitoring, including the `/healthz` liveness endpoint).

@@ -384,7 +384,9 @@ const WEB_SHARED_GLOBALS = {
 
 export default [
   {
-    ignores: ['node_modules/', 'coverage/', 'data/', 'models/', '.venv/', '.audit-*/', 'app/'],
+    // web/zones.bundle.js is generated from the web/zone_*.js sources, which
+    // are linted themselves (scripts/build_zones_bundle.mjs).
+    ignores: ['node_modules/', 'coverage/', 'data/', 'models/', '.venv/', '.audit-*/', 'app/', 'web/zones.bundle.js'],
   },
   js.configs.recommended,
   {
@@ -426,7 +428,7 @@ export default [
     },
   },
   {
-    files: ['tests/**/*.js'],
+    files: ['tests/**/*.js', 'scripts/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

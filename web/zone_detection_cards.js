@@ -2,8 +2,8 @@
 // object-class cards (size and shape limits included), the Motion card with
 // its trigger presets and "must last" checks, and the Face card.
 //
-// This is a classic script with no bundler: it loads after live.js and
-// web/zone_rule_cards.js, and before web/zone_page_events.js (see web/zones.html). It
+// This is a classic script, concatenated unchanged into web/zones.bundle.js: it loads after live.js and
+// web/zone_rule_cards.js, and before web/zone_page_events.js (see ZONE_SCRIPTS in scripts/build_zones_bundle.mjs). It
 // shares its names through the page globals, exactly as before the split.
 // Those names are listed in WEB_SHARED_GLOBALS in eslint.config.js.
 //
