@@ -17,6 +17,10 @@
 // may not be on the page yet. Each of those names must be declared at the top
 // level of an earlier script (or the same one), set as `window.NAME = ...`
 // there, or be a browser global.
+//
+// A second check covers the code that runs later: every global any of a
+// page's scripts uses must be declared by some script on that page, so a
+// script dropped from a page fails here even when only click handlers need it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -88,6 +92,7 @@ function analyse(name) {
     return true;
   };
 
+  const allUses = new Set();
   const loadReads = new Set();
   const loadCalls = new Set();
   const functionUses = new Map(); // top-level function -> [{ name, call }]
@@ -96,6 +101,7 @@ function analyse(name) {
     const { name: used } = reference.identifier;
     if (typeofGuarded.has(used)) continue;
     const call = isCall(reference.identifier);
+    allUses.add(used);
     if (runsAtLoad(reference.from)) {
       loadReads.add(used);
       if (call) loadCalls.add(used);
@@ -108,7 +114,7 @@ function analyse(name) {
       functionUses.get(fn).push({ name: used, call });
     }
   }
-  const result = { declared, loadReads, loadCalls, functionUses };
+  const result = { declared, allUses, loadReads, loadCalls, functionUses };
   analysed.set(name, result);
   return result;
 }
@@ -142,6 +148,28 @@ function loadOrderProblems(scripts) {
   return problems;
 }
 
+// live.js runs on the Live and Zones pages and touches the zone editor only
+// behind its isZonesPage check, so on the Live page these names are never
+// reached. The Zones page must still declare each one (checked below).
+const ZONES_PAGE_ONLY = { 'live.js': ['selectedZoneIndex', 'syncZoneOverlayToImage', 'updateZonesStats'] };
+
+// Returns one message for each global a page's scripts use, at any time, that
+// none of them declares. Code that runs later (a click handler) needs its
+// names too: a script missing from the page breaks the editor on first use
+// without failing the load-time check above.
+function undeclaredGlobals(scripts, { pageOnlyAllowed = true } = {}) {
+  const declared = new Set(BROWSER_GLOBALS);
+  for (const name of scripts) for (const declaredName of analyse(name).declared) declared.add(declaredName);
+  const problems = [];
+  for (const name of scripts) {
+    const allowed = pageOnlyAllowed ? ZONES_PAGE_ONLY[name] || [] : [];
+    for (const used of analyse(name).allUses) {
+      if (!declared.has(used) && !allowed.includes(used)) problems.push(`${name} uses ${used}, which no script on the page declares`);
+    }
+  }
+  return problems;
+}
+
 const pages = readdirSync(webDir).filter((file) => file.endsWith('.html')).sort();
 
 test('the pages are found and load scripts', () => {
@@ -155,7 +183,31 @@ for (const page of pages) {
   test(`${page} loads every script after the scripts it needs`, () => {
     assert.deepEqual(loadOrderProblems(scripts), []);
   });
+  test(`${page} declares every global its scripts use`, () => {
+    assert.deepEqual(undeclaredGlobals(scripts), []);
+  });
 }
+
+test('the names live.js uses only on the Zones page are declared there, and still used', () => {
+  assert.deepEqual(undeclaredGlobals(pageScripts('zones.html'), { pageOnlyAllowed: false }), []);
+  const unused = ZONES_PAGE_ONLY['live.js'].filter((used) => !analyse('live.js').allUses.has(used));
+  assert.deepEqual(unused, [], 'drop names live.js no longer uses from ZONES_PAGE_ONLY');
+  const missingOnLive = undeclaredGlobals(pageScripts('live.html'), { pageOnlyAllowed: false }).map((problem) => problem.split(' ')[2].replace(/,$/, ''));
+  assert.deepEqual(missingOnLive.sort(), [...ZONES_PAGE_ONLY['live.js']].sort());
+});
+
+test('a script missing from the page is reported even when only handlers use its names', () => {
+  const zones = pageScripts('zones.html');
+  for (const missing of ['zone_editor_state.js', 'zone_geometry.js', 'zone_list.js', 'zone_canvas_markup.js']) {
+    const without = zones.filter((name) => name !== missing);
+    assert.deepEqual(loadOrderProblems(without).filter((problem) => problem.includes('drawingMode')), [],
+      'the load-time check alone does not see it');
+    assert.ok(undeclaredGlobals(without).length > 0, `dropping ${missing} is reported`);
+  }
+  const withoutState = undeclaredGlobals(zones.filter((name) => name !== 'zone_editor_state.js'));
+  assert.ok(withoutState.some((problem) => problem.startsWith('zone_canvas.js uses drawingMode')), withoutState.join('\n'));
+  assert.ok(withoutState.some((problem) => problem.includes('uses selectedZoneIndex')), withoutState.join('\n'));
+});
 
 // The check must fail for orders that really break, as a browser shows them.
 test('a script loaded before what it reads at load time is reported', () => {
