@@ -188,8 +188,9 @@ export async function loadPage(page, { api = {}, url, settle = true, beforeScrip
     element.textContent = `${script.code}\n//# sourceURL=${script.name}`;
     window.document.body.appendChild(element);
   }
-  window.document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
-  window.dispatchEvent(new window.Event('load'));
+  // jsdom fires DOMContentLoaded and load itself once the scripts above have
+  // run (it finishes parsing asynchronously), so the page's handlers run
+  // once, as in a browser.
 
   const result = {
     window,
