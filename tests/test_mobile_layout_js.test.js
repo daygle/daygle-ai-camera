@@ -10,14 +10,16 @@
 //  2. Unusable columns. Where a table is the page's main content it stacks into
 //     cards on phones, driven by `data-label` on the cells.
 //
-// These are source-level assertions (the repo's convention for page scripts);
-// there is no DOM in the node test runner.
+// The layout rules are page CSS and stay text checks; what the page scripts
+// render (cell labels, columns, the scroll hint, the live box shape) is driven
+// through the real pages.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadPage } from './helpers/page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(path.resolve(here, '../web', name), 'utf8');
@@ -58,6 +60,23 @@ test('the camera-models assignment table is marked up for the card grid', () => 
   assert.match(pages['camera-models'].html, /<div class="audit-table-wrap">/);
 });
 
+// Enough data for each page to render its main table.
+const ZONE = { name: 'Drive', points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], object_rules: [{ label: 'person' }] };
+const CAMERAS = [{ id: 'c1', name: 'Front', enabled: true, stream_url: 'rtsp://front', detection: { zones: [ZONE] } }];
+const PAGE_DATA = {
+  users: { 'GET /api/users': [{ id: 2, username: 'amy', role: 'viewer', is_active: 1, email: 'a@example.com' }] },
+  'camera-models': { 'GET /api/camera-models': { cameras: [{ id: 'c1', name: 'Front' }], models: [] } },
+  alerts: {
+    'GET /api/cameras': { cameras: CAMERAS },
+    'GET /api/sound/classes': { classes: [] },
+    'GET /api/persons': { persons: [] },
+    'GET /api/settings/face-detection-rules': { rules: [] },
+    'GET /api/users': [],
+    'GET /api/settings/ai-verification/status': { configured: true, state: 'ok' },
+  },
+  cameras: { 'GET /api/config': { cameras: CAMERAS }, 'GET /api/cameras/health': { cameras: [] }, 'GET /api/status': {} },
+};
+
 // ── 2. Stacked tables ────────────────────────────────────────────────────────
 
 const stacked = [
@@ -67,11 +86,15 @@ const stacked = [
 ];
 
 for (const { page, table, labels } of stacked) {
-  test(`${page}: every data cell carries the column name for the stacked layout`, () => {
-    const { js } = pages[page];
-    const found = [...js.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
-    for (const label of labels) {
-      assert.ok(found.includes(label), `${page}: no data-label="${label}" (found ${found.join(' | ')})`);
+  test(`${page}: every data cell carries the column name for the stacked layout`, async () => {
+    const loaded = await loadPage(`${page}.html`, { url: `http://camera.test/${page}`, api: PAGE_DATA[page] });
+    try {
+      const found = loaded.$$(`${table} td[data-label]`).map((cell) => cell.dataset.label);
+      for (const label of labels) {
+        assert.ok(found.includes(label), `${page}: no data-label="${label}" (found ${found.join(' | ')})`);
+      }
+    } finally {
+      loaded.close();
     }
   });
 
@@ -154,35 +177,74 @@ test('alerts: the collapsible settings row stays collapsed on a phone', () => {
 });
 
 test('the cameras scroll hint is only shown when the table really overflows', () => {
-  const { html, js } = pages.cameras;
+  const { html } = pages.cameras;
   assert.match(html, /<p class="cameras-scroll-hint" hidden>/);
   assert.match(html, /\.cameras-scroll-hint\[hidden\] \{ display: none; \}/);
-  assert.match(js, /hint\.hidden = !wrap \|\| wrap\.scrollWidth <= wrap\.clientWidth \+ 1;/);
-  // Re-measured on re-render (ResizeObserver) and on rotate / breakpoint
-  // changes, so it never promises a scroll that is not there.
-  assert.match(js, /new ResizeObserver\(function\(\) \{ updateScrollHint\(\); \}\)\.observe\(gridEl\)/);
-  assert.match(js, /window\.addEventListener\('resize'/);
+});
+
+test('the cameras scroll hint follows whether the table really overflows', async () => {
+  const page = await loadPage('cameras.html', {
+    url: 'http://camera.test/cameras',
+    api: PAGE_DATA.cameras,
+    beforeScripts(window) {
+      window.tableWidth = 400;
+      Object.defineProperty(window.HTMLElement.prototype, 'scrollWidth', { configurable: true, get() { return this.classList.contains('cameras-table-wrap') ? window.tableWidth : 0; } });
+      Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.classList.contains('cameras-table-wrap') ? 400 : 0; } });
+      window.frames = [];
+      window.requestAnimationFrame = (fn) => window.frames.push(fn);
+    },
+  });
+  try {
+    const hint = page.$('.cameras-scroll-hint');
+    assert.equal(hint.hidden, true, 'a table that fits promises no scroll');
+    // Re-measured on rotate / breakpoint changes.
+    const resize = () => {
+      page.window.dispatchEvent(new page.window.Event('resize'));
+      page.window.dispatchEvent(new page.window.Event('resize'));
+      assert.equal(page.window.frames.length, 1, 'a burst of resizes measures once, on the next frame');
+      page.window.frames.shift()();
+    };
+    page.window.tableWidth = 520;
+    resize();
+    assert.equal(hint.hidden, false);
+    page.window.tableWidth = 401;
+    resize();
+    assert.equal(hint.hidden, true, 'a one-pixel rounding difference is not an overflow');
+  } finally {
+    page.close();
+  }
 });
 
 // ── 4. The cameras page keeps its columns (sorting) but sheds the fat ───────
 
 test('cameras: the widest secondary column is dropped on phones, the sort keys stay', () => {
-  const { html, js } = pages.cameras;
+  const { html } = pages.cameras;
   // Profiles is the widest cell and is fully visible in the camera's own edit
   // panel; Camera / Connection / Video / Status / PTZ are all sort controls and
   // must survive, otherwise sorting is lost on the smallest screens.
   assert.match(html, /#cameraGrid \.cameras-table th:nth-child\(5\),\s*#cameraGrid \.cameras-table td\.cell-profiles \{ display: none; \}/);
-  const sortKeys = [...js.matchAll(/renderCameraSortHeader\('[^']+', '([^']+)'\)/g)].map((m) => m[1]);
-  assert.deepEqual(sortKeys, ['camera', 'connection', 'video', 'status', 'ptz']);
 });
 
-test('cameras: row actions have their own last column and become phone-sized', () => {
-  const { html, js } = pages.cameras;
-  // Edit / power / remove used to sit absolutely positioned in the name cell's
-  // right gutter; like Recordings they now have their own Actions column.
+test('cameras: every sort key survives, and row actions have their own last column', async () => {
+  const page = await loadPage('cameras.html', { url: 'http://camera.test/cameras', api: PAGE_DATA.cameras });
+  try {
+    const headers = page.$$('#cameraGrid .cameras-table th');
+    const sortKeys = headers.map((th) => th.querySelector('[data-sort-key]')).filter(Boolean)
+      .map((control) => control.dataset.sortKey);
+    assert.deepEqual(sortKeys, ['camera', 'connection', 'video', 'status', 'ptz']);
+    // Edit / power / remove used to sit absolutely positioned in the name
+    // cell's right gutter; like Recordings they now have their own column.
+    assert.equal(headers.at(-1).textContent.trim(), 'Actions');
+    const row = page.$('#cameraGrid .cameras-table tbody tr');
+    assert.ok(row.lastElementChild.matches('td.cell-row-actions.stack-actions'));
+  } finally {
+    page.close();
+  }
+});
+
+test('cameras: row actions become phone-sized', () => {
+  const { html } = pages.cameras;
   assert.match(html, /\.cell-camera \{ min-width: 160px; \}/);
-  assert.match(js, /renderCameraSortHeader\('PTZ', 'ptz'\) \+\s*'<th class="cell-center" scope="col">Actions<\/th>'/);
-  assert.match(js, /<td class="cell-row-actions stack-actions">/);
   assert.match(html, /\.cell-actions button \{ min-width: 40px; min-height: 40px; padding: 8px; \}/);
   assert.match(html, /#cameraGrid \.cameras-table \{ min-width: 520px; \}/);
 });
@@ -197,8 +259,22 @@ test('the live video box takes the stream shape, not the screen height', () => {
   // A height in vh made a tall black box around a wide picture on phones;
   // the box now follows the stream's aspect ratio, capped to stay on screen.
   const css = readFileSync(path.resolve(here, '../web/styles.css'), 'utf8');
-  const live = readFileSync(path.resolve(here, '../web/live.js'), 'utf8');
   assert.match(css, /\.live-frame-card:not\(\.zones-frame-card\) \.live-frame \{[^}]*aspect-ratio: var\(--live-aspect, 16 \/ 9\);/);
   assert.match(css, /@media \(max-width: 1100px\) \{\s*\.live-frame-ptz-layout \{\s*grid-template-columns: 1fr;/);
-  assert.match(live, /setProperty\('--live-aspect', `\$\{naturalWidth\} \/ \$\{naturalHeight\}`\)/);
+});
+
+test('the live frame sets its box to the stream shape once a frame loads', async () => {
+  const page = await loadPage('live.html', {
+    url: 'http://camera.test/live?camera=c1',
+    api: { 'GET /api/config': { cameras: CAMERAS }, 'GET /api/cameras': { cameras: CAMERAS }, 'GET /api/live/detection-status': {}, 'GET /api/live/snapshot': {} },
+  });
+  try {
+    const frame = page.$('#liveFrame');
+    Object.defineProperty(frame, 'naturalWidth', { value: 2560 });
+    Object.defineProperty(frame, 'naturalHeight', { value: 1080 });
+    frame.dispatchEvent(new page.window.Event('load'));
+    assert.equal(frame.style.getPropertyValue('--live-aspect'), '2560 / 1080');
+  } finally {
+    page.close();
+  }
 });
