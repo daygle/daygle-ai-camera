@@ -140,3 +140,35 @@ test('Apply AI Verify to All Zones copies the setting to the same object in the 
     page.close();
   }
 });
+
+// Save rebuilds every rule object and may replace the cameras before a later
+// request fails. The policy list must be redrawn either way, or its controls
+// keep editing rule objects that the next Save never sends.
+for (const failing of ['PUT /api/cameras', 'PUT /api/settings/face-detection-rules']) {
+  test(`an edit after a failed save (${failing}) is kept by the next one`, async () => {
+    const page = await alertsPage([
+      zone('Drive', [{ label: 'person', ai_verify: true }, { label: 'car' }]),
+      zone('Gate', [{ label: 'car' }]),
+    ]);
+    try {
+      page.route(failing, { status: 500, body: { detail: 'Save failed' } });
+      page.click('#saveAlertsBtn');
+      await page.settle();
+      assert.deepEqual(page.toasts().at(-1), { text: 'Save failed', error: true });
+
+      page.input('#alert-policy-settings-0 [data-field="ai_verify_skip_above"]', '0.5', 'change');
+      page.click('[data-apply-ai-verify="1"]');
+      assert.equal(page.toasts().at(-1).text, 'AI Verify (Off) applied to Car in 1 other zone. Click Save to keep it.',
+        'the source zone is not counted as another zone');
+
+      page.route(failing, failing === 'PUT /api/cameras' ? (req) => ({ cameras: req.body.cameras }) : { rules: [] });
+      page.click('#saveAlertsBtn');
+      await page.settle();
+      assert.equal(page.toasts().at(-1).text, 'Alert policies saved.');
+      const [drive] = page.requestsTo('PUT', '/api/cameras').at(-1).body.cameras[0].detection.zones;
+      assert.equal(Number(drive.object_rules[0].ai_verify_skip_above), 0.5, 'the edit made after the failure is saved');
+    } finally {
+      page.close();
+    }
+  });
+}

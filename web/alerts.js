@@ -670,6 +670,7 @@ $('addAlertBtn').addEventListener('click', () => {
 
 $('saveAlertsBtn').addEventListener('click', async () => {
   const button = $('saveAlertsBtn'); button.disabled = true;
+  const redraw = () => { renderSelectors(); renderPolicies(); };
   try {
     cameras.forEach((camera) => {
       (camera.detection?.zones || []).forEach((zone) => {
@@ -685,9 +686,16 @@ $('saveAlertsBtn').addEventListener('click', async () => {
       cameras = result.cameras || cameras;
       faceRulesPayload = await api('/api/settings/face-detection-rules', { method: 'PUT', body: JSON.stringify({ rules: faceRulesPayload.rules || [] }) });
     }
-    renderSelectors(); renderPolicies(); window.showToast?.('Alert policies saved.');
-  } catch (error) { if (!window.daygleAuth?.redirecting) window.showToast?.(error.message, true); }
-  finally { button.disabled = false; }
+    redraw();
+    window.showToast?.('Alert policies saved.');
+  } catch (error) {
+    if (window.daygleAuth?.redirecting) return;
+    // Save rebuilds every rule object, and a camera PUT that succeeded has
+    // already replaced `cameras`, so redraw on failure too: otherwise the
+    // policy controls keep editing rule objects the next Save never sends.
+    redraw();
+    window.showToast?.(error.message, true);
+  } finally { button.disabled = false; }
 });
 
 (async function init() {
