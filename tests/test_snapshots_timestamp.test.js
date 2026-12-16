@@ -1,33 +1,60 @@
-// Regression guard for the snapshots gallery timestamp treatment.
-// Snapshots should match the events/recordings pages by showing a relative
-// value (for example, "1h ago") and the full user-formatted date/time below it.
+// The snapshots gallery, driven through the real page.
+//
+// Snapshots match the events/recordings pages by showing a relative value
+// (for example, "1h ago") and the full user-formatted date/time below it. A
+// gallery load superseded by a newer one is discarded when it lands late.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const snapshotsSource = readFileSync(path.resolve(here, '../web/snapshots.js'), 'utf8');
+const snapshot = (id, createdAt) => ({ id, camera_id: 'c1', camera_name: 'Front', label: 'person', created_at: createdAt });
 
-function snapshotRowBody() {
-  const start = snapshotsSource.indexOf('function snapshotRow(event)');
-  const end = snapshotsSource.indexOf('\nfunction renderStats', start);
-  assert.ok(start >= 0, 'snapshotRow should be present');
-  assert.ok(end > start, 'snapshotRow should end before renderStats');
-  return snapshotsSource.slice(start, end);
+function snapshotsPage(snapshots) {
+  return loadPage('snapshots.html', {
+    url: 'http://camera.test/snapshots',
+    api: {
+      'GET /api/cameras': { cameras: [{ id: 'c1', name: 'Front' }] },
+      'GET /api/library/facets': {},
+      'GET /api/snapshots': snapshots,
+    },
+  });
 }
 
-test('snapshots show relative and absolute event timestamps', () => {
-  const body = snapshotRowBody();
-  const whenStart = body.indexOf('<span class="snapshot-when"');
-  const whenEnd = body.indexOf('\n        <div class="activity-item-badges snapshot-row-badges">', whenStart);
-  assert.ok(whenStart >= 0, 'snapshot row should include a timestamp container');
-  assert.ok(whenEnd > whenStart, 'timestamp container should be closed');
-  const whenMarkup = body.slice(whenStart, whenEnd);
-  assert.match(whenMarkup, /activity-item-when-relative/);
-  assert.match(whenMarkup, /timeAgo\(created\)/);
-  assert.match(whenMarkup, /activity-item-when-absolute/);
-  assert.match(whenMarkup, /formatDate\(created\)/);
+test('snapshots show relative and absolute event timestamps', async () => {
+  const createdAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  const page = await snapshotsPage({ items: [snapshot(7, createdAt)] });
+  try {
+    const when = page.$('[data-snapshot-row="7"] .snapshot-when');
+    assert.ok(when, 'the row has a timestamp');
+    assert.equal(when.querySelector('.activity-item-when-relative').textContent.trim(), page.window.timeAgo(createdAt));
+    assert.match(when.querySelector('.activity-item-when-relative').textContent.trim(), /2h ago/);
+    assert.equal(when.querySelector('.activity-item-when-absolute').textContent.trim(), page.window.formatDate(createdAt));
+  } finally {
+    page.close();
+  }
+});
+
+test('a gallery load superseded by a newer one is discarded', async () => {
+  let release;
+  const late = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  const page = await snapshotsPage(() => {
+    calls += 1;
+    return calls === 1 ? late : { items: [snapshot(2, new Date().toISOString())] };
+  });
+  try {
+    // A newer query (Oldest First) supersedes the first load before it lands.
+    const sort = page.$$('select').find((select) => [...select.options].some((option) => option.value === 'oldest'));
+    page.input(sort, 'oldest', 'change');
+    await page.settle();
+    assert.match(page.requestsTo('GET', '/api/snapshots').at(-1).url, /sort=oldest/);
+    assert.ok(page.$('[data-snapshot-row="2"]'));
+    release({ items: [snapshot(1, new Date().toISOString())] });
+    await page.settle();
+    assert.equal(page.$('[data-snapshot-row="1"]'), null, 'the older load does not overwrite the newer one');
+    assert.ok(page.$('[data-snapshot-row="2"]'));
+  } finally {
+    page.close();
+  }
 });

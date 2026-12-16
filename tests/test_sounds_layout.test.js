@@ -1,4 +1,4 @@
-// Regression tests for the Detection > Sounds tab (/detection/sounds).
+// The Detection > Sounds tab (/sounds), driven through the real page.
 //
 // The status table and the per-camera editor share ONE health verdict.
 // "running" alone only means the listener thread is alive: with the TFLite
@@ -7,60 +7,98 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const html = readFileSync(path.resolve(here, '../web/sounds.html'), 'utf8');
-const source = readFileSync(path.resolve(here, '../web/sounds.js'), 'utf8');
+const listening = (id, extra = {}) => ({
+  id, name: id, stream_url: `rtsp://${id}/stream`,
+  detection: { sound: { enabled: true, rules: [{ class: 'dog_bark', enabled: true }] } },
+  ...extra,
+});
 
-// Run detectorHealth against sample cameras/statuses.
-function loadHealth() {
-  const start = source.indexOf('function detectorSoundConfig(camera)');
-  const end = source.indexOf('function detectorHealthPill');
-  const titleCase = (value) => String(value).replace(/\b\w/g, (c) => c.toUpperCase());
-  return new Function('titleCase', `${source.slice(start, end)}; return detectorHealth;`)(titleCase);
+function soundsPage(cameras, statuses = {}, api = {}) {
+  return loadPage('sounds.html', {
+    url: 'http://camera.test/sounds',
+    api: {
+      'GET /api/config': { cameras },
+      'GET /api/sound/classes': { classes: [{ id: 'dog_bark', label: 'Dog Bark' }] },
+      'GET /api/sound/status': (req) => statuses[new URL(req.url, 'http://x').searchParams.get('camera_id')] || {},
+      ...api,
+    },
+  });
 }
 
-const listening = {
-  stream_url: 'rtsp://cam/stream',
-  detection: { sound: { enabled: true, rules: [{ class: 'dog_bark', enabled: true }] } },
-};
+const rowFor = (page, id) => page.$(`tr[data-camera-row="${id}"]`);
+const statusCell = (page, id) => rowFor(page, id).querySelector('[data-label="Status"]').textContent;
 
-test('a running thread with an unavailable backend is an error, not green', () => {
-  const health = loadHealth()(listening, { running: true, backend: 'unavailable', backend_reason: 'TensorFlow Lite runtime is not installed.' });
-  assert.equal(health.tone, 'error');
-  assert.equal(health.label, 'Unavailable');
-  assert.match(health.detail, /not installed/);
+test('a running thread with an unavailable backend is an error in the table and the banner', async () => {
+  const page = await soundsPage([listening('yard')], {
+    yard: { running: true, backend: 'unavailable', backend_reason: 'TensorFlow Lite runtime is not installed.' },
+  });
+  try {
+    assert.match(statusCell(page, 'yard'), /Unavailable/);
+    assert.match(statusCell(page, 'yard'), /not installed/);
+    const banner = page.$('#soundStatusPanel');
+    assert.ok(banner.classList.contains('is-error'), 'not green');
+    assert.match(banner.textContent, /Not listening - no sound alerts from this camera · Unavailable/);
+  } finally {
+    page.close();
+  }
 });
 
-test('green only when running with a usable backend', () => {
-  const detectorHealth = loadHealth();
-  assert.equal(detectorHealth(listening, { running: true, backend: 'yamnet_tflite' }).tone, 'ok');
-  assert.equal(detectorHealth(listening, { running: false, backend: 'loading' }).tone, 'warn');
-  assert.equal(detectorHealth({ ...listening, detection: { sound: { enabled: false } } }, { running: false }).tone, 'off');
-  assert.equal(detectorHealth({ ...listening, detection: { sound: { enabled: true, rules: [] } } }, {}).label, 'No Sound Classes');
-  assert.equal(detectorHealth({ detection: listening.detection }, {}).label, 'No RTSP Stream');
+test('green only when running with a usable backend; other states say why', async () => {
+  const cameras = [
+    listening('ok'),
+    listening('loading'),
+    listening('off', { detection: { sound: { enabled: false } } }),
+    listening('empty', { detection: { sound: { enabled: true, rules: [] } } }),
+    listening('nostream', { stream_url: '' }),
+  ];
+  const page = await soundsPage(cameras, {
+    ok: { running: true, backend: 'yamnet_tflite' },
+    loading: { running: false, backend: 'loading' },
+  });
+  try {
+    const tone = (id) => rowFor(page, id).querySelector('.sound-health').className;
+    assert.equal(tone('ok'), 'sound-health is-ok');
+    assert.equal(tone('loading'), 'sound-health is-warn');
+    assert.equal(tone('off'), 'sound-health is-off');
+    assert.match(statusCell(page, 'empty'), /No Sound Classes/);
+    assert.match(statusCell(page, 'nostream'), /No RTSP Stream/);
+    assert.ok(page.$('#soundStatusPanel').classList.contains('is-ok'), 'the editor opens on the first camera, which is listening');
+  } finally {
+    page.close();
+  }
 });
 
-test('the editor banner and the table row use the same verdict', () => {
-  const banner = source.slice(source.indexOf('function renderStatus()'), source.indexOf('function renderEditor()'));
-  assert.match(banner, /detectorHealth\(camera, selectedStatus\)/);
-  assert.doesNotMatch(banner, /selectedStatus\.running \? 'status-ok'/);
-  const table = source.slice(source.indexOf('function renderDetectorStatuses'), source.indexOf('async function refreshDetectorStatuses'));
-  assert.match(table, /detectorHealth\(camera, status\)/);
+test('the table has five readable columns and its own refresh', async () => {
+  const page = await soundsPage([listening('yard')], { yard: { running: true, backend: 'yamnet_tflite', last_class: 'dog_bark', last_confidence: 0.82 } });
+  try {
+    assert.deepEqual(page.$$('#soundCameraStatusList th').map((th) => th.textContent), ['Camera', 'Sound', 'Listening For', 'Status', 'Last Heard']);
+    assert.equal(rowFor(page, 'yard').querySelector('[data-label="Last Heard"]').textContent, 'Dog Bark · 82%');
+    assert.ok(page.$('#reloadSoundsBtn').closest('.sound-detectors-card'), 'Refresh belongs to the table it refreshes');
+  } finally {
+    page.close();
+  }
 });
 
-test('rows pick the camera; the camera dropdown is gone', () => {
-  assert.doesNotMatch(html, /id="soundCameraSelect"/);
-  assert.match(source, /closest\('tr\[data-camera-row\]'\)/);
-  assert.match(source, /Discard unsaved sound settings for this camera\?/);
-  // Refresh belongs to the table it refreshes.
-  const tableCard = html.slice(html.indexOf('sound-detectors-card'), html.indexOf('id="soundEditorCard"'));
-  assert.match(tableCard, /id="reloadSoundsBtn"/);
-});
+test('rows pick the camera; the camera dropdown is gone', async () => {
+  const page = await soundsPage([listening('yard'), listening('gate')]);
+  try {
+    assert.equal(page.$('#soundCameraSelect'), null);
+    page.click(rowFor(page, 'gate').querySelector('td:nth-child(3)'));
+    await page.settle();
+    assert.equal(page.text('#soundEditorTitle'), 'gate - Sound Settings');
+    assert.equal(rowFor(page, 'gate').getAttribute('aria-selected'), 'true');
 
-test('the table has five readable columns', () => {
-  assert.match(source, /<th>Camera<\/th><th>Sound<\/th><th>Listening For<\/th><th>Status<\/th><th>Last Heard<\/th>/);
+    // With unsaved edits, switching asks first; saying no stays put.
+    const asked = [];
+    page.window.confirm = (message) => { asked.push(message); return false; };
+    page.input('#soundEnabled', 'false', 'change');
+    page.click(rowFor(page, 'yard').querySelector('button'));
+    await page.settle();
+    assert.deepEqual(asked, ['Discard unsaved sound settings for this camera?']);
+    assert.equal(page.text('#soundEditorTitle'), 'gate - Sound Settings');
+  } finally {
+    page.close();
+  }
 });

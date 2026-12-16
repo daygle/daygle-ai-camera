@@ -1,4 +1,4 @@
-// Regression tests for the Object/Face Models library layout.
+// The Object/Face Models library layout, driven through the real pages.
 //
 // The models API returns one row per installed resolution PLUS a "-new"
 // download row for every installed model, all sharing the catalog id. The
@@ -9,71 +9,115 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const read = (name) => readFileSync(path.resolve(here, '../web', name), 'utf8');
-const source = read('models.js');
-const arcfaceSource = read('arcface.js');
-
-// Pull groupModels (and the key map it fills) out of the page script and run it.
-function loadGroupModels() {
-  const start = source.indexOf('const cardIdByKey = {};');
-  const end = source.indexOf('const RESOLUTION_OPTIONS');
-  assert.ok(start !== -1 && end > start, 'groupModels block not found');
-  return new Function(`${source.slice(start, end)}; return { groupModels, modelCardId };`)();
-}
+import { loadPage } from './helpers/page.mjs';
 
 const row = (id, variantId, extra = {}) => ({
-  id, variant_id: variantId, label: `${id} label`, installed: false, active: false, ...extra,
+  id, variant_id: variantId, label: `${id} label`, description: `${id} description`, approx_mb: 20,
+  installed: false, active: false, family: 'object', ...extra,
 });
 
-test('an installed model is one group, whatever its number of sizes', () => {
-  const { groupModels, modelCardId } = loadGroupModels();
-  const groups = groupModels([
-    row('yolo26s', 'yolo26s-new'),
-    row('yolo26s', 'yolo26s-768', { installed: true, exported_imgsz: 768, label: 'yolo26s label · 768×768' }),
-    row('yolo26s', 'yolo26s-1024', { installed: true, exported_imgsz: 1024, label: 'yolo26s label · 1024×1024' }),
-    row('yolo26n', 'yolo26n'),
-  ]);
-  assert.equal(groups.length, 2);
-  const [installed, catalog] = groups;
-  assert.equal(installed.variants.length, 2);
-  assert.equal(installed.label, 'yolo26s label');
-  assert.equal(installed.downloadKey, 'yolo26s-new');
-  assert.equal(catalog.variants.length, 0);
-  // Every variant key resolves to its model's single card.
-  for (const key of ['yolo26s-new', 'yolo26s-768', 'yolo26s-1024']) assert.equal(modelCardId(key), 'yolo26s');
-});
+const MODELS = [
+  row('yolo26s', 'yolo26s-new'),
+  row('yolo26s', 'yolo26s-768', { installed: true, active: true, exported_imgsz: 768, label: 'yolo26s label · 768×768', path: '/m/yolo26s-768.onnx' }),
+  row('yolo26s', 'yolo26s-1024', { installed: true, exported_imgsz: 1024, label: 'yolo26s label · 1024×1024', path: '/m/yolo26s-1024.onnx' }),
+  row('yolo26n', 'yolo26n'),
+  row('yolo11m', 'yolo11m'),
+];
 
-test('the library renders installed cards and a catalog, not one card per row', () => {
-  const block = source.slice(source.indexOf('function renderLibrary'), source.indexOf('const cardIdByKey'));
-  assert.match(block, /groupModels\(familyModels\)/);
-  assert.match(block, /renderInstalledCard/);
-  assert.match(block, /renderCatalog\(catalogGroups\)/);
-  // Counts are models, not rendered rows.
-  assert.match(block, /\$\{installedGroups\.length\} installed · \$\{groups\.length\} available/);
-  assert.doesNotMatch(source, /function renderCard\(/);
-});
+function modelsPage(models = MODELS) {
+  return loadPage('models.html', {
+    url: 'http://camera.test/models',
+    api: { 'GET /api/settings/ai': {}, 'GET /api/settings/ai/models': models },
+  });
+}
 
-test('"add another size" cannot re-export a size that is already installed', () => {
-  const block = source.slice(source.indexOf('function downloadControlsHtml'), source.indexOf('function cardMessageHtml'));
-  assert.match(block, /taken\.has\(size\) \? ' disabled' : ''/);
-});
+test('an installed model is one card holding its sizes; the rest is a catalog', async () => {
+  const page = await modelsPage();
+  try {
+    const cards = page.$$('#objectModelList .model-card');
+    assert.equal(cards.length, 1, 'one card per installed model, not one per row');
+    const [card] = cards;
+    assert.equal(card.id, 'model-card-yolo26s');
+    assert.equal(card.querySelector('h3').textContent, 'yolo26s label');
+    assert.equal(card.querySelectorAll('.model-variant-list > *').length, 2);
+    assert.match(card.textContent, /● Active/);
+    // Adding a size downloads through the model's "-new" row.
+    assert.equal(card.querySelector('[data-action="download"]').dataset.modelId, 'yolo26s-new');
 
-test('status and update controls live inside the one library card', () => {
-  const html = read('models.html');
-  const card = html.slice(html.indexOf('id="objectModelsCard"'), html.indexOf('</section>', html.indexOf('id="objectModelsCard"')));
-  for (const id of ['objectStatusPanel', 'checkObjectModelUpdatesBtn', 'objectModelList', 'firstRunNotice']) {
-    assert.match(card, new RegExp(`id="${id}"`), `${id} is outside the library card`);
+    assert.deepEqual(page.$$('#objectModelList .model-catalog-row').map((r) => r.id), ['model-card-yolo26n', 'model-card-yolo11m'],
+      'catalog: not-installed models only, newest generation first');
+    assert.deepEqual(page.$$('#objectModelList .model-library-section-title').map((h) => h.textContent.replace(/\s+/g, ' ').trim()),
+      ['Installed 1', 'More Models 2']);
+    // Counts are models, not rendered rows.
+    assert.equal(page.text('#objectModelCount'), '1 installed · 3 available');
+  } finally {
+    page.close();
   }
-  assert.doesNotMatch(html, /model-library-toolbar"/);
-  const faces = read('arcface.html');
-  assert.equal((faces.match(/class="card model-library-card/g) || []).length, 2);
 });
 
-test('face recognition names the active model by its label', () => {
-  assert.match(arcfaceSource, /activeModel\?\.label \|\| fileName/);
+test('"add another size" cannot re-export a size that is already installed', async () => {
+  const page = await modelsPage();
+  try {
+    const select = page.$('#model-card-yolo26s .model-add-size select');
+    const disabled = [...select.options].filter((option) => option.disabled).map((option) => option.value);
+    assert.deepEqual(disabled.sort(), ['1024', '768']);
+    assert.match(select.querySelector('option[value="768"]').textContent, /- Installed$/);
+    assert.equal(select.value, '640', 'defaults to the first free size');
+    // A catalog model offers every size.
+    assert.equal(page.$$('#model-card-yolo26n select option[disabled]').length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+test('with nothing installed the catalog is the whole library', async () => {
+  const page = await modelsPage([row('yolo26n', 'yolo26n')]);
+  try {
+    assert.equal(page.$$('#objectModelList .model-card').length, 0);
+    assert.equal(page.text('#objectModelList .model-library-section-title').replace(/\s+/g, ' ').trim(), 'Available Models 1');
+    assert.equal(page.text('#objectModelCount'), '0 installed · 1 available');
+  } finally {
+    page.close();
+  }
+});
+
+test('status and update controls live inside the one library card', async () => {
+  const page = await modelsPage();
+  try {
+    const card = page.$('#objectModelsCard');
+    for (const id of ['objectStatusPanel', 'checkObjectModelUpdatesBtn', 'objectModelList', 'firstRunNotice']) {
+      assert.ok(card.querySelector(`#${id}`), `${id} is outside the library card`);
+    }
+    assert.equal(page.$('.model-library-toolbar'), null);
+  } finally {
+    page.close();
+  }
+});
+
+function arcfacePage(models, status = { enabled: true, model_path: '/models/w600k_r50.onnx' }) {
+  return loadPage('arcface.html', {
+    url: 'http://camera.test/models/faces',
+    api: {
+      'GET /api/settings/face-recognition': status,
+      'GET /api/settings/face-recognition/embedding-models': { models },
+      'GET /api/settings/ai': {},
+      'GET /api/settings/ai/models': [],
+    },
+  });
+}
+
+test('face recognition names the active model by its label, else its file', async () => {
+  let page = await arcfacePage([{ id: 'buffalo', label: 'Buffalo L', installed: true, active: true }]);
+  try {
+    assert.equal(page.$$('.model-library-card').length, 2);
+    assert.match(page.text('#arcfaceStatusPanel'), /Embedding Model\s*Buffalo L/);
+  } finally {
+    page.close();
+  }
+  page = await arcfacePage([]);
+  try {
+    assert.match(page.text('#arcfaceStatusPanel'), /Embedding Model\s*w600k_r50\.onnx/);
+  } finally {
+    page.close();
+  }
 });

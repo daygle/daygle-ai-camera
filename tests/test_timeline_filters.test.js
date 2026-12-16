@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { loadPage } from './helpers/page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Normalise line endings so regexes written with \n also match Windows CRLF checkouts.
@@ -85,14 +86,32 @@ function matching(sandbox, query) {
   return vm.runInContext('__recordings.filter((r) => matchesTimelineFilters(r, __query)).map((r) => r.id)', sandbox);
 }
 
-test('the Timeline mounts the shared bar without its range, camera or sort', () => {
-  const html = read('timeline.html');
-  assert.ok(html.indexOf('/static/library_filters.js') > html.indexOf('/static/utils.js'));
-  assert.ok(html.indexOf('/static/library_filters.js') < html.indexOf('/static/timeline.js'));
-  assert.match(html, /<div id="timelineFilters"><\/div>/);
-  assert.doesNotMatch(html, /timelineFilterSelect/);
-  const js = read('timeline.js');
-  assert.match(js, /showRange: false,\n\s+showCamera: false,\n\s+showSort: false,\n\s+facets: 'manual',/);
+test('the Timeline mounts the shared bar without its range, camera or sort', async () => {
+  const page = await loadPage('timeline.html', {
+    url: 'http://camera.test/timeline',
+    api: {
+      'GET /api/overlay/box_colors': {},
+      'GET /api/config': { cameras: [] },
+      'GET /api/recordings/timeline': { day: '2026-01-01', camera: { id: 'c1' }, cameras: [{ id: 'c1', name: 'Front' }], recordings: [] },
+    },
+  });
+  try {
+    const bar = page.$('#timelineFilters');
+    assert.ok(bar.querySelector('input[type="search"], input'), 'the shared bar is mounted');
+    const shown = (label) => [...bar.querySelectorAll('label')]
+      .filter((field) => field.querySelector('span')?.textContent === label)
+      .some((field) => !field.hidden);
+    assert.equal(shown('Camera'), false, 'the day picker already has its own camera');
+    assert.equal(shown('Sort'), false);
+    assert.equal(bar.querySelector('[aria-label="Time range"]').hidden, true, 'the day is the range');
+    assert.equal(shown('Label'), true);
+    assert.equal(page.$('#timelineFilterSelect'), null);
+    // Facets come from the loaded day, not the library facets API.
+    assert.equal(page.requestsTo('GET', '/api/library/facets').length, 0);
+    assert.deepEqual(page.unhandled, []);
+  } finally {
+    page.close();
+  }
 });
 
 test('type, label, face, alerted-only and keyword filters narrow the day', () => {

@@ -1,80 +1,175 @@
 // The sidebar layout: daily pages at the top, set-once configuration in
-// collapsible groups, sibling pages as tabs of one section, and every old
-// page still reachable.
+// collapsible admin groups, sibling pages as tabs of one section, and every
+// page still reachable. Driven through real pages; the layout CSS and the
+// static page markup are checked as text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadPage, ADMIN, WEB_DIR } from './helpers/page.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const nav = readFileSync(path.resolve(here, '../web/nav.js'), 'utf8');
-const css = readFileSync(path.resolve(here, '../web/styles.css'), 'utf8');
+const css = readFileSync(path.join(WEB_DIR, 'styles.css'), 'utf8');
 
-test('Live is the home entry, followed by Events and Recordings', () => {
-  const live = nav.indexOf("{ href: '/', matches: ['/'], label: 'Live'");
-  const events = nav.indexOf("{ href: '/events', matches: ['/events'], label: 'Events'");
-  const recordings = nav.indexOf("{ href: '/recordings', matches: ['/recordings', '/snapshots'], label: 'Recordings'");
-  assert.ok(live > 0 && live < events && events < recordings);
-  assert.doesNotMatch(nav, /label: 'Dashboard'/);
-});
+// The System page, opened at any path: the nav builds itself from the URL.
+function navPage(pathname = '/system', api = {}) {
+  return loadPage('system.html', {
+    url: `http://camera.test${pathname}`,
+    api: { 'GET /api/system/resources': {}, 'GET /api/system/storage': {}, ...api },
+  });
+}
 
-test('configuration lives in admin-only Setup, Intelligence and Admin groups', () => {
-  for (const group of ['Setup', 'Intelligence', 'Administrator']) {
-    assert.match(nav, new RegExp(`label: '${group}',\\s*admin: true,`));
+const links = (page, selector) => page.$$(selector).map((a) => [a.getAttribute('href'), a.textContent.trim()]);
+
+test('Live is the home entry, followed by Events and Recordings', async () => {
+  const page = await navPage();
+  try {
+    assert.deepEqual(links(page, '.app-nav-links .nav-section a'), [['/', 'Live'], ['/events', 'Events'], ['/recordings', 'Recordings']]);
+    assert.doesNotMatch(page.$('.app-nav').textContent, /Dashboard/);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
   }
 });
 
-test('every page is either a sidebar entry or a section tab', () => {
+test('configuration lives in admin-only Setup, Intelligence and Administrator groups', async () => {
+  const page = await navPage();
+  try {
+    const groups = page.$$('.app-nav .nav-group').map((group) => [group.querySelector('.nav-group-trigger').textContent.trim(), group.dataset.admin]);
+    assert.deepEqual(groups, [['Setup', 'true'], ['Intelligence', 'true'], ['Administrator', 'true']]);
+    assert.ok(page.$$('.app-nav .nav-group').every((group) => !group.hidden), 'shown to an admin');
+  } finally {
+    page.close();
+  }
+  const viewer = await navPage('/system', { 'GET /api/auth/me': { ...ADMIN, user: { ...ADMIN.user, username: 'viewer', role: 'viewer' } } });
+  try {
+    assert.ok(viewer.$$('.app-nav .nav-group').every((group) => group.hidden), 'hidden from a viewer');
+  } finally {
+    viewer.close();
+  }
+});
+
+test('every page is either a sidebar entry or a section tab', async () => {
+  const reachable = new Set();
+  const sidebar = await navPage();
+  const sidebarHrefs = sidebar.$$('.app-nav-links a').map((a) => a.getAttribute('href'));
+  sidebar.close();
+  for (const href of sidebarHrefs) {
+    reachable.add(href);
+    const page = await navPage(href);
+    try {
+      for (const tab of page.$$('.page-tabs a')) reachable.add(tab.getAttribute('href'));
+    } finally {
+      page.close();
+    }
+  }
   for (const href of ['/cameras', '/zones', '/alerts', '/detection', '/detection/sounds', '/detection/faces', '/ai',
-    '/models', '/models/faces', '/models/cameras', '/models/sound', '/models/settings', '/settings', '/users', '/system', '/camera-log', '/ai-log',
-    '/application-log', '/audit', '/recordings/timeline', '/snapshots']) {
-    assert.ok(nav.includes(`href: '${href}'`), `${href} is not reachable from the navigation`);
+    '/models', '/models/faces', '/models/cameras', '/models/sound', '/models/settings', '/settings', '/users', '/system',
+    '/camera-log', '/ai-log', '/application-log', '/audit', '/recordings/timeline', '/snapshots']) {
+    assert.ok(reachable.has(href), `${href} is not reachable from the navigation`);
   }
 });
 
-test('section tabs render under the heading and the eyebrow becomes a breadcrumb', () => {
-  assert.match(nav, /strip\.className = 'page-tabs'/);
-  assert.match(nav, /hero\.after\(strip\)/);
-  assert.match(nav, /eyebrow\.textContent = ownerGroup \? `\$\{ownerGroup\.label\} › \$\{ownerLink\.label\}`/);
+test('section tabs sit under the heading, with icons, and the eyebrow is a breadcrumb', async () => {
+  const page = await navPage('/camera-log');
+  try {
+    const strip = page.$('.page-tabs');
+    assert.ok(strip, 'the section has a tab strip');
+    assert.ok(strip.previousElementSibling.matches('.hero, header, .page-header') || strip.previousElementSibling.querySelector('h1'),
+      'the strip follows the page heading');
+    assert.deepEqual(links(page, '.page-tabs a').map(([href]) => href), ['/system', '/camera-log', '/ai-log', '/application-log', '/audit']);
+    const active = page.$('.page-tabs a.active');
+    assert.equal(active.getAttribute('href'), '/camera-log');
+    assert.equal(active.getAttribute('aria-current'), 'page');
+    for (const tab of page.$$('.page-tabs a')) {
+      const icon = tab.querySelector('.page-tab-icon');
+      assert.ok(icon && icon.textContent.trim(), `${tab.getAttribute('href')} has an icon`);
+      assert.equal(icon.getAttribute('aria-hidden'), 'true');
+    }
+    assert.equal(page.$('.eyebrow').textContent, 'Administrator › System');
+  } finally {
+    page.close();
+  }
 });
 
-test('the sidebar is fixed on desktop and a drawer on phones', () => {
+test('every section shows icons on all its tabs', async () => {
+  let tabs = 0;
+  for (const href of ['/', '/recordings', '/detection', '/models', '/system']) {
+    const page = await navPage(href);
+    try {
+      for (const tab of page.$$('.page-tabs a')) {
+        tabs += 1;
+        assert.ok(tab.querySelector('.page-tab-icon')?.textContent.trim(), `${tab.getAttribute('href')} has an icon`);
+      }
+    } finally {
+      page.close();
+    }
+  }
+  assert.ok(tabs >= 15, `expected at least 15 section tabs, saw ${tabs}`);
+});
+
+test('a theme chosen in the sidebar is applied and saved to the profile', async () => {
+  const page = await navPage('/system', {
+    'GET /api/auth/me': { ...ADMIN, user: { ...ADMIN.user, id: 1 } },
+    'PUT /api/profile': (req) => req.body,
+  });
+  try {
+    const root = page.document.documentElement;
+    for (const [id, theme] of [['navThemeDark', 'dark'], ['navThemeLight', 'light'], ['navThemeSystem', 'system']]) {
+      page.click(`#${id}`);
+      await page.settle();
+      assert.equal(page.requestsTo('PUT', '/api/profile').at(-1).body.theme, theme, id);
+    }
+    page.click('#navThemeDark');
+    await page.settle();
+    assert.equal(root.classList.contains('light'), false);
+    page.click('#navThemeToggle');
+    await page.settle();
+    assert.equal(root.classList.contains('light'), true, 'the toggle flips dark to light');
+    assert.equal(page.requestsTo('PUT', '/api/profile').at(-1).body.theme, 'light');
+    page.click('#navThemeToggle');
+    await page.settle();
+    assert.equal(root.classList.contains('light'), false, 'and light back to dark');
+    assert.equal(page.requestsTo('PUT', '/api/profile').at(-1).body.theme, 'dark');
+  } finally {
+    page.close();
+  }
+});
+
+test('an account with no id (no-auth mode) applies the theme without saving it', async () => {
+  const page = await navPage('/system', { 'PUT /api/profile': (req) => req.body });
+  try {
+    page.click('#navThemeDark');
+    await page.settle();
+    assert.equal(page.document.documentElement.classList.contains('light'), false);
+    assert.equal(page.requestsTo('PUT', '/api/profile').length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+test('the page is marked ready once the nav is built', async () => {
+  const page = await navPage();
+  try {
+    assert.ok(page.document.body.classList.contains('has-sidebar'));
+    assert.ok(page.document.body.classList.contains('nav-ready'));
+  } finally {
+    page.close();
+  }
+});
+
+test('pages paint in the sidebar layout before nav.js runs (markup and CSS, checked as text)', () => {
+  for (const file of readdirSync(WEB_DIR).filter((name) => name.endsWith('.html'))) {
+    assert.match(readFileSync(path.join(WEB_DIR, file), 'utf8'), /<body class="has-sidebar">/, file);
+  }
+  assert.match(css, /body\.has-sidebar:not\(\.nav-ready\) > main \{\s*visibility: hidden;\s*animation: daygle-nav-reveal 0s linear 1s forwards;/);
+  assert.match(css, /@keyframes daygle-nav-reveal \{ to \{ visibility: visible; \} \}/);
+});
+
+test('the sidebar is fixed on desktop and a drawer on phones (CSS, checked as text)', () => {
   assert.match(css, /body\.has-sidebar \{ padding-left: var\(--sidebar-w\);/);
   assert.match(css, /\.app-nav\.nav-open \.app-nav-body \{[^}]*transform: none;[^}]*visibility: visible;/);
   // The closed drawer is visibility:hidden so Tab and screen readers skip
   // its off-screen links.
   assert.match(css, /\.app-nav-body \{[^}]*transform: translateX\(-100%\);[^}]*visibility: hidden;/);
   assert.match(css, /body\.has-sidebar \.shell \{ width: auto; max-width: none;/);
-});
-
-test('a theme chosen in the sidebar is saved to the profile', () => {
-  // Every page applies the profile's theme on load, so a choice that was
-  // only applied locally reverted on the next page.
-  assert.match(nav, /window\.api\('\/api\/profile', \{ method: 'PUT', body: JSON\.stringify\(\{ theme \}\) \}\)/);
-  for (const id of ['navThemeSystem', 'navThemeLight', 'navThemeDark']) {
-    assert.match(nav, new RegExp(`getElementById\\('${id}'\\)\\?\\.addEventListener\\('click', \\(\\) => chooseTheme\\(`));
-  }
-  assert.match(nav, /id="navThemeToggle"/);
-  assert.match(nav, /chooseTheme\(document\.documentElement\.classList\.contains\('light'\) \? 'dark' : 'light'\)/);
-});
-
-test('every section tab shows an icon beside its text', () => {
-  const tabs = [...nav.matchAll(/\{ href: '([^']+)', (icon: '[^']+', )?label: '[^']+'(, match: [^}]+)? \}/g)];
-  const sectionTabs = tabs.filter((match) => nav.indexOf(match[0]) > nav.indexOf('const PAGE_TABS'));
-  assert.ok(sectionTabs.length >= 15);
-  for (const match of sectionTabs) assert.ok(match[2], `${match[1]} has no icon`);
-  assert.match(nav, /<span class="page-tab-icon" aria-hidden="true">\$\{tab\.icon\}<\/span>/);
-});
-
-test('pages paint in the sidebar layout before nav.js runs (no old-layout flash)', () => {
-  const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../web');
-  for (const file of readdirSync(webDir).filter((name) => name.endsWith('.html'))) {
-    assert.match(readFileSync(path.join(webDir, file), 'utf8'), /<body class="has-sidebar">/, file);
-  }
-  const navSource = readFileSync(path.join(webDir, 'nav.js'), 'utf8');
-  assert.match(navSource, /document\.body\.classList\.add\('nav-ready'\)/);
-  const styles = readFileSync(path.join(webDir, 'styles.css'), 'utf8');
-  assert.match(styles, /body\.has-sidebar:not\(\.nav-ready\) > main \{\s*visibility: hidden;\s*animation: daygle-nav-reveal 0s linear 1s forwards;/);
-  assert.match(styles, /@keyframes daygle-nav-reveal \{ to \{ visibility: visible; \} \}/);
 });

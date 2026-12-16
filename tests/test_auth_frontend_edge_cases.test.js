@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { loadPage } from './helpers/page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const utilsSource = readFileSync(path.resolve(here, '../web/utils.js'), 'utf8');
@@ -513,22 +514,30 @@ describe('setApiAuth dispatches auth-state-changed event', () => {
 // it unguarded throws instead of rendering its defaults.
 
 describe('cached-user consumers tolerate a null user', () => {
-  const profileSource = readFileSync(path.resolve(here, '../web/profile.js'), 'utf8');
-
-  test('renderProfile normalises its argument before reading fields', () => {
-    const start = profileSource.indexOf('function renderProfile(user)');
-    assert.ok(start !== -1, 'renderProfile should exist');
-    const end = profileSource.indexOf('\n}', start);
-    const body = profileSource.slice(start, end);
-    assert.match(body, /const u = user \|\| \{\};/,
-      'renderProfile must normalise a null user before reading its fields');
-    // No unguarded `user.<field>` read survives in the body.
-    assert.doesNotMatch(body, /[^.\w]user\.\w/,
-      'renderProfile must not read fields off a possibly-null user');
+  test('the profile page renders its defaults for a null user', async () => {
+    const page = await loadPage('profile.html', { url: 'http://camera.test/profile' });
+    try {
+      page.window.renderProfile(null);
+      const form = page.$('#profileForm');
+      assert.equal(form.elements.username.value, '');
+      assert.equal(form.elements.email.value, '');
+      assert.equal(form.elements.timezone.value, 'Australia/Sydney');
+      assert.deepEqual(page.errors, []);
+    } finally {
+      page.close();
+    }
   });
 
-  test('setApiAuth keeps null as the canonical empty user', () => {
+  test('setApiAuth keeps null as the canonical empty user', async () => {
     // The contract the consumer test above depends on.
-    assert.match(utilsSource, /window\.daygleAuth\.user = user \|\| null;/);
+    const page = await loadPage('profile.html', { url: 'http://camera.test/profile' });
+    try {
+      for (const empty of [undefined, '', 0, false, null]) {
+        page.window.setApiAuth(empty, 'csrf', '');
+        assert.equal(page.window.daygleAuth.user, null, `${String(empty)} becomes null`);
+      }
+    } finally {
+      page.close();
+    }
   });
 });
