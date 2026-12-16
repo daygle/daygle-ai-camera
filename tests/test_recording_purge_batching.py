@@ -354,10 +354,12 @@ def test_cleanup_does_not_hold_write_lock_while_file_scan_is_blocked(
         tmp_path / 'empty-1.mp4',
         tmp_path / 'good-2.mp4',
         tmp_path / 'empty-3.mp4',
+        tmp_path / 'good-4.mp4',
     ]
     paths[0].touch()
     paths[1].write_bytes(b'video')
     paths[2].touch()
+    paths[3].write_bytes(b'video')
     ids = _bulk_add_recordings(database, [
         (now, str(path), None) for path in paths
     ])
@@ -365,7 +367,7 @@ def test_cleanup_does_not_hold_write_lock_while_file_scan_is_blocked(
     release = threading.Event()
 
     def blocking_safe_path(raw, **_kwargs):
-        if str(raw) == str(paths[1]):
+        if str(raw) == str(paths[3]):
             blocked.set()
             assert release.wait(5)
         return Path(raw) if raw else None
@@ -387,6 +389,9 @@ def test_cleanup_does_not_hold_write_lock_while_file_scan_is_blocked(
         write_error = None
         try:
             with closing(sqlite3.connect(str(database.database_path), timeout=0.5)) as conn:
+                assert conn.execute(
+                    'SELECT 1 FROM recordings WHERE id = ?', (ids[0],),
+                ).fetchone() is None, 'the earlier page was not deleted before the block'
                 conn.execute(
                     'INSERT INTO app_settings(key, value, updated_at) VALUES (?, ?, ?)',
                     ('cleanup-concurrent-write', 'ok', '2026-01-01T00:00:00+00:00'),
