@@ -54,9 +54,26 @@ test('diagnostic-only tracks retain static event overlay and dropped boxes', () 
 
 
 test('overlay boxes and label backgrounds use readable transparency', () => {
-  assert.match(overlaySource, /const OVERLAY_BOX_ALPHA = 0\.78;/);
-  assert.match(overlaySource, /rgba\(7, 11, 19, 0\.58\)/);
-  assert.match(overlaySource, /ctx\.globalAlpha = OVERLAY_BOX_ALPHA;/);
+  // A 2D context that records the alpha and fill each shape is drawn with.
+  const drawn = [];
+  const state = { globalAlpha: 1, fillStyle: '', strokeStyle: '' };
+  const ctx = new Proxy(state, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (prop === 'measureText') return (text) => ({ width: String(text).length * 6 });
+      return (...args) => drawn.push({ op: prop, alpha: target.globalAlpha, fill: target.fillStyle, args });
+    },
+    set(target, prop, value) { target[prop] = value; return true; },
+  });
+  const canvas = { width: 640, height: 360, clientWidth: 640, clientHeight: 360, getContext: () => ctx };
+  const frame = { clientWidth: 640, clientHeight: 360 };
+  sandbox.drawDetectionBoxesOnCanvas(canvas, [detection(0.1)], frame);
+  const boxes = drawn.filter(({ op }) => op === 'strokeRect');
+  assert.equal(boxes.length, 1);
+  assert.equal(boxes[0].alpha, 0.78, 'boxes are drawn slightly see-through');
+  assert.equal(state.globalAlpha, 1, 'the alpha is restored after the box');
+  const labelBackground = drawn.find(({ op, fill }) => /fill|roundRect/.test(op) && fill === 'rgba(7, 11, 19, 0.58)');
+  assert.ok(labelBackground, 'the label sits on a translucent dark background');
 });
 
 
