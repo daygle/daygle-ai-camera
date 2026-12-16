@@ -59,6 +59,48 @@ test('a gallery load superseded by a newer one is discarded', async () => {
   }
 });
 
+test('a filter refresh cancels a pending gallery render before showing No Snapshots', async () => {
+  const frames = [];
+  const initial = Array.from({ length: 100 }, (_, index) => snapshot(
+    index + 1,
+    new Date(Date.now() - index * 1000).toISOString(),
+  ));
+  const page = await loadPage('snapshots.html', {
+    url: 'http://camera.test/snapshots',
+    beforeScripts(window) {
+      window.requestAnimationFrame = (callback) => {
+        frames.push(callback);
+        return frames.length;
+      };
+      window.cancelAnimationFrame = (id) => {
+        if (id > 0) frames[id - 1] = null;
+      };
+    },
+    api: {
+      'GET /api/cameras': { cameras: [{ id: 'c1', name: 'Front' }] },
+      'GET /api/library/facets': {},
+      'GET /api/snapshots': { items: initial },
+    },
+  });
+  try {
+    assert.ok(page.$('[data-snapshot-row="1"]'));
+    assert.equal(page.$('[data-snapshot-row="100"]'), null, 'later rows wait for the pending frame');
+    assert.ok(frames.length > 0, 'a deferred render frame is pending');
+
+    page.route('GET /api/snapshots', { items: [] });
+    await page.window.loadSnapshots();
+    await page.settle();
+    assert.match(page.text('#snapshotGallery'), /No Snapshots Match the Current Filters/);
+
+    for (const frame of frames.splice(0)) frame?.();
+    await page.settle();
+    assert.equal(page.$$('[data-snapshot-row]').length, 0, 'the stale render must not append cards');
+    assert.match(page.text('#snapshotGallery'), /No Snapshots Match the Current Filters/);
+  } finally {
+    page.close();
+  }
+});
+
 test('replacing the gallery unobserves the removed snapshot images', async () => {
   const observed = [];
   const unobserved = [];

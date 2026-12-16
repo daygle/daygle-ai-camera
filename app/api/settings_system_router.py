@@ -47,6 +47,7 @@ from app.request_helpers import admin_json_object, write_audit_log
 from app.backup import (
     DATABASE_RESTORE_LOCK,
     FULL_BACKUP_MAX_UNCOMPRESSED_BYTES,
+    FullRestoreRollbackError,
     create_database_backup,
     create_full_backup,
     overwrite_database_from_file,
@@ -196,6 +197,8 @@ async def restore_database(request: Request, db=Depends(get_database)):
             else:
                 await run_in_threadpool(overwrite_database_from_file, restore_temp)
                 restore_result = None
+        except FullRestoreRollbackError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
         except sqlite3.Error as exc:
             raise HTTPException(status_code=500, detail=f'Backup restore failed: {exc}') from exc
         await run_in_threadpool(refresh_runtime_after_database_restore)

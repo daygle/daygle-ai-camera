@@ -226,11 +226,18 @@ function wireLoadMore() {
   setLoadMoreSentinel('snapshots', sentinel, loadMoreSnapshots);
 }
 
+function cancelGalleryRender() {
+  if (els.gallery && els.gallery._daygleRenderCancel) {
+    els.gallery._daygleRenderCancel();
+  }
+}
+
 function renderGallery() {
   const snapshots = visibleSnapshots();
   renderStats(snapshots);
   updateSnapshotCount();
   if (!els.gallery) return;
+  cancelGalleryRender();
   snapshotsRowsReady = false;
   if (!snapshots.length) {
     releaseMediaLifecycle(els.gallery);
@@ -346,6 +353,7 @@ async function loadSnapshots() {
   snapshotsLoadSession += 1;
   const session = snapshotsLoadSession;
   if (els.gallery) {
+    cancelGalleryRender();
     releaseMediaLifecycle(els.gallery);
     els.gallery.innerHTML = '<p class="muted">Loading snapshots…</p>';
   }

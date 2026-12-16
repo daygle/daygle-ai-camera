@@ -682,6 +682,7 @@ def test_recording_retention_purge_deletes_metadata_and_files(tmp_path, monkeypa
         status, _headers, purged = admin.request('/api/recordings/purge', method='POST', headers={'X-CSRF-Token': admin_csrf})
         assert status == 200
         assert purged['purged'] == 1
+        assert [row['id'] for row in purged['recordings']] == [recording_id]
         assert purged['files_deleted'] == expected_media_files_deleted
         assert not file_path.exists()
         assert not metadata_path.exists()

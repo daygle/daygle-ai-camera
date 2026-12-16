@@ -70,6 +70,10 @@ FULL_BACKUP_MAX_MEMBERS = 200_000
 FULL_BACKUP_MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024 * 1024
 
 
+class FullRestoreRollbackError(RuntimeError):
+    """A full restore failed and media rollback could not finish cleanly."""
+
+
 def _normalize_ddl(sql: str | None) -> str:
     """Normalise a CREATE statement for allowlist comparison.
 
@@ -614,26 +618,48 @@ def _commit_staged_files(staged: list[tuple[Path, Path]]) -> list[tuple[Path, Pa
                 except BaseException:
                     backup_file.unlink(missing_ok=True)
                     raise
+            committed_entry = (target_file, backup_file)
             try:
                 os.replace(temp_file, target_file)
             except BaseException:
-                if backup_file is not None:
-                    os.replace(backup_file, target_file)
+                # Include this target in the single rollback below. The old file
+                # was already moved to ``backup_file``, so it must be restored
+                # with the earlier committed files.
+                committed.append(committed_entry)
                 raise
-            committed.append((target_file, backup_file))
-    except BaseException:
-        _rollback_committed_files(committed)
+            committed.append(committed_entry)
+    except BaseException as exc:
+        failures = _rollback_committed_files(committed)
+        if failures:
+            raise _rollback_failure_error(failures, exc) from exc
         raise
     return committed
 
 
-def _rollback_committed_files(committed: list[tuple[Path, Path | None]]) -> None:
+def _rollback_committed_files(committed: list[tuple[Path, Path | None]]) -> list[str]:
+    failures: list[str] = []
     for target_file, backup_file in reversed(committed):
-        with contextlib.suppress(OSError):
+        try:
             if backup_file is not None:
                 os.replace(backup_file, target_file)
             else:
                 target_file.unlink(missing_ok=True)
+        except OSError as exc:
+            if backup_file is not None:
+                failures.append(
+                    f'restore original {target_file} from saved copy {backup_file}: {exc}'
+                )
+            else:
+                failures.append(f'remove restored file {target_file}: {exc}')
+    return failures
+
+
+def _rollback_failure_error(failures: list[str], cause: BaseException) -> FullRestoreRollbackError:
+    return FullRestoreRollbackError(
+        'Full restore failed and media rollback was incomplete. Manual recovery is required: '
+        'original files saved in .restore-old-* copies must be restored. '
+        f'Failed rollback actions: {"; ".join(failures)}. Original error: {cause}'
+    )
 
 
 def _discard_commit_backups(committed: list[tuple[Path, Path | None]]) -> None:
@@ -680,8 +706,10 @@ def restore_full_backup(path: Path) -> dict[str, Any]:
             committed = _commit_staged_files(staged_files)
             try:
                 overwrite_database_from_file(staged_database)
-            except BaseException:
-                _rollback_committed_files(committed)
+            except BaseException as exc:
+                failures = _rollback_committed_files(committed)
+                if failures:
+                    raise _rollback_failure_error(failures, exc) from exc
                 raise
             _discard_commit_backups(committed)
         finally:
@@ -945,7 +973,13 @@ def schedule_recordings_retention() -> bool:
     return True
 
 
-def purge_recordings_by_policy(*, force: bool = False) -> dict[str, Any]:
+def purge_recordings_by_policy(
+    *, force: bool = False, include_recordings: bool | None = None,
+) -> dict[str, Any]:
+    # Manual purges historically returned the deleted recording rows. Automatic
+    # sweeps stream batches and keep no row copies in memory.
+    if include_recordings is None:
+        include_recordings = force
     recording_settings = effective_recording_config()
     if not force and (not normalize_bool_setting(recording_settings.get('auto_purge_enabled', True), True)):
         return {
@@ -989,48 +1023,93 @@ def purge_recordings_by_policy(*, force: bool = False) -> dict[str, Any]:
     # Capture linked events while the recording rows still exist. Events with
     # another surviving recording are retained by the database cleanup below.
     linked_event_ids: list[int] = []
-    purged = _state.database.purge_recordings(
-        older_than=older_than,
-        max_storage_bytes=max_storage_bytes,
-        _linked_event_ids=linked_event_ids,
-    )
+    purged_recordings: list[dict[str, Any]] = []
     bytes_deleted = 0
     files_deleted = 0
-    for recording in purged:
-        file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
-        if file_path is None:
-            continue
-        # The purge rows are already gone from the database at this point, so a
-        # file that vanishes between the checks and the stat (another delete, a
-        # concurrent sweep) must not raise: that aborted retention before
-        # ``delete_recording_files``/``_sweep_orphans_after_retention`` ran and
-        # left the remaining media on disk with no row pointing at it.
-        with contextlib.suppress(OSError):
-            if file_path.is_file():
-                bytes_deleted += file_path.stat().st_size
-                files_deleted += 1
-    delete_recording_files(purged)
-    # Remove events whose only media was the recordings just purged, then
-    # age out older frameless/snapshot-only events. The database methods keep
-    # events that are still backed by another recording.
-    removed_events = _state.database.purge_events_without_recordings(linked_event_ids)
+    purged_count = 0
+    events_purged = 0
+    snapshot_files_deleted = 0
+    snapshot_bytes_deleted = 0
+    handled_event_index = 0
+
+    def delete_event_snapshots(events: list[dict[str, Any]]) -> None:
+        nonlocal snapshot_files_deleted, snapshot_bytes_deleted
+        if not events:
+            return
+        deleted_files, deleted_bytes = delete_snapshot_files(events)
+        snapshot_files_deleted += deleted_files
+        snapshot_bytes_deleted += deleted_bytes
+
+    def purge_pending_linked_events() -> None:
+        nonlocal handled_event_index, events_purged
+        if handled_event_index >= len(linked_event_ids):
+            return
+        pending_event_ids = linked_event_ids[handled_event_index:]
+        removed = _state.database.purge_events_without_recordings(pending_event_ids)
+        handled_event_index = len(linked_event_ids)
+        events_purged += len(removed)
+        delete_event_snapshots(removed)
+
+    def handle_purged_batch(batch: list[dict[str, Any]]) -> None:
+        nonlocal bytes_deleted, files_deleted, purged_count
+        purged_count += len(batch)
+        if include_recordings:
+            purged_recordings.extend(batch)
+        # Clean up events for this committed batch now. A later batch can fail,
+        # and a retry cannot rediscover these events after the recording rows
+        # are gone and their links are cleared.
+        purge_pending_linked_events()
+        for recording in batch:
+            file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
+            if file_path is None:
+                continue
+            # The purge rows are already gone from the database at this point,
+            # so a file that vanishes between the checks and the stat (another
+            # delete, a concurrent sweep) must not raise: that aborted retention
+            # before ``delete_recording_files``/the orphan sweep ran and left the
+            # remaining media on disk with no row pointing at it.
+            with contextlib.suppress(OSError):
+                if file_path.is_file():
+                    bytes_deleted += file_path.stat().st_size
+                    files_deleted += 1
+        delete_recording_files(batch)
+
+    try:
+        _state.database.purge_recordings(
+            older_than=older_than,
+            max_storage_bytes=max_storage_bytes,
+            _linked_event_ids=linked_event_ids,
+            _on_purged_batch=handle_purged_batch,
+        )
+    except BaseException:
+        # If a later batch fails after an earlier batch committed, remove the
+        # events linked only to the committed batches before the retry runs.
+        with contextlib.suppress(Exception):
+            purge_pending_linked_events()
+        raise
+    purge_pending_linked_events()
     if older_than is not None:
         # With no age bound (an explicit "keep indefinitely") there is nothing
         # to age out; skip the sweep rather than bind a NULL cutoff that can
         # only ever match nothing.
-        removed_events.extend(
-            _state.database.purge_expired_events_without_recordings(older_than)
+        expired_events = _state.database.purge_expired_events_without_recordings(older_than)
+        events_purged += len(expired_events)
+        delete_event_snapshots(expired_events)
+    if include_recordings:
+        # Preserve the manual purge API's oldest-first order even when a
+        # size-based sweep streams batches newest-first.
+        purged_recordings.sort(
+            key=lambda row: (str(row.get('started_at') or ''), int(row['id']))
         )
-    snapshot_files_deleted, snapshot_bytes_deleted = delete_snapshot_files(removed_events)
     _sweep_orphans_after_retention()
     return {
-        'purged': len(purged),
+        'purged': purged_count,
         'files_deleted': files_deleted,
         'bytes_deleted': bytes_deleted,
-        'events_purged': len(removed_events),
+        'events_purged': events_purged,
         'snapshot_files_deleted': snapshot_files_deleted,
         'snapshot_bytes_deleted': snapshot_bytes_deleted,
-        'recordings': purged,
+        'recordings': purged_recordings if include_recordings else [],
     }
 
 
