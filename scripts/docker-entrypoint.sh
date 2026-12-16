@@ -16,11 +16,20 @@
 # The app reads the config via DAYGLE_CONFIG=/data/config.yaml (set in the
 # Dockerfile) and app/settings.py falls back to its built-in defaults for
 # anything the seed file omits.
+#
+# A named or bind volume mounted at /app/models hides the files baked into
+# that directory in the image. On every boot this script copies missing
+# image-provided model metadata from /app/model-seeds into /app/models, so
+# existing volumes receive new label files without overwriting local edits or
+# downloaded models.
 
 set -eu
 
+APP_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 CONFIG_FILE="${DAYGLE_CONFIG:-/data/config.yaml}"
-EXAMPLE_CONFIG="/app/config.example.yaml"
+EXAMPLE_CONFIG="${APP_DIR}/config.example.yaml"
+MODELS_DIR="${APP_DIR}/models"
+MODEL_SEED_DIR="${APP_DIR}/model-seeds"
 
 if [ ! -f "${CONFIG_FILE}" ]; then
     echo "[entrypoint] Seeding bootstrap config at ${CONFIG_FILE}"
@@ -72,6 +81,18 @@ destination.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8"
 PY
 else
     echo "[entrypoint] Using existing config at ${CONFIG_FILE}"
+fi
+
+mkdir -p "${MODELS_DIR}"
+if [ -d "${MODEL_SEED_DIR}" ]; then
+    for seed_file in "${MODEL_SEED_DIR}"/*; do
+        [ -f "${seed_file}" ] || continue
+        target_file="${MODELS_DIR}/${seed_file##*/}"
+        if [ ! -e "${target_file}" ] && [ ! -L "${target_file}" ]; then
+            cp "${seed_file}" "${target_file}"
+            echo "[entrypoint] Seeded model metadata at ${target_file}"
+        fi
+    done
 fi
 
 # The app also writes its rotating file log under <app>/data/logs (see

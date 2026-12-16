@@ -93,6 +93,9 @@ ENV DAYGLE_ONNXRUNTIME_VARIANT=
 COPY app/ /app/app/
 COPY web/ /app/web/
 COPY models/ /app/models/
+# Keep an unshadowed copy of the image's model metadata so the entrypoint can
+# seed missing files into an existing /app/models volume at startup.
+COPY models/ /app/model-seeds/
 COPY config.example.yaml /app/config.example.yaml
 COPY scripts/docker-entrypoint.sh /app/scripts/docker-entrypoint.sh
 
