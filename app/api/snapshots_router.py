@@ -23,6 +23,7 @@ from app.deps import get_database
 # another user is hidden entirely). Kept on events_router as the canonical
 # home; if it ever moves, update this import in lockstep.
 from app.api.events_router import _scope_event_recordings
+from app.live_snapshot import reclassified_snapshot_detections
 from app.media_utils import safe_storage_path
 from app.pagination import decode_cursor, encode_cursor
 from app.request_helpers import DbRowId, write_audit_log
@@ -71,9 +72,17 @@ def snapshots(
         sort=sort,
         false_positive=false_positive,
     )
-    scoped = [_scope_event_recordings(event, user) for event in snapshot_list]
+    items = []
+    for event in snapshot_list:
+        scoped = _scope_event_recordings(event, user)
+        if scoped is None:
+            continue
+        revised_detections = reclassified_snapshot_detections(scoped.get('detections') or [])
+        if revised_detections is not None:
+            scoped = {**scoped, 'snapshot_detections': revised_detections}
+        items.append(scoped)
     return {
-        'items': [event for event in scoped if event is not None],
+        'items': items,
         'next_cursor': (
             encode_cursor('snapshots', sort, next_cursor[0], next_cursor[1])
             if next_cursor else None

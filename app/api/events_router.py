@@ -14,6 +14,7 @@ from app.live_snapshot import (
     SNAPSHOT_THUMB_MAX_WIDTH,
     filter_object_priority_detections,
     overlay_detection_rows,
+    reclassified_snapshot_detections,
     render_live_snapshot_jpeg_overlay,
 )
 from app.pagination import decode_cursor, encode_cursor
@@ -155,7 +156,7 @@ def event_snapshot(
     event_id: DbRowId,
     request: Request,
     boxes: bool = Query(True, description='Draw green detection boxes on the snapshot (as in alert emails).'),
-    thumb: bool = Query(False, description='Serve the capture-time gallery thumbnail (416px wide) when one was stored; otherwise downscale on the fly.'),
+    thumb: bool = Query(False, description='Serve a 416px-wide gallery thumbnail.'),
     db=Depends(get_database),
 ):
     """Serve the event's saved snapshot, annotated with the same green
@@ -176,7 +177,9 @@ def event_snapshot(
     snapshot_path = safe_storage_path(event.get('snapshot_path'), roots=('snapshots_dir',))
     if snapshot_path is None or not snapshot_path.exists() or not snapshot_path.is_file():
         raise HTTPException(status_code=404, detail='Event snapshot not found')
-    if thumb and boxes:
+    detections = event.get('detections') or []
+    revised_detections = reclassified_snapshot_detections(detections) if boxes else None
+    if thumb and boxes and revised_detections is None:
         # Capture-time thumbnail: serve the stored file verbatim instead of
         # decoding, annotating and re-encoding the full-resolution frame for
         # every gallery row. Only for the annotated variant - the stored file
@@ -189,11 +192,12 @@ def event_snapshot(
                 headers={'Cache-Control': 'private, max-age=300'},
             )
     raw_bytes = snapshot_path.read_bytes()
-    # Events created before thumbnails were captured have no stored file and
-    # still render here - same pipeline as build_event_thumbnail ran at capture
-    # time, so both paths draw identical boxes.
+    # Render older events without stored thumbnails and events whose labels
+    # have changed since their capture-time thumbnail was drawn.
+    if revised_detections is not None:
+        detections = revised_detections
     overlay_detections = filter_object_priority_detections(
-        overlay_detection_rows(event.get('detections') or [])
+        overlay_detection_rows(detections)
     ) if boxes else []
     image_bytes = render_live_snapshot_jpeg_overlay(
         raw_bytes,
@@ -203,7 +207,7 @@ def event_snapshot(
     return Response(
         content=image_bytes,
         media_type='image/jpeg',
-        headers={'Cache-Control': 'private, max-age=300'},
+        headers={'Cache-Control': 'private, no-cache' if revised_detections is not None else 'private, max-age=300'},
     )
 
 

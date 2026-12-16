@@ -17,6 +17,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from tests.support import (
     add_event,
     _load_app,
@@ -484,6 +486,64 @@ def test_snapshot_thumb_serves_the_capture_time_thumbnail_when_stored(tmp_path, 
         status, _headers, raw = admin.request(f'/api/events/{event_id}/snapshot?thumb=1&boxes=false')
         assert status == 200
         assert raw != thumb_bytes
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(('cat_box', 'visible_scores'), [
+    ({'x': 0.710, 'y': 0.565, 'width': 0.137, 'height': 0.150}, [0.82]),
+    ({'x': 0.700, 'y': 0.550, 'width': 0.171, 'height': 0.410}, [0.82, 0.77]),
+], ids=['duplicate-head-box', 'nearby-person'])
+def test_reclassified_snapshot_refreshes_thumbnail_and_gallery(tmp_path, monkeypatch, cat_box, visible_scores):
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    state = _m().state
+    from app.api import events_router
+
+    original_renderer = events_router.render_live_snapshot_jpeg_overlay
+    rendered = []
+
+    def capture_overlay(image, rows, *, max_width=None):
+        rendered.append((max_width, [(row['label'], row['confidence']) for row in rows]))
+        return original_renderer(image, rows, max_width=max_width)
+
+    monkeypatch.setattr(events_router, 'render_live_snapshot_jpeg_overlay', capture_overlay)
+    server, thread, base_url = _server(app)
+    admin = LocalClient(base_url)
+    try:
+        _setup_admin(admin)
+        _login(admin)
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'driveway.png')
+        thumb_bytes = b'\xff\xd8\xff\xe0capture-time-thumbnail\xff\xd9'
+        thumbnail_path = state.storage.save_image_snapshot(thumb_bytes, 'driveway.thumb.jpg')
+        event_id = add_event(
+            state.database, created_at=datetime.now(timezone.utc).isoformat(), source='rtsp',
+            snapshot_path=snapshot_path, thumbnail_path=thumbnail_path,
+            detections=[
+                {'label': 'person', 'confidence': 0.82,
+                 'box': {'x': 0.635, 'y': 0.583, 'width': 0.168, 'height': 0.415}},
+                {'label': 'cat', 'confidence': 0.77, 'box': cat_box},
+            ],
+        )
+        snapshot_url = f'/api/events/{event_id}/snapshot'
+        assert admin.request(f'{snapshot_url}?thumb=1')[2] == thumb_bytes
+
+        state.database.set_detection_verdicts(event_id, {'person': {'status': 'confirmed'}}, source='check')
+        assert state.database.reclassify_event_detections(event_id, {'cat': 'person'}) == 1
+
+        status, _headers, page = admin.request('/api/snapshots')
+        assert status == 200
+        event = next(event for event in page['items'] if event['id'] == event_id)
+        assert [row['confidence'] for row in event['snapshot_detections']] == visible_scores
+        assert [row['confidence'] for row in event['detections']] == [0.82, 0.77]
+        assert event['detections'][1]['original_label'] == 'cat'
+
+        status, _headers, updated_thumb = admin.request(f'{snapshot_url}?thumb=1')
+        assert status == 200
+        assert updated_thumb != thumb_bytes
+        assert admin.request(snapshot_url)[0] == 200
+        expected_overlay = [('person', score) for score in visible_scores]
+        assert rendered == [(events_router.SNAPSHOT_THUMB_MAX_WIDTH, expected_overlay), (None, expected_overlay)]
     finally:
         server.should_exit = True
         thread.join(timeout=5)

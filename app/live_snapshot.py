@@ -151,6 +151,34 @@ def overlay_detection_rows(detections: list[dict[str, Any]] | None) -> list[dict
     return rows
 
 
+def reclassified_snapshot_detections(detections: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Return the current display rows if capture-time labels have changed."""
+    relabeled = [index for index, row in enumerate(detections) if row.get('ai_status') == 'reclassified']
+    if not relabeled:
+        return None
+
+    # A verifier can see the already confirmed person in a crop around a
+    # mislabeled feature of that person. Hide only the resulting duplicate
+    # in the snapshot. Keep ordinary overlapping boxes and the saved verdicts.
+    rows_with_boxes = overlay_detection_rows(detections)
+    confirmed_with_boxes = [
+        overlay for row, overlay in zip(detections, rows_with_boxes, strict=True)
+        if row.get('ai_status') == 'confirmed'
+    ]
+    hidden = set()
+    for index in relabeled:
+        candidate = rows_with_boxes[index]
+        for existing in confirmed_with_boxes:
+            if candidate['label'] != existing['label']:
+                continue
+            coverage = _box_overlap_ratio(candidate['box'], existing['box'])
+            reverse = _box_overlap_ratio(existing['box'], candidate['box'])
+            if (coverage >= 0.55 and reverse <= 0.25) or (coverage >= 0.9 and reverse >= 0.9):
+                hidden.add(index)
+                break
+    return [row for index, row in enumerate(detections) if index not in hidden]
+
+
 def build_event_thumbnail(image_bytes: bytes, detections: list[dict[str, Any]] | None) -> bytes | None:
     """Render the gallery thumbnail for a captured frame, or ``None``.
 
