@@ -58,3 +58,43 @@ test('a gallery load superseded by a newer one is discarded', async () => {
     page.close();
   }
 });
+
+test('replacing the gallery unobserves the removed snapshot images', async () => {
+  const observed = [];
+  const unobserved = [];
+  let calls = 0;
+  const page = await loadPage('snapshots.html', {
+    url: 'http://camera.test/snapshots',
+    beforeScripts(window) {
+      // jsdom does not implement IntersectionObserver; this fake makes the
+      // media lifecycle's observe/unobserve calls visible.
+      window.IntersectionObserver = class {
+        observe(target) { observed.push(target); }
+        unobserve(target) { unobserved.push(target); }
+        disconnect() {}
+      };
+    },
+    api: {
+      'GET /api/cameras': { cameras: [{ id: 'c1', name: 'Front' }] },
+      'GET /api/library/facets': {},
+      'GET /api/snapshots': () => {
+        calls += 1;
+        return { items: calls === 1 ? [snapshot(7, new Date().toISOString())] : [] };
+      },
+    },
+  });
+  try {
+    const img = page.$('#snapshotGallery img.lazy-media');
+    assert.ok(img, 'the snapshot image is rendered');
+    assert.ok(observed.includes(img), 'the rendered snapshot image is observed');
+
+    // A direct gallery replacement (loading state, then empty result) must
+    // release the old image instead of leaving it attached to the observer.
+    await page.window.loadSnapshots();
+    await page.settle();
+    assert.ok(unobserved.includes(img), 'the removed snapshot image is unobserved');
+    assert.equal(page.$('#snapshotGallery img.lazy-media'), null);
+  } finally {
+    page.close();
+  }
+});

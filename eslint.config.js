@@ -59,6 +59,7 @@ const WEB_SHARED_GLOBALS = {
   // screen synchronously and append the rest across frames; offscreen <video>
   // and lazy images are released and restored by a shared observer.
   observeMediaLifecycle: 'readonly',
+  releaseMediaLifecycle: 'readonly',
   renderIncrementally: 'readonly',
   cameraLabel: 'readonly',
   collectRecordingFaceIdentities: 'readonly',
