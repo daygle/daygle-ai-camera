@@ -278,6 +278,132 @@ def test_size_purge_does_not_hold_write_lock_while_checking_later_files(
     assert purged_ids == [ids[2]]
 
 
+def test_cleanup_incomplete_recordings_scans_and_deletes_in_bounded_pages(
+    tmp_path, monkeypatch,
+) -> None:
+    recordings_repo = importlib.import_module('app.db.recordings')
+    monkeypatch.setattr(
+        recordings_repo,
+        'safe_storage_path',
+        lambda raw, **_kwargs: Path(raw) if raw else None,
+    )
+    monkeypatch.setattr(recordings_repo, '_SQLITE_BATCH_SIZE', 2)
+    database = _new_database(tmp_path, 'cleanup.sqlite3')
+    batch_sizes = _record_child_batch_sizes(database, monkeypatch)
+    now = '2026-01-01T00:00:00+00:00'
+    paths = [
+        tmp_path / 'empty-1.mp4',
+        tmp_path / 'empty-2.mp4',
+        tmp_path / 'good.mp4',
+        tmp_path / 'empty-4.mp4',
+        tmp_path / 'missing.mp4',
+    ]
+    for path in (paths[0], paths[1], paths[3]):
+        path.touch()
+    paths[2].write_bytes(b'video')
+    ids = _bulk_add_recordings(database, [
+        (now, str(path), None) for path in paths
+    ])
+    database.add_recording_labels(ids[0], ['person'])
+    traced_sql: list[str] = []
+    original_connect = database.connect
+
+    @contextmanager
+    def traced_connect():
+        with original_connect() as connection:
+            connection.set_trace_callback(traced_sql.append)
+            yield connection
+            connection.set_trace_callback(None)
+
+    monkeypatch.setattr(database, 'connect', traced_connect)
+
+    removed = database.cleanup_incomplete_recordings()
+    monkeypatch.setattr(database, 'connect', original_connect)
+
+    assert [row['id'] for row in removed] == [ids[0], ids[1], ids[3]]
+    assert batch_sizes == [2, 1]
+    assert max(batch_sizes) <= 2
+    assert database.get_recording(ids[2]) is not None
+    assert database.get_recording(ids[4]) is not None
+    assert all(database.get_recording(recording_id) is None for recording_id in (ids[0], ids[1], ids[3]))
+    with database.connect() as connection:
+        assert connection.execute(
+            'SELECT COUNT(*) FROM recording_labels WHERE recording_id = ?',
+            (ids[0],),
+        ).fetchone()[0] == 0
+    cleanup_queries = [
+        sql for sql in traced_sql
+        if 'SELECT * FROM recordings' in sql
+    ]
+    assert len(cleanup_queries) >= 4
+    assert any(
+        'WHERE id >' in sql and 'ORDER BY id ASC LIMIT' in sql
+        for sql in cleanup_queries
+    )
+    assert all('LIMIT' in sql for sql in cleanup_queries)
+
+
+def test_cleanup_does_not_hold_write_lock_while_file_scan_is_blocked(
+    tmp_path, monkeypatch,
+) -> None:
+    recordings_repo = importlib.import_module('app.db.recordings')
+    monkeypatch.setattr(recordings_repo, '_SQLITE_BATCH_SIZE', 2)
+    database = _new_database(tmp_path, 'cleanup-lock.sqlite3')
+    now = '2026-01-01T00:00:00+00:00'
+    paths = [
+        tmp_path / 'empty-1.mp4',
+        tmp_path / 'good-2.mp4',
+        tmp_path / 'empty-3.mp4',
+    ]
+    paths[0].touch()
+    paths[1].write_bytes(b'video')
+    paths[2].touch()
+    ids = _bulk_add_recordings(database, [
+        (now, str(path), None) for path in paths
+    ])
+    blocked = threading.Event()
+    release = threading.Event()
+
+    def blocking_safe_path(raw, **_kwargs):
+        if str(raw) == str(paths[1]):
+            blocked.set()
+            assert release.wait(5)
+        return Path(raw) if raw else None
+
+    monkeypatch.setattr(recordings_repo, 'safe_storage_path', blocking_safe_path)
+    errors: list[BaseException] = []
+    removed: list[dict] = []
+
+    def run_cleanup() -> None:
+        try:
+            removed.extend(database.cleanup_incomplete_recordings())
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run_cleanup)
+    worker.start()
+    try:
+        assert blocked.wait(5), 'cleanup did not reach the blocked file check'
+        write_error = None
+        try:
+            with closing(sqlite3.connect(str(database.database_path), timeout=0.5)) as conn:
+                conn.execute(
+                    'INSERT INTO app_settings(key, value, updated_at) VALUES (?, ?, ?)',
+                    ('cleanup-concurrent-write', 'ok', '2026-01-01T00:00:00+00:00'),
+                )
+                conn.commit()
+        except sqlite3.OperationalError as exc:
+            write_error = exc
+    finally:
+        release.set()
+        worker.join(5)
+
+    assert write_error is None, f'concurrent write blocked during cleanup scan: {write_error}'
+    assert not worker.is_alive()
+    assert errors == []
+    assert [row['id'] for row in removed] == [ids[0], ids[2]]
+
+
 def test_size_purge_continuation_seeks_and_keeps_tied_order(
     tmp_path, monkeypatch,
 ) -> None:
