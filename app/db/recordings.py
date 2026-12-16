@@ -4,10 +4,11 @@ import contextlib
 import json
 import sqlite3
 import stat
+from collections.abc import Iterable
 from datetime import datetime, timedelta, UTC
 from typing import Any
 
-from app.db.batching import batched as _batched
+from app.db.batching import _SQLITE_BATCH_SIZE, batched as _batched
 from app.db.false_positives import recording_false_positive_filter, recording_false_positive_status
 from app.db.library_filters import recording_face_condition, recording_query_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
@@ -448,7 +449,7 @@ class RecordingsMixin:
             return cursor.rowcount > 0
 
     @staticmethod
-    def _purge_recording_children(db: sqlite3.Connection, recording_ids: list[int]) -> None:
+    def _purge_recording_children(db: sqlite3.Connection, recording_ids: Iterable[int]) -> None:
         """Remove rows that reference the given recordings, mirroring the schema's
         declared ``ON DELETE CASCADE`` (recording_labels) and ``ON DELETE SET
         NULL`` (alert_history.recording_id). SQLite does not enforce those
@@ -456,7 +457,7 @@ class RecordingsMixin:
         connection, so without this the labels would orphan and alert rows would
         keep a dangling recording_id. Call inside the same transaction, BEFORE
         deleting the ``recordings`` rows themselves."""
-        for batch in _batched([int(recording_id) for recording_id in recording_ids]):
+        for batch in _batched(int(recording_id) for recording_id in recording_ids):
             placeholders = ','.join('?' * len(batch))
             db.execute(f"DELETE FROM recording_labels WHERE recording_id IN ({placeholders})", batch)
             db.execute(f"UPDATE alert_history SET recording_id = NULL WHERE recording_id IN ({placeholders})", batch)
@@ -542,116 +543,166 @@ class RecordingsMixin:
             (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
         )
         with self.write_slot(), self.connect() as db:
-            purge_ids: set[int] = set()
+            rows: list[dict[str, Any]] = []
+            batch_size = _SQLITE_BATCH_SIZE
             if bound_older_than and max_storage_bytes is None:
-                # Age-only retention is fully index-filtered and needs no media stats.
-                purge_ids.update(
-                    int(row["id"])
-                    for row in db.execute(
-                        "SELECT id FROM recordings WHERE started_at < ? ORDER BY started_at ASC",
-                        (bound_older_than,),
-                    )
-                )
+                # Age-only retention is fully index-filtered and needs no media
+                # stats. Delete one bounded batch at a time so a large first
+                # sweep does not load every expired id and row into memory
+                # before deleting any row.
+                while True:
+                    candidate_ids = [
+                        int(row["id"])
+                        for row in db.execute(
+                            "SELECT id FROM recordings WHERE started_at < ? "
+                            "ORDER BY started_at ASC, id ASC LIMIT ?",
+                            (bound_older_than, batch_size),
+                        ).fetchall()
+                    ]
+                    if not candidate_ids:
+                        break
+                    rows.extend(self._purge_recording_batch(
+                        db, candidate_ids, _linked_event_ids,
+                    ))
             elif max_storage_bytes is not None:
-                # Stream compact rows newest-first. Once retained media exceeds
-                # the cap, every older recording must be evicted; no more sizes
-                # are needed for those rows. This preserves the same newest-first
-                # survivor set as an oldest-first total-and-subtract pass, while
-                # avoiding a stat sweep of the cold tail when the cap is reached.
-                candidates = db.execute(
-                    "SELECT id, started_at, created_at, file_path "
-                    "FROM recordings ORDER BY started_at DESC, id DESC"
-                )
+                # Stream compact rows newest-first in bounded pages. Once
+                # retained media exceeds the cap, every older recording must be
+                # evicted; no more sizes are needed for those rows. This
+                # preserves the same newest-first survivor set as an
+                # oldest-first total-and-subtract pass, while avoiding a stat
+                # sweep of the cold tail when the cap is reached. Keyset paging
+                # keeps the scan valid while each page's purge candidates are
+                # deleted in one bounded batch.
                 retained_bytes = 0
                 storage_limit_crossed = False
-                for row in candidates:
-                    recording_id = int(row["id"])
-                    if bound_older_than and str(row["started_at"]) < bound_older_than:
-                        purge_ids.add(recording_id)
-                        continue
-                    created_at = str(row["created_at"] or "")
-                    is_within_grace = created_at >= bound_grace_cutoff
-                    if storage_limit_crossed:
-                        # Older rows are over-cap and should be removed without
-                        # stats. A row created inside the grace window is left
-                        # for a later sweep even when its file already exists:
-                        # an event capture inserts its row at trigger time and
-                        # writes the media only after the post-event wait, so an
-                        # existing file can still be the clip ffmpeg is growing.
-                        # Requiring ``stat`` to fail protected only captures
-                        # that had not written a byte yet, and deleted a file
-                        # mid-render as soon as it appeared.
-                        if is_within_grace:
+                last_started_at: str | None = None
+                last_id: int | None = None
+                while True:
+                    if last_id is None:
+                        candidates = db.execute(
+                            "SELECT id, started_at, created_at, file_path "
+                            "FROM recordings ORDER BY started_at DESC, id DESC LIMIT ?",
+                            (batch_size,),
+                        ).fetchall()
+                    else:
+                        candidates = db.execute(
+                            "SELECT id, started_at, created_at, file_path "
+                            "FROM recordings "
+                            "WHERE (started_at, id) < (?, ?) "
+                            "ORDER BY started_at DESC, id DESC LIMIT ?",
+                            (last_started_at, last_id, batch_size),
+                        ).fetchall()
+                    if not candidates:
+                        break
+                    page_purge_ids: list[int] = []
+                    for row in candidates:
+                        recording_id = int(row["id"])
+                        if bound_older_than and str(row["started_at"]) < bound_older_than:
+                            page_purge_ids.append(recording_id)
                             continue
-                        purge_ids.add(recording_id)
-                        continue
-                    # Grace period: don't treat a recent missing file as an orphan.
-                    try:
-                        path = safe_storage_path(row["file_path"], roots=('recordings_dir',))
-                        if path is None:
-                            raise OSError('recording path is outside configured storage')
-                        size = path.stat().st_size
-                    except OSError:
-                        if not is_within_grace:
-                            purge_ids.add(recording_id)
-                        continue
-                    if size <= 0:
-                        # A chunk row registered before its first byte landed (a
-                        # crash between insert and the first write, or a stream
-                        # that produced no data) is not media: reclaim it here
-                        # instead of counting 0 bytes and keeping it until the
-                        # next start-up ``cleanup_incomplete_recordings``.
-                        if not is_within_grace:
-                            purge_ids.add(recording_id)
-                        continue
-                    # A browser-playback transcode (HEVC/incompatible-audio
-                    # cameras) is a second full copy of the clip; leaving it out
-                    # let real disk use reach ~2x the configured cap.
-                    with contextlib.suppress(OSError):
-                        size += recording_playback_sidecar_path(path).stat().st_size
-                    retained_bytes += size
-                    if retained_bytes > max_storage_bytes:
-                        # Same grace rule as above: never evict the media of a
-                        # capture that may still be writing it. Its size stays
-                        # counted, so this sweep evicts an older clip instead
-                        # and the next one removes the recent row once its
-                        # grace window has passed.
-                        if is_within_grace:
+                        created_at = str(row["created_at"] or "")
+                        is_within_grace = created_at >= bound_grace_cutoff
+                        if storage_limit_crossed:
+                            # Older rows are over-cap and should be removed
+                            # without stats. A row created inside the grace
+                            # window is left for a later sweep even when its
+                            # file already exists: an event capture inserts its
+                            # row at trigger time and writes the media only
+                            # after the post-event wait, so an existing file can
+                            # still be the clip ffmpeg is growing. Requiring
+                            # ``stat`` to fail protected only captures that had
+                            # not written a byte yet, and deleted a file
+                            # mid-render as soon as it appeared.
+                            if is_within_grace:
+                                continue
+                            page_purge_ids.append(recording_id)
                             continue
-                        purge_ids.add(recording_id)
-                        storage_limit_crossed = True
+                        # Grace period: don't treat a recent missing file as an orphan.
+                        try:
+                            path = safe_storage_path(row["file_path"], roots=('recordings_dir',))
+                            if path is None:
+                                raise OSError('recording path is outside configured storage')
+                            size = path.stat().st_size
+                        except OSError:
+                            if not is_within_grace:
+                                page_purge_ids.append(recording_id)
+                            continue
+                        if size <= 0:
+                            # A chunk row registered before its first byte
+                            # landed (a crash between insert and the first
+                            # write, or a stream that produced no data) is not
+                            # media: reclaim it here instead of counting 0
+                            # bytes and keeping it until the next start-up
+                            # ``cleanup_incomplete_recordings``.
+                            if not is_within_grace:
+                                page_purge_ids.append(recording_id)
+                            continue
+                        # A browser-playback transcode (HEVC/incompatible-audio
+                        # cameras) is a second full copy of the clip; leaving
+                        # it out let real disk use reach ~2x the configured cap.
+                        with contextlib.suppress(OSError):
+                            size += recording_playback_sidecar_path(path).stat().st_size
+                        retained_bytes += size
+                        if retained_bytes > max_storage_bytes:
+                            # Same grace rule as above: never evict the media
+                            # of a capture that may still be writing it. Its
+                            # size stays counted, so this sweep evicts an older
+                            # clip instead and the next one removes the recent
+                            # row once its grace window has passed.
+                            if is_within_grace:
+                                continue
+                            page_purge_ids.append(recording_id)
+                            storage_limit_crossed = True
+                    if page_purge_ids:
+                        rows.extend(self._purge_recording_batch(
+                            db, page_purge_ids, _linked_event_ids,
+                        ))
+                    last = candidates[-1]
+                    last_started_at = str(last["started_at"])
+                    last_id = int(last["id"])
+                    if len(candidates) < batch_size:
+                        break
             else:
                 # No active retention limits; preserve the previous no-op behavior.
                 return []
-            if not purge_ids:
-                return []
-            rows: list[dict[str, Any]] = []
-            for batch in _batched(sorted(purge_ids)):
-                placeholders = ','.join('?' * len(batch))
-                rows.extend(dict(row) for row in db.execute(
-                    f"SELECT * FROM recordings WHERE id IN ({placeholders})",
-                    batch,
-                ))
             rows.sort(key=lambda row: (str(row.get("started_at") or ""), int(row["id"])))
-            ordered_purge_ids = sorted(purge_ids)
-            if _linked_event_ids is not None:
-                for batch in _batched(ordered_purge_ids):
-                    placeholders = ','.join('?' * len(batch))
-                    linked_rows = db.execute(
-                        f"""
-                        SELECT DISTINCT id FROM events
-                        WHERE recording_id IN ({placeholders})
-                           OR id IN (SELECT event_id FROM recordings WHERE id IN ({placeholders}))
-                           OR id IN (
-                               SELECT event_id FROM alert_history WHERE recording_id IN ({placeholders})
-                           )
-                        """,
-                        batch * 3,
-                    ).fetchall()
-                    _linked_event_ids.extend(int(row['id']) for row in linked_rows)
-            self._purge_recording_children(db, ordered_purge_ids)
-            db.executemany("DELETE FROM recordings WHERE id = ?", [(recording_id,) for recording_id in ordered_purge_ids])
             return rows
+
+    def _purge_recording_batch(
+        self,
+        db: sqlite3.Connection,
+        recording_ids: list[int],
+        linked_event_ids: list[int] | None,
+    ) -> list[dict[str, Any]]:
+        """Delete one bounded batch of recordings and return the deleted rows."""
+        if not recording_ids:
+            return []
+        placeholders = ','.join('?' * len(recording_ids))
+        rows = [dict(row) for row in db.execute(
+            f"SELECT * FROM recordings WHERE id IN ({placeholders})",
+            recording_ids,
+        )]
+        if linked_event_ids is not None:
+            linked_ids: set[int] = set()
+            # Each query uses at most one batch of placeholders, keeping the
+            # bind count below SQLite's variable limit on older builds.
+            for query in (
+                f"SELECT DISTINCT id FROM events WHERE recording_id IN ({placeholders})",
+                f"SELECT DISTINCT id FROM events WHERE id IN "
+                f"(SELECT event_id FROM recordings WHERE id IN ({placeholders}))",
+                f"SELECT DISTINCT id FROM events WHERE id IN "
+                f"(SELECT event_id FROM alert_history WHERE recording_id IN ({placeholders}))",
+            ):
+                linked_ids.update(
+                    int(row['id']) for row in db.execute(query, recording_ids)
+                )
+            linked_event_ids.extend(sorted(linked_ids))
+        self._purge_recording_children(db, recording_ids)
+        db.execute(
+            f"DELETE FROM recordings WHERE id IN ({placeholders})",
+            recording_ids,
+        )
+        return rows
 
     def update_recording_extensions(self, recording_id: int, extensions: dict[str, Any]) -> bool:
         """Store what kept a recording going past its first post-event window
