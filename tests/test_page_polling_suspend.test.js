@@ -10,15 +10,15 @@
 // if the NVR was left open. They now share startPageInterval() from
 // web/utils.js.
 //
-// The helper is exercised behaviourally in a vm sandbox (utils.js loads fine
-// behind a window stub); the page wiring is pinned with source assertions
-// because those scripts run DOM-coupled code at import.
+// The helper is exercised in a vm sandbox (utils.js loads fine behind a
+// window stub); the page wiring is driven through each real page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { loadPage } from './helpers/page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const readWeb = (name) => readFileSync(path.resolve(here, '../web', name), 'utf8');
@@ -151,47 +151,147 @@ test('a bad poller registration is ignored instead of throwing', () => {
 });
 
 // ─── Page wiring ──────────────────────────────────────────────────────────
-test('the System page suspends system resource polling', () => {
-  const source = readWeb('system.js');
-  assert.doesNotMatch(source, /^setInterval\(/m, 'no raw setInterval on the System page');
-  // The loader itself is registered (not a block-bodied wrapper that drops
-  // its promise), so the helper's one-in-flight guard applies.
-  assert.ok(source.includes('startPageInterval(loadSystemResources, 5000);'),
-    'loadSystemResources should run through startPageInterval');
-  assert.doesNotMatch(source, /startPageInterval\(\(\) => \{/, 'poller wrappers must return their promise');
+// Each polling page, loaded for real with its repeating timers held (the test
+// fires them) and document.hidden switchable. A raw setInterval, or a poller
+// that bails on document.hidden instead of being suspended, would still make
+// requests while hidden.
+function heldTimers(window) {
+  window.intervals = [];
+  window.setInterval = (fn, ms) => { window.intervals.push({ fn, ms }); return window.intervals.length; };
+  window.clearInterval = () => {};
+  window.tabHidden = false;
+  Object.defineProperty(window.document, 'hidden', { configurable: true, get: () => window.tabHidden });
+}
+
+async function pollingPage(name, api) {
+  const page = await loadPage(name, { url: `http://camera.test/${name.replace('.html', '')}`, beforeScripts: heldTimers, api });
+  page.tick = async () => {
+    for (const { fn } of [...page.window.intervals]) fn();
+    await page.settle();
+  };
+  page.setHidden = async (hidden) => {
+    page.window.tabHidden = hidden;
+    page.document.dispatchEvent(new page.window.Event('visibilitychange'));
+    await page.settle();
+  };
+  page.count = (paths) => paths.map((p) => page.requestsTo('GET', p).length);
+  return page;
+}
+
+// Polls on the visible tab, nothing at all while hidden, every poll again at
+// once on refocus.
+async function assertSuspends(page, polled, intervals) {
+  const cadences = page.window.intervals.map(({ ms }) => ms);
+  for (const ms of intervals) {
+    assert.ok(cadences.filter((each) => each === ms).length >= intervals.filter((each) => each === ms).length, `a ${ms}ms poller runs`);
+  }
+  const loaded = page.count(polled);
+  await page.tick();
+  page.count(polled).forEach((n, i) => assert.ok(n > loaded[i], `${polled[i]} polls while visible`));
+
+  await page.setHidden(true);
+  const hidden = page.requests.length;
+  await page.tick();
+  await page.tick();
+  assert.equal(page.requests.length, hidden, 'nothing is fetched while hidden');
+
+  const before = page.count(polled);
+  await page.setHidden(false);
+  page.count(polled).forEach((n, i) => assert.ok(n > before[i], `${polled[i]} refreshes on refocus`));
+  assert.deepEqual(page.errors, []);
+}
+
+test('the System page suspends system resource and storage polling', async () => {
+  const page = await pollingPage('system.html', { 'GET /api/system/resources': {}, 'GET /api/system/storage': {} });
+  try {
+    await assertSuspends(page, ['/api/system/resources', '/api/system/storage'], [5000, 60000]);
+  } finally {
+    page.close();
+  }
 });
 
-test('the camera list suspends health and resolution polling', () => {
-  const source = readWeb('cameras.js');
-  assert.doesNotMatch(source, /^setInterval\(/m, 'no raw setInterval on the camera list');
-  assert.ok(source.includes('startPageInterval(updateHealthStats, 10000);'));
-  assert.ok(source.includes('startPageInterval(fetchCameraResolutions, 10000);'));
+test('the camera list suspends health and resolution polling', async () => {
+  const cameras = [{ id: 'c1', name: 'Front', enabled: true }];
+  const page = await pollingPage('cameras.html', {
+    'GET /api/cameras/health': { cameras: [] },
+    'GET /api/config': { cameras },
+    'GET /api/status': {},
+  });
+  try {
+    await assertSuspends(page, ['/api/cameras/health', '/api/status'], [10000, 10000]);
+  } finally {
+    page.close();
+  }
 });
 
-test('the alerts page suspends policy status polling', () => {
-  const source = readWeb('alerts.js');
-  assert.ok(source.includes('startPageInterval(refreshPolicyStatuses, 30_000);'));
-  assert.doesNotMatch(source, /^setInterval\(/m, 'no raw setInterval on the alerts page');
+test('the alerts page suspends its status polling', async () => {
+  const page = await pollingPage('alerts.html', {
+    'GET /api/cameras': { cameras: [] },
+    'GET /api/sound/classes': { classes: [] },
+    'GET /api/persons': { persons: [] },
+    'GET /api/settings/face-detection-rules': { rules: [] },
+    'GET /api/users': [],
+    'GET /api/settings/ai-verification/status': { configured: false },
+  });
+  try {
+    await assertSuspends(page, ['/api/settings/ai-verification/status'], [30000, 60000]);
+  } finally {
+    page.close();
+  }
 });
 
-test('the settings page delegates its tunnel-status hidden check to the helper', () => {
-  const source = readWeb('settings.js');
-  assert.ok(source.includes('startPageInterval(refreshCloudflareTunnelSafely, 15000);'));
-  // The helper owns the document.hidden check now; a leftover inline one would
-  // mean the interval ran (and bailed) instead of being suspended.
-  assert.doesNotMatch(source, /setInterval\(\(\) => \{\s*if \(!document\.hidden\)/);
+test('the settings page suspends tunnel-status polling through the helper', async () => {
+  const page = await pollingPage('settings.html', {
+    'GET /api/settings/system': { live: {}, recording: {}, storage: {}, auth: {} },
+    'GET /api/settings/alert-email': {},
+    'GET /api/settings/alert-push': {},
+    'GET /api/settings/camera-offline': {},
+    'GET /api/settings/system/cloudflare-tunnel': {},
+    'GET /api/settings/system/cloudflare-tunnel/connector': {},
+    'GET /api/users': [],
+    'GET /api/alerts/outbox': { items: [] },
+    'GET /api/camera-profile-presets': { presets: [] },
+    'GET /api/config': {},
+    'GET /api/system/resources': {},
+  });
+  try {
+    await assertSuspends(page, ['/api/settings/system/cloudflare-tunnel'], [15000]);
+  } finally {
+    page.close();
+  }
 });
 
-test('the application log drops the live tail while hidden and catches up on return', () => {
-  const source = readWeb('application-log.js');
-  assert.ok(source.includes('function suspendStream()'), 'a suspend path must exist');
-  assert.ok(source.includes("document.addEventListener('visibilitychange'"), 'must react to tab switches');
-  // Live mode is tracked separately from the connection so suspending is not
-  // mistaken for the operator pausing the tail.
-  assert.ok(source.includes('let liveWanted = false;'));
-  assert.ok(source.includes('if (liveWanted) {'), 'the Live button toggles liveWanted, not the connection');
-  assert.ok(
-    source.includes('loadEntries()') && source.includes('if (liveWanted && !eventSource) connectStream();'),
-    'returning to the tab reloads the tail before reopening the stream',
-  );
+test('the application log drops the live tail while hidden and catches up on return', async () => {
+  const page = await pollingPage('application-log.html', { 'GET /api/application-log': { entries: [] } });
+  try {
+    const status = () => page.text('#liveStatus');
+    // The tail goes live on load.
+    const [first] = page.eventSources;
+    assert.ok(first, 'the live tail connects on load');
+    first.open();
+    assert.equal(status(), 'Live');
+
+    await page.setHidden(true);
+    assert.equal(first.closed, true, 'the stream is dropped while hidden');
+    assert.equal(status(), 'Paused (tab hidden)');
+    assert.equal(page.text('#liveBtn'), 'Live', 'the button still reads Live: suspending is not pausing');
+
+    const loads = page.requestsTo('GET', '/api/application-log').length;
+    await page.setHidden(false);
+    assert.equal(page.requestsTo('GET', '/api/application-log').length, loads + 1, 'the tail written while hidden is re-read');
+    assert.equal(page.eventSources.length, 2, 'then the stream reopens');
+    assert.equal(page.eventSources[1].closed, false);
+
+    // Pausing by hand is not undone by a tab switch, and a paused tail has
+    // nothing to suspend: its status is left as the operator left it.
+    page.click('#liveBtn');
+    assert.equal(status(), 'Paused');
+    await page.setHidden(true);
+    assert.equal(status(), 'Paused');
+    await page.setHidden(false);
+    assert.equal(page.eventSources.length, 2);
+    assert.equal(page.requestsTo('GET', '/api/application-log').length, loads + 1);
+  } finally {
+    page.close();
+  }
 });
