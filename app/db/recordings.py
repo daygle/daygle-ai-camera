@@ -588,9 +588,9 @@ class RecordingsMixin:
                         candidates = db.execute(
                             "SELECT id, started_at, created_at, file_path "
                             "FROM recordings "
-                            "WHERE started_at < ? OR (started_at = ? AND id < ?) "
+                            "WHERE (started_at, id) < (?, ?) "
                             "ORDER BY started_at DESC, id DESC LIMIT ?",
-                            (last_started_at, last_started_at, last_id, batch_size),
+                            (last_started_at, last_id, batch_size),
                         ).fetchall()
                     if not candidates:
                         break

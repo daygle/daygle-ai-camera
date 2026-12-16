@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -170,3 +171,59 @@ def test_size_purge_scans_and_deletes_in_bounded_batches(tmp_path, monkeypatch) 
     assert linked_event_ids == [oldest_event]
     assert all(database.get_recording(recording_id) is None for recording_id in old_ids)
     assert all(database.get_recording(recording_id) is not None for recording_id in kept_ids)
+
+
+def test_size_purge_continuation_seeks_and_keeps_tied_order(
+    tmp_path, monkeypatch,
+) -> None:
+    recordings_repo = importlib.import_module('app.db.recordings')
+    monkeypatch.setattr(
+        recordings_repo,
+        'safe_storage_path',
+        lambda raw, **_kwargs: Path(raw) if raw else None,
+    )
+    database = _new_database(tmp_path, 'ties.sqlite3')
+    count = _BATCH_SIZE + 30
+    keep = 20
+    started_at = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    rows = []
+    for index in range(count):
+        clip = tmp_path / f'tied-{index}.mp4'
+        clip.write_bytes(b'x' * 100)
+        rows.append((started_at, str(clip), None))
+    ids = _bulk_add_recordings(database, rows)
+    traced_sql: list[str] = []
+    original_connect = database.connect
+
+    @contextmanager
+    def traced_connect():
+        with original_connect() as connection:
+            connection.set_trace_callback(traced_sql.append)
+            yield connection
+            connection.set_trace_callback(None)
+
+    monkeypatch.setattr(database, 'connect', traced_connect)
+
+    purged = database.purge_recordings(max_storage_bytes=keep * 100)
+
+    old_ids = ids[:-keep]
+    kept_ids = ids[-keep:]
+    assert [row['id'] for row in purged] == old_ids
+    assert all(database.get_recording(recording_id) is None for recording_id in old_ids)
+    assert all(database.get_recording(recording_id) is not None for recording_id in kept_ids)
+    continuation = [
+        sql for sql in traced_sql
+        if 'FROM recordings' in sql
+        and 'WHERE' in sql
+        and 'ORDER BY started_at DESC, id DESC' in sql
+    ]
+    assert len(continuation) == 1
+    with original_connect() as connection:
+        plan = [
+            str(row['detail'])
+            for row in connection.execute(
+                f'EXPLAIN QUERY PLAN {continuation[0]}',
+            ).fetchall()
+        ]
+    assert any('SEARCH' in detail and 'idx_recordings_started_at' in detail for detail in plan)
+    assert not any(detail.startswith('SCAN') for detail in plan)
