@@ -8,9 +8,18 @@ order cannot drift apart.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
+from itertools import islice
+
 _SQLITE_BATCH_SIZE = 400
 
 
-def batched(values: list[int]) -> list[list[int]]:
-    """Split ``values`` into consecutive slices of ``_SQLITE_BATCH_SIZE``."""
-    return [values[index:index + _SQLITE_BATCH_SIZE] for index in range(0, len(values), _SQLITE_BATCH_SIZE)]
+def batched(values: Iterable[int]) -> Iterator[list[int]]:
+    """Yield consecutive slices of ``_SQLITE_BATCH_SIZE`` values.
+
+    Batches are produced one at a time, so a large id list is not copied into
+    every slice before the caller starts deleting.
+    """
+    iterator = iter(values)
+    while batch := list(islice(iterator, _SQLITE_BATCH_SIZE)):
+        yield batch
