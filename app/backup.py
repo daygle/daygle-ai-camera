@@ -618,25 +618,16 @@ def _commit_staged_files(staged: list[tuple[Path, Path]]) -> list[tuple[Path, Pa
                 except BaseException:
                     backup_file.unlink(missing_ok=True)
                     raise
+            committed_entry = (target_file, backup_file)
             try:
                 os.replace(temp_file, target_file)
-            except BaseException as exc:
-                rollback_failures: list[str] = []
-                if backup_file is not None:
-                    try:
-                        os.replace(backup_file, target_file)
-                    except OSError as rollback_exc:
-                        rollback_failures.append(
-                            f'restore original {target_file} from saved copy '
-                            f'{backup_file}: {rollback_exc}'
-                        )
-                rollback_failures.extend(_rollback_committed_files(committed))
-                if rollback_failures:
-                    raise _rollback_failure_error(rollback_failures, exc) from exc
+            except BaseException:
+                # Include this target in the single rollback below. The old file
+                # was already moved to ``backup_file``, so it must be restored
+                # with the earlier committed files.
+                committed.append(committed_entry)
                 raise
-            committed.append((target_file, backup_file))
-    except FullRestoreRollbackError:
-        raise
+            committed.append(committed_entry)
     except BaseException as exc:
         failures = _rollback_committed_files(committed)
         if failures:

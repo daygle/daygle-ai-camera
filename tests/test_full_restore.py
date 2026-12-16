@@ -247,6 +247,45 @@ def test_full_restore_rolls_back_media_when_database_swap_fails(tmp_path, monkey
         archive.unlink(missing_ok=True)
 
 
+def test_full_restore_rolls_back_once_when_staged_install_fails(tmp_path, monkeypatch):
+    archive, target_root, target_snapshots, target_db = _make_restore_sources_and_target(
+        tmp_path, monkeypatch,
+    )
+    try:
+        target_root.mkdir(parents=True)
+        target_snapshots.mkdir(parents=True)
+        (target_root / 'clip.mp4').write_bytes(b'old-video')
+        (target_snapshots / 'event.jpg').write_bytes(b'old-snapshot')
+        live_db_bytes = target_db.read_bytes()
+        real_replace = backup_module.os.replace
+        failed = False
+
+        def fail_installing_event(source, destination, *args, **kwargs):
+            nonlocal failed
+            if (
+                not failed
+                and Path(source).name.startswith('.restore-')
+                and Path(destination) == target_snapshots / 'event.jpg'
+            ):
+                failed = True
+                raise OSError('install failed')
+            return real_replace(source, destination, *args, **kwargs)
+
+        monkeypatch.setattr(backup_module.os, 'replace', fail_installing_event)
+
+        with pytest.raises(OSError, match='install failed'):
+            backup_module.restore_full_backup(archive)
+
+        assert (target_root / 'clip.mp4').read_bytes() == b'old-video'
+        assert (target_snapshots / 'event.jpg').read_bytes() == b'old-snapshot'
+        assert not (target_snapshots / 'event-thumb.jpg').exists()
+        assert not (target_snapshots / 'thumb.jpg').exists()
+        assert target_db.read_bytes() == live_db_bytes
+        assert not list(tmp_path.rglob('.restore-*'))
+    finally:
+        archive.unlink(missing_ok=True)
+
+
 def test_full_restore_surfaces_rollback_failure_with_recovery_paths(tmp_path, monkeypatch):
     archive, target_root, target_snapshots, target_db = _make_restore_sources_and_target(
         tmp_path, monkeypatch,
