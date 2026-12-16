@@ -68,6 +68,50 @@ def _make_database(path: Path, *, media_root: Path, snapshot_root: Path) -> None
         conn.close()
 
 
+def _make_restore_sources_and_target(tmp_path, monkeypatch):
+    source_root = tmp_path / 'source' / 'recordings'
+    source_snapshots = tmp_path / 'source' / 'snapshots'
+    source_events = tmp_path / 'source' / 'events'
+    for path in (source_root, source_snapshots, source_events):
+        path.mkdir(parents=True)
+    source_db = tmp_path / 'source' / 'daygle.sqlite3'
+    _make_database(source_db, media_root=source_root, snapshot_root=source_snapshots)
+    (source_root / 'clip.mp4').write_bytes(b'video')
+    (source_snapshots / 'event.jpg').write_bytes(b'snapshot')
+    (source_snapshots / 'event-thumb.jpg').write_bytes(b'thumbnail')
+    (source_snapshots / 'thumb.jpg').write_bytes(b'recording thumbnail')
+    monkeypatch.setattr(state, 'database', SimpleNamespace(database_path=source_db))
+    monkeypatch.setattr(backup_module, 'MODELS_ROOT', tmp_path / 'models')
+    monkeypatch.setattr(
+        backup_module,
+        'effective_storage_config',
+        lambda: {
+            'data_dir': str(source_root.parent),
+            'recordings_dir': str(source_root),
+            'snapshots_dir': str(source_snapshots),
+            'events_dir': str(source_events),
+        },
+    )
+    archive = backup_module.create_full_backup()
+    target_root = tmp_path / 'target' / 'recordings'
+    target_snapshots = tmp_path / 'target' / 'snapshots'
+    target_events = tmp_path / 'target' / 'events'
+    target_db = tmp_path / 'target' / 'daygle.sqlite3'
+    _make_database(target_db, media_root=target_root, snapshot_root=target_snapshots)
+    monkeypatch.setattr(state, 'database', SimpleNamespace(database_path=target_db))
+    monkeypatch.setattr(
+        backup_module,
+        'effective_storage_config',
+        lambda: {
+            'data_dir': str(target_root.parent),
+            'recordings_dir': str(target_root),
+            'snapshots_dir': str(target_snapshots),
+            'events_dir': str(target_events),
+        },
+    )
+    return archive, target_root, target_snapshots, target_db
+
+
 def test_full_restore_remaps_database_paths_and_restores_media(tmp_path, monkeypatch):
     source_root = tmp_path / "source" / "recordings"
     source_snapshots = tmp_path / "source" / "snapshots"
@@ -129,6 +173,125 @@ def test_full_restore_remaps_database_paths_and_restores_media(tmp_path, monkeyp
         assert storage["recordings_dir"] == str(target_root)
         assert storage["snapshots_dir"] == str(target_snapshots)
         assert storage["database"] == str(target_db.resolve())
+        assert not list(tmp_path.rglob('.restore-*'))
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def test_full_restore_cleans_staged_media_when_copy_fails(tmp_path, monkeypatch):
+    archive, target_root, target_snapshots, target_db = _make_restore_sources_and_target(
+        tmp_path, monkeypatch,
+    )
+    try:
+        target_root.mkdir(parents=True)
+        target_snapshots.mkdir(parents=True)
+        (target_root / 'clip.mp4').write_bytes(b'old-video')
+        (target_snapshots / 'event.jpg').write_bytes(b'old-snapshot')
+        live_db_bytes = target_db.read_bytes()
+        real_copy2 = backup_module.shutil.copy2
+        copy_calls = {'count': 0}
+
+        def flaky_copy2(source, destination, *args, **kwargs):
+            copy_calls['count'] += 1
+            if copy_calls['count'] == 2:
+                raise OSError('disk full')
+            return real_copy2(source, destination, *args, **kwargs)
+
+        monkeypatch.setattr(backup_module.shutil, 'copy2', flaky_copy2)
+        database_swaps = []
+        monkeypatch.setattr(
+            backup_module,
+            'overwrite_database_from_file',
+            lambda source: database_swaps.append(source),
+        )
+
+        with pytest.raises(OSError, match='disk full'):
+            backup_module.restore_full_backup(archive)
+
+        assert database_swaps == []
+        assert (target_root / 'clip.mp4').read_bytes() == b'old-video'
+        assert (target_snapshots / 'event.jpg').read_bytes() == b'old-snapshot'
+        assert target_db.read_bytes() == live_db_bytes
+        assert not list(tmp_path.rglob('.restore-*'))
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def test_full_restore_rolls_back_media_when_database_swap_fails(tmp_path, monkeypatch):
+    archive, target_root, target_snapshots, target_db = _make_restore_sources_and_target(
+        tmp_path, monkeypatch,
+    )
+    try:
+        target_root.mkdir(parents=True)
+        target_snapshots.mkdir(parents=True)
+        (target_root / 'clip.mp4').write_bytes(b'old-video')
+        (target_root / 'keep-me.mp4').write_bytes(b'keep-me')
+        (target_snapshots / 'event.jpg').write_bytes(b'old-snapshot')
+        live_db_bytes = target_db.read_bytes()
+
+        def fail_swap(_source):
+            raise sqlite3.OperationalError('database is locked')
+
+        monkeypatch.setattr(backup_module, 'overwrite_database_from_file', fail_swap)
+
+        with pytest.raises(sqlite3.OperationalError, match='database is locked'):
+            backup_module.restore_full_backup(archive)
+
+        assert (target_root / 'clip.mp4').read_bytes() == b'old-video'
+        assert (target_root / 'keep-me.mp4').read_bytes() == b'keep-me'
+        assert (target_snapshots / 'event.jpg').read_bytes() == b'old-snapshot'
+        assert not (target_snapshots / 'event-thumb.jpg').exists()
+        assert target_db.read_bytes() == live_db_bytes
+        assert not list(tmp_path.rglob('.restore-*'))
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def test_full_restore_keeps_media_when_post_commit_checkpoint_fails(
+    tmp_path, monkeypatch, caplog,
+):
+    archive, target_root, target_snapshots, target_db = _make_restore_sources_and_target(
+        tmp_path, monkeypatch,
+    )
+    try:
+        target_root.mkdir(parents=True)
+        target_snapshots.mkdir(parents=True)
+        (target_root / 'clip.mp4').write_bytes(b'old-video')
+        (target_snapshots / 'event.jpg').write_bytes(b'old-snapshot')
+        real_connect = backup_module.sqlite3.connect
+
+        class FailingCheckpointConnection(sqlite3.Connection):
+            checkpoint_calls = 0
+
+            def execute(self, sql, *args, **kwargs):
+                if 'wal_checkpoint' in str(sql).lower():
+                    type(self).checkpoint_calls += 1
+                    if type(self).checkpoint_calls == 2:
+                        raise sqlite3.OperationalError('disk I/O error')
+                return super().execute(sql, *args, **kwargs)
+
+        def spy_connect(database, *args, **kwargs):
+            kwargs.setdefault('factory', FailingCheckpointConnection)
+            return real_connect(database, *args, **kwargs)
+
+        monkeypatch.setattr(backup_module.sqlite3, 'connect', spy_connect)
+
+        result = backup_module.restore_full_backup(archive)
+
+        assert FailingCheckpointConnection.checkpoint_calls == 2
+        assert result['copied']['recordings'] == 1
+        assert result['copied']['snapshots'] == 3
+        assert (target_root / 'clip.mp4').read_bytes() == b'video'
+        assert (target_snapshots / 'event.jpg').read_bytes() == b'snapshot'
+        assert (target_snapshots / 'event-thumb.jpg').read_bytes() == b'thumbnail'
+        with closing(real_connect(str(target_db))) as conn, conn:
+            recording_path = conn.execute('SELECT file_path FROM recordings WHERE id = 1').fetchone()[0]
+        assert recording_path == str(target_root / 'clip.mp4')
+        assert any(
+            'checkpoint failed after database replacement' in record.message
+            for record in caplog.records
+        )
+        assert not list(tmp_path.rglob('.restore-*'))
     finally:
         archive.unlink(missing_ok=True)
 

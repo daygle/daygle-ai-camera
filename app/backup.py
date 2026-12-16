@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
 from datetime import datetime, timedelta, UTC
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -530,13 +531,12 @@ def _remap_restored_database(database_path: Path, manifest: dict[str, Any], targ
         database.invalidate_setting_cache()
 
 
-def _copy_restored_tree(source: Path, target: Path) -> int:
+def _iter_restored_files(source: Path, target: Path) -> Iterator[tuple[Path, Path]]:
     if not source.exists():
-        return 0
+        return
     if target.is_symlink():
         raise HTTPException(status_code=400, detail='Configured restore directory is a symbolic link.')
     target.mkdir(parents=True, exist_ok=True)
-    copied = 0
     for dirpath, dirnames, filenames in os.walk(source, followlinks=False):
         current = Path(dirpath)
         dirnames[:] = [name for name in dirnames if not (current / name).is_symlink()]
@@ -556,19 +556,91 @@ def _copy_restored_tree(source: Path, target: Path) -> int:
             target_file = raw_target_file.resolve(strict=False)
             if not target_file.is_relative_to(target.resolve(strict=False)):
                 raise HTTPException(status_code=400, detail='Full backup media path is unsafe.')
+            yield source_file, target_file
+
+
+def _copy_restored_tree(source: Path, target: Path) -> int:
+    copied = 0
+    for source_file, target_file in _iter_restored_files(source, target):
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        # Replace the directory entry rather than truncating an existing
+        # inode, which may be hard-linked to a file outside the restore root.
+        fd, temp_name = tempfile.mkstemp(prefix='.restore-', dir=target_file.parent)
+        os.close(fd)
+        temp_file = Path(temp_name)
+        try:
+            shutil.copy2(source_file, temp_file)
+            os.replace(temp_file, target_file)
+        finally:
+            temp_file.unlink(missing_ok=True)
+        copied += 1
+    return copied
+
+
+def _stage_restored_tree(source: Path, target: Path) -> list[tuple[Path, Path]]:
+    """Copy restored files beside their targets without replacing live files."""
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for source_file, target_file in _iter_restored_files(source, target):
             target_file.parent.mkdir(parents=True, exist_ok=True)
-            # Replace the directory entry rather than truncating an existing
-            # inode, which may be hard-linked to a file outside the restore root.
             fd, temp_name = tempfile.mkstemp(prefix='.restore-', dir=target_file.parent)
             os.close(fd)
             temp_file = Path(temp_name)
             try:
                 shutil.copy2(source_file, temp_file)
-                os.replace(temp_file, target_file)
-            finally:
+            except BaseException:
                 temp_file.unlink(missing_ok=True)
-            copied += 1
-    return copied
+                raise
+            staged.append((temp_file, target_file))
+    except BaseException:
+        for temp_file, _target_file in staged:
+            temp_file.unlink(missing_ok=True)
+        raise
+    return staged
+
+
+def _commit_staged_files(staged: list[tuple[Path, Path]]) -> list[tuple[Path, Path | None]]:
+    """Replace live target files with staged files, keeping old files for rollback."""
+    committed: list[tuple[Path, Path | None]] = []
+    try:
+        for temp_file, target_file in staged:
+            backup_file: Path | None = None
+            if target_file.exists():
+                fd, backup_name = tempfile.mkstemp(prefix='.restore-old-', dir=target_file.parent)
+                os.close(fd)
+                backup_file = Path(backup_name)
+                try:
+                    os.replace(target_file, backup_file)
+                except BaseException:
+                    backup_file.unlink(missing_ok=True)
+                    raise
+            try:
+                os.replace(temp_file, target_file)
+            except BaseException:
+                if backup_file is not None:
+                    os.replace(backup_file, target_file)
+                raise
+            committed.append((target_file, backup_file))
+    except BaseException:
+        _rollback_committed_files(committed)
+        raise
+    return committed
+
+
+def _rollback_committed_files(committed: list[tuple[Path, Path | None]]) -> None:
+    for target_file, backup_file in reversed(committed):
+        with contextlib.suppress(OSError):
+            if backup_file is not None:
+                os.replace(backup_file, target_file)
+            else:
+                target_file.unlink(missing_ok=True)
+
+
+def _discard_commit_backups(committed: list[tuple[Path, Path | None]]) -> None:
+    for _target_file, backup_file in committed:
+        if backup_file is not None:
+            with contextlib.suppress(OSError):
+                backup_file.unlink(missing_ok=True)
 
 
 def restore_full_backup(path: Path) -> dict[str, Any]:
@@ -594,16 +666,31 @@ def restore_full_backup(path: Path) -> dict[str, Any]:
             'events': _resolve_storage_root(target_storage, 'events_dir'),
             'models': MODELS_ROOT,
         }
-        # Copy media BEFORE overwriting the live database. The tree copies are
-        # additive and idempotent, so failing halfway leaves extra files that a
-        # later retry simply re-copies; overwriting the DB first instead meant
-        # a mid-copy failure restored rows pointing at media that was never
-        # written -- the worst of both states.
+        # Stage every restored file beside its target first, then replace live
+        # files and swap the database. If staging, replacement, or the database
+        # swap fails, roll the live media back so the old database never stays
+        # paired with restored files.
+        staged_by_section: dict[str, list[tuple[Path, Path]]] = {}
+        staged_files: list[tuple[Path, Path]] = []
+        try:
+            for section, target in storage_targets.items():
+                staged = _stage_restored_tree(staging / section, target)
+                staged_by_section[section] = staged
+                staged_files.extend(staged)
+            committed = _commit_staged_files(staged_files)
+            try:
+                overwrite_database_from_file(staged_database)
+            except BaseException:
+                _rollback_committed_files(committed)
+                raise
+            _discard_commit_backups(committed)
+        finally:
+            for temp_file, _target_file in staged_files:
+                temp_file.unlink(missing_ok=True)
         copied = {
-            section: _copy_restored_tree(staging / section, target)
-            for section, target in storage_targets.items()
+            section: len(staged)
+            for section, staged in staged_by_section.items()
         }
-        overwrite_database_from_file(staged_database)
     return {'version': manifest.get('version'), 'copied': copied}
 
 
@@ -695,18 +782,31 @@ def overwrite_database_from_file(restore_source: Path) -> None:
     # subsequent ``source.backup(...)`` reuses the same connection after the
     # checks pass, so the destination receives the still-validated schema.
     source = sqlite3.connect(str(restore_source))
+    committed = False
     try:
         _validate_restore_schema(source)
         destination = sqlite3.connect(str(_state.database.database_path))
         try:
             source.backup(destination)
-            checkpoint = destination.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
-            if checkpoint and checkpoint[0] != 0:
-                logger.warning('Database restore WAL checkpoint returned error code %s', checkpoint[0])
+            committed = True
+            try:
+                checkpoint = destination.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+                if checkpoint and checkpoint[0] != 0:
+                    logger.warning('Database restore WAL checkpoint returned error code %s', checkpoint[0])
+            except (sqlite3.Error, OSError):
+                logger.warning(
+                    'Database restore WAL checkpoint failed after database replacement',
+                    exc_info=True,
+                )
         finally:
-            destination.close()
+            with contextlib.suppress(sqlite3.Error, OSError):
+                destination.close()
     finally:
-        source.close()
+        if committed:
+            with contextlib.suppress(sqlite3.Error, OSError):
+                source.close()
+        else:
+            source.close()
 
 
 def refresh_runtime_after_database_restore() -> None:
