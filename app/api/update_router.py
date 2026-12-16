@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import signal
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -28,6 +31,56 @@ UPDATE_TIMEOUT_SECONDS = 1800
 
 router = APIRouter()
 logger = logging.getLogger('daygle.ai.updates')
+
+
+def _terminate_process_group(process: subprocess.Popen[str]) -> None:
+    """Stop the update process and every child in its process group."""
+    if os.name != 'posix':
+        process.kill()
+        return
+    # start_new_session makes the child its own session and process-group
+    # leader, so its pid is the pgid for every child it starts.
+    pgid = process.pid
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+    # Always follow with SIGKILL: the shell may exit on SIGTERM while a child
+    # ignores it or is still finishing its own cleanup.
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _run_update_script(command: list[str], *, cwd: str, timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run the update script in a new process group and kill the whole group on timeout."""
+    # A child can keep inherited output handles open after the update shell
+    # exits. Regular files let us wait for the shell without waiting for EOF.
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(
+            command, cwd=cwd, stdout=stdout, stderr=stderr,
+            start_new_session=os.name == 'posix',
+        )
+        try:
+            returncode = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _terminate_process_group(process)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                logger.warning('Update process did not exit after termination.')
+            raise
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(
+            command, returncode, stdout.read().decode('utf-8', errors='replace'),
+            stderr.read().decode('utf-8', errors='replace'),
+        )
 
 
 @router.post('/api/update/check')
@@ -88,7 +141,7 @@ def apply_update(request: Request, logger=Depends(get_logger)):
             _state._update_in_progress = False
         raise HTTPException(status_code=503, detail='Update script not found.')
     try:
-        result = subprocess.run(['bash', str(update_script)], capture_output=True, text=True, timeout=UPDATE_TIMEOUT_SECONDS, cwd=str(BASE_DIR))
+        result = _run_update_script(['bash', str(update_script)], cwd=str(BASE_DIR), timeout=UPDATE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as exc:
         with _state._update_lock:
             _state._update_in_progress = False
