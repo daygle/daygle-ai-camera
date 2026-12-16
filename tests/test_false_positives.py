@@ -385,6 +385,30 @@ def test_disabled_relabel_stays_unsure_even_if_enabled_in_another_zone(fp, db, m
     assert recording['trigger_label'] == 'dog' and 'bicycle' not in recording['labels']
 
 
+def test_disabled_dog_suggestion_keeps_confirmed_person(fp, db, monkeypatch):
+    monkeypatch.setattr(fp._state, 'cameras_config', [{
+        'id': 'cam-1', 'detection': {'zones': [{'name': 'Driveway', 'object_rules': [
+            {'label': 'person'}, {'label': 'cat'}, {'label': 'dog', 'enabled': False},
+        ]}]},
+    }])
+    person = {**PERSON, 'zone_name': 'Driveway'}
+    cat = {**person, 'label': 'cat'}
+    event_id = _event(db, [person, cat], hours_ago=1)
+    record = fp.check_event(db.get_event(event_id), _settings(), verifier=FakeVerifier({
+        'person': (True, 'a person'),
+        'cat': (False, 'a dog next to the person', 'dog'),
+    }))
+    assert record['status'] == 'real' and 'reclassified' not in record
+    assert record['labels']['cat']['suggested_label'] == 'dog'
+
+    assert fp.store_check(event_id, record)
+    event = db.get_event(event_id)
+    assert event['false_positive'] == 0
+    assert {d['label']: d['ai_status'] for d in event['detections']} == {
+        'person': 'confirmed', 'cat': 'unsure',
+    }
+
+
 def test_reclassifying_keeps_a_label_another_event_in_the_clip_still_has(fp, db):
     dog = {**PERSON, 'label': 'dog'}
     recording_id = _recording(db)

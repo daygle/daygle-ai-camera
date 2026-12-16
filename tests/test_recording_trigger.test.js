@@ -22,6 +22,12 @@ test('recording details show the original trigger and clip labels separately', a
     );
     assert.equal(details.Trigger, 'Dog');
     assert.equal(details['Objects in Clip'], 'Cat · Person');
+    assert.equal(page.window.recordingDisplayTrigger({
+      event_id: 108654, trigger_type: 'continuous', trigger_label: 'motion',
+    }), 'Motion');
+    assert.equal(page.window.recordingDisplayTrigger({
+      trigger_type: 'continuous', trigger_label: null, labels: ['person'],
+    }), 'Continuous');
   } finally {
     page.close();
   }

@@ -157,7 +157,6 @@ function recordingDisplayTrigger(recording) {
 
   const triggerType = recordingTriggerType(recording);
   const triggerLabel = recordingTriggerLabel(recording);
-  if (triggerType === 'continuous') return 'Continuous';
   return titleCase(triggerLabel || triggerType);
 }
 
