@@ -782,18 +782,31 @@ def overwrite_database_from_file(restore_source: Path) -> None:
     # subsequent ``source.backup(...)`` reuses the same connection after the
     # checks pass, so the destination receives the still-validated schema.
     source = sqlite3.connect(str(restore_source))
+    committed = False
     try:
         _validate_restore_schema(source)
         destination = sqlite3.connect(str(_state.database.database_path))
         try:
             source.backup(destination)
-            checkpoint = destination.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
-            if checkpoint and checkpoint[0] != 0:
-                logger.warning('Database restore WAL checkpoint returned error code %s', checkpoint[0])
+            committed = True
+            try:
+                checkpoint = destination.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+                if checkpoint and checkpoint[0] != 0:
+                    logger.warning('Database restore WAL checkpoint returned error code %s', checkpoint[0])
+            except (sqlite3.Error, OSError):
+                logger.warning(
+                    'Database restore WAL checkpoint failed after database replacement',
+                    exc_info=True,
+                )
         finally:
-            destination.close()
+            with contextlib.suppress(sqlite3.Error, OSError):
+                destination.close()
     finally:
-        source.close()
+        if committed:
+            with contextlib.suppress(sqlite3.Error, OSError):
+                source.close()
+        else:
+            source.close()
 
 
 def refresh_runtime_after_database_restore() -> None:

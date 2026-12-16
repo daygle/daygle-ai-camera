@@ -247,6 +247,55 @@ def test_full_restore_rolls_back_media_when_database_swap_fails(tmp_path, monkey
         archive.unlink(missing_ok=True)
 
 
+def test_full_restore_keeps_media_when_post_commit_checkpoint_fails(
+    tmp_path, monkeypatch, caplog,
+):
+    archive, target_root, target_snapshots, target_db = _make_restore_sources_and_target(
+        tmp_path, monkeypatch,
+    )
+    try:
+        target_root.mkdir(parents=True)
+        target_snapshots.mkdir(parents=True)
+        (target_root / 'clip.mp4').write_bytes(b'old-video')
+        (target_snapshots / 'event.jpg').write_bytes(b'old-snapshot')
+        real_connect = backup_module.sqlite3.connect
+
+        class FailingCheckpointConnection(sqlite3.Connection):
+            checkpoint_calls = 0
+
+            def execute(self, sql, *args, **kwargs):
+                if 'wal_checkpoint' in str(sql).lower():
+                    type(self).checkpoint_calls += 1
+                    if type(self).checkpoint_calls == 2:
+                        raise sqlite3.OperationalError('disk I/O error')
+                return super().execute(sql, *args, **kwargs)
+
+        def spy_connect(database, *args, **kwargs):
+            kwargs.setdefault('factory', FailingCheckpointConnection)
+            return real_connect(database, *args, **kwargs)
+
+        monkeypatch.setattr(backup_module.sqlite3, 'connect', spy_connect)
+
+        result = backup_module.restore_full_backup(archive)
+
+        assert FailingCheckpointConnection.checkpoint_calls == 2
+        assert result['copied']['recordings'] == 1
+        assert result['copied']['snapshots'] == 3
+        assert (target_root / 'clip.mp4').read_bytes() == b'video'
+        assert (target_snapshots / 'event.jpg').read_bytes() == b'snapshot'
+        assert (target_snapshots / 'event-thumb.jpg').read_bytes() == b'thumbnail'
+        with closing(real_connect(str(target_db))) as conn, conn:
+            recording_path = conn.execute('SELECT file_path FROM recordings WHERE id = 1').fetchone()[0]
+        assert recording_path == str(target_root / 'clip.mp4')
+        assert any(
+            'checkpoint failed after database replacement' in record.message
+            for record in caplog.records
+        )
+        assert not list(tmp_path.rglob('.restore-*'))
+    finally:
+        archive.unlink(missing_ok=True)
+
+
 def test_restore_copy_does_not_overwrite_hardlinked_file(tmp_path):
     source = tmp_path / 'source'
     target = tmp_path / 'target'
