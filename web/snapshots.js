@@ -75,7 +75,7 @@ function snapshotPills(event) {
       .reduce((best, d) => (d && d.confidence > (best ? best.confidence : -1) ? d : best), null);
     return motionPill(strongest ? strongest.confidence : null, motionFractionOf(event.detections));
   }
-  const detections = event.detections || [];
+  const detections = event.snapshot_detections || event.detections || [];
   const objectDetections = detections
     .filter((d) => d && d.label && !GENERIC_TRIGGER_LABELS.has(String(d.label).trim().toLowerCase()));
   const motionDetections = detections
@@ -108,7 +108,10 @@ function snapshotRow(event) {
   const alertBadge = alerted
     ? '<span class="detection detection-alert" title="An alert notification was fired for this event">🔔 Alert</span>'
     : '';
-  const snapshotUrl = `/api/events/${encodeURIComponent(event.id)}/snapshot`;
+  const snapshotPath = `/api/events/${encodeURIComponent(event.id)}/snapshot`;
+  // A relabel must bypass any image the browser cached at capture time.
+  const revised = Array.isArray(event.snapshot_detections);
+  const snapshotUrl = revised ? `${snapshotPath}?labels=current` : snapshotPath;
   // A snapshot is an event, so it carries the same AI write-up and tags the
   // events and recordings lists show (app/ai_verification.py). Render them
   // identically - tags inline after the pills, description in a bubble - so
@@ -119,7 +122,7 @@ function snapshotRow(event) {
   // The gallery renders a 208px-wide thumb, so ask for the downscaled variant:
   // annotating and shipping a full-resolution frame per row is what made this
   // page slow to fill. The Open action still links the full-size image.
-  const snapshotThumbUrl = `${snapshotUrl}?thumb=1`;
+  const snapshotThumbUrl = `${snapshotPath}?thumb=1${revised ? '&labels=current' : ''}`;
   const falsePositive = eventFalsePositive(event);
   // Icon-only actions, as on Recordings and Events (names are in title and
   // aria-label).

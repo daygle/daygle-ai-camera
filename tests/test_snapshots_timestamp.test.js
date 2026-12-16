@@ -98,3 +98,23 @@ test('replacing the gallery unobserves the removed snapshot images', async () =>
     page.close();
   }
 });
+
+test('reclassified snapshots use current labels and fresh image URLs', async () => {
+  const person = { label: 'person', confidence: 0.82, ai_status: 'confirmed' };
+  const duplicate = { label: 'person', confidence: 0.77, ai_status: 'reclassified', original_label: 'cat' };
+  const page = await snapshotsPage({ items: [{
+    ...snapshot(7, new Date().toISOString()),
+    detections: [person, duplicate],
+    snapshot_detections: [person],
+  }] });
+  try {
+    const preview = page.$('[data-snapshot-row="7"] .snapshot-row-thumb');
+    assert.equal(preview.getAttribute('href'), '/api/events/7/snapshot?labels=current');
+    assert.equal(preview.querySelector('img').getAttribute('src'), '/api/events/7/snapshot?thumb=1&labels=current');
+    assert.equal(page.$('.activity-item-action-snapshot').getAttribute('href'), preview.getAttribute('href'));
+    assert.match(page.$('[data-snapshot-row="7"]').textContent, /Person\s*·\s*82%/);
+    assert.doesNotMatch(page.$('[data-snapshot-row="7"]').textContent, /77%/);
+  } finally {
+    page.close();
+  }
+});
