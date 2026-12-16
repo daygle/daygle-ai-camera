@@ -46,14 +46,14 @@ function routeFor(routes, method, url) {
 
 // Browsers expose a form's named controls as properties (form.face_mode);
 // jsdom does not, so add them for the page's forms, now and as forms are
-// added. A name the form already has as a property (submit, action, ...) is
-// left alone, as in a browser where the DOM method shadows it for scripts
-// that read it this way.
+// added. As in a browser, a control named like a built-in property
+// (form.name) shadows it.
 function exposeNamedFormFields(window) {
   const expose = (form) => {
     for (const control of form.elements) {
       const { name } = control;
-      if (!name || name in form) continue;
+      // [LegacyOverrideBuiltIns]: only skip names already exposed.
+      if (!name || Object.prototype.hasOwnProperty.call(form, name)) continue;
       Object.defineProperty(form, name, { configurable: true, get: () => form.elements[name] });
     }
   };
