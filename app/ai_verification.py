@@ -1341,7 +1341,7 @@ def _verify_and_forward(
         # is from every detector class, so this answer settles that check
         # too and the event needs no second request. Only rule labels ever
         # raise a relabelled alert (relabel_alerts matches the zone's rules).
-        from app.false_positives import widen_relabel_candidates
+        from app.false_positives import keep_disabled_relabel_as_suggestion, widen_relabel_candidates
 
         asked_instead = False
         if camera_id is not None:
@@ -1355,6 +1355,10 @@ def _verify_and_forward(
             record['asked_instead'] = True
         model_unavailable = bool(record.pop('_model_unavailable', False))
         rejected = {label for label, result in record['labels'].items() if result.get('present') is False}
+        # Keep the original rejection for alert delivery decisions, even
+        # when the unsupported replacement is stored as an unsure suggestion.
+        for label, answer in record['labels'].items():
+            record['labels'][label] = keep_disabled_relabel_as_suggestion(event, label, answer)
         kept = [
             alert for alert in triggered
             if not (_is_verifiable(alert) and _verify_label(alert) in rejected)
@@ -1401,7 +1405,7 @@ def _verify_and_forward(
         if unsure:
             log_ai_diagnostic(
                 'ai_verification_unsure',
-                'AI verification could not tell for event #{event_id} ({labels}): {reasons}; alert delivered.'.format(
+                'AI verification could not tell for event #{event_id} ({labels}): {reasons}.'.format(
                     event_id=event_id, labels=', '.join(unsure),
                     reasons='; '.join(f"{label}: {record['labels'][label].get('reason') or 'unclear'}" for label in unsure),
                 ),
@@ -1445,6 +1449,7 @@ def _remember_answers(camera_id: Any, triggered: list[dict[str, Any]], record: d
     ``animal`` it confirmed as a cat is drawn as a cat), and an object it
     already answered for is not checked again. See note_ai_label.
     """
+    from app.false_positives import CATCH_ALL_CANDIDATES
     from app.object_tracking import note_ai_label
 
     for label, result in (record.get('labels') or {}).items():
@@ -1460,7 +1465,7 @@ def _remember_answers(camera_id: Any, triggered: list[dict[str, Any]], record: d
             answer = result.get('instead') or ('' if any(alert.get('ai_required') for alert in sources) else None)
         elif result.get('present') is True:
             answer = result.get('kind') or (label if any(alert.get('ai_required') for alert in sources) else None)
-        if answer is not None:
+        if answer is not None and answer not in CATCH_ALL_CANDIDATES:
             try:
                 note_ai_label(str(camera_id), track_ids, answer)
             except Exception:  # noqa: BLE001 - display memory only; the verdict is recorded

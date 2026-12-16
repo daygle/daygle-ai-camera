@@ -267,8 +267,8 @@ class FalsePositivesMixin:
         Each recording linked to the event gains the new label (as a detection,
         with the best confidence the event had for the old one). The old label
         is dropped from a recording only when no other event in it still has
-        it, and a trigger label naming it is rewritten. Returns how many
-        detection rows changed.
+        it. The recording trigger stays as it was at capture. Returns how
+        many detection rows changed.
         """
         pairs = {
             str(old).strip().lower(): str(new).strip().lower()
@@ -314,12 +314,6 @@ class FalsePositivesMixin:
                             "DELETE FROM recording_labels WHERE recording_id = ? AND label = ? AND source != 'ai'",
                             (recording_id, old),
                         )
-                    db.execute(
-                        'UPDATE recordings SET trigger_label = ? WHERE id = ? AND lower(trigger_label) = ?'
-                        ' AND NOT EXISTS (SELECT 1 FROM detections d JOIN events e ON e.id = d.event_id'
-                        ' WHERE (e.recording_id = ? OR e.id = recordings.event_id) AND lower(d.label) = ?)',
-                        (new, recording_id, old, recording_id, old),
-                    )
                 self._insert_recording_labels(db, recording_id, sorted(set(pairs.values())),
                                               source='detection', confidences=confidences)
             return changed

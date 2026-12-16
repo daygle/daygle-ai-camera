@@ -318,7 +318,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         alert_labels = [str(detection.get('label') or '').strip().lower() for detection in alert_detections]
         if alert_labels:
             if alert_labels[0] == 'motion':
-                return True, 'alert', preferred_label(detections) or 'motion'
+                return True, 'alert', preferred_label(alert_detections) or 'motion'
             return True, 'alert', alert_labels[0]
         return False, 'none', None
 

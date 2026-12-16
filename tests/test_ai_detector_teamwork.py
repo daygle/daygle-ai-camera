@@ -112,6 +112,9 @@ def fp(monkeypatch, db):
     module = importlib.import_module('app.false_positives')
     av = importlib.import_module('app.ai_verification')
     monkeypatch.setattr(module._state, 'database', db)
+    monkeypatch.setattr(module._state, 'cameras_config', [{
+        'id': 'cam-1', 'detection': {'zones': [{'width': 1, 'height': 1, 'object_rules': [{'label': 'pet'}]}]},
+    }])
     monkeypatch.setattr(av._state, 'database', db)
     monkeypatch.setattr(av, '_read_snapshot', lambda _event: b'jpeg')
     monkeypatch.setattr(av, 'focus_image', lambda image, *_a, **_k: image)

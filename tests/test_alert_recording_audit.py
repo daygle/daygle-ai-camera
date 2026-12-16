@@ -182,7 +182,7 @@ def test_extension_writes_only_what_changes(extension):
     extend([{**person, 'confidence': 0.95}], step=60)
     assert db.label_writes == [(['person'], {'person': 0.95})]
     # The motion trigger was named "person" once; later cycles skip the read.
-    assert db.trigger_updates == [('alert', 'person')]
+    assert db.trigger_updates == []
     reads = db.trigger_reads
     extend([person], step=60)
     assert db.trigger_reads == reads

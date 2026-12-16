@@ -217,7 +217,12 @@ def _reused_verdicts(event: dict[str, Any], labels: list[str]) -> dict[str, dict
     reused: dict[str, dict[str, Any]] = {}
     for label in labels:
         answer = _verification_answer(event, label)
-        if not isinstance(answer, dict) or not isinstance(answer.get('present'), bool):
+        if not isinstance(answer, dict):
+            continue
+        if answer.get('suggested_label'):
+            reused[label] = {**answer, 'reused': True}
+            continue
+        if not isinstance(answer.get('present'), bool):
             continue
         instead = str(answer.get('instead') or '').strip().lower()
         if answer['present'] is False and not instead and not asked_instead:
@@ -322,6 +327,27 @@ def note_tag_evidence(event_id: int, event: dict[str, Any], tags: list[str]) -> 
     return found
 
 
+def keep_disabled_relabel_as_suggestion(
+    event: dict[str, Any], label: str, answer: dict[str, Any],
+) -> dict[str, Any]:
+    """Keep an out-of-scope replacement in the verdict, without applying it."""
+    from app.ai_relabel import enabled_event_relabel
+    from app.zone_schema import canonical_label
+
+    suggested = canonical_label(answer.get('instead') or answer.get('kind'))
+    if (not suggested or suggested in CATCH_ALL_CANDIDATES or suggested == canonical_label(label)
+            or enabled_event_relabel(event, label, suggested)):
+        return answer
+    kept = {key: value for key, value in answer.items() if key not in ('instead', 'kind')}
+    reason = str(answer.get('reason') or '').strip()
+    kept.update(
+        present=None, unsure=True, suggested_label=suggested,
+        reason=f'AI suggested {suggested}, which is not enabled for this detection’s zone.'
+               + (f' {reason}' if reason else ''),
+    )
+    return kept
+
+
 def _relabels(labels: list[str], answers: list[dict[str, Any]]) -> dict[str, str]:
     """``{detected label: what the model says it really is}`` for rejected labels."""
     return {
@@ -395,6 +421,8 @@ def check_and_describe_event(
                 key: value for key, value in answer.items()
                 if key in ('present', 'reason', 'unsure', 'error', 'instead')}
     record['latency_ms'] = int((time.monotonic() - started) * 1000)
+    for label, answer in record['labels'].items():
+        record['labels'][label] = keep_disabled_relabel_as_suggestion(event, label, answer)
     answers = [record['labels'].get(label) or {} for label in labels]
     relabels = _relabels(labels, answers)
     reclassified = {label: name for label, name in relabels.items() if name not in CATCH_ALL_CANDIDATES}

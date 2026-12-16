@@ -48,7 +48,10 @@ verification: *is a real one actually visible?*
 - **Something real, under the wrong label** (a cat the detector read as a
   dog): the event is **reclassified**. Its detection becomes `cat`, its
   recording gains the `cat` label (and loses `dog` unless another event in
-  the clip saw a dog), and a recording triggered by the dog now says cat.
+  the clip saw a dog). The clip keeps the trigger recorded at capture time.
+  An AI suggestion becomes the detection label only when an enabled object
+  rule in the detection's camera and zone covers it, including group rules.
+  Other suggestions stay on the verdict as **Unsure** and keep the footage.
   The 🔄 mark after the Cat pill keeps the original visible (hover or tap it
   for "detected as Dog"); events from before per-detection verdicts show a
   **🔄 Reclassified from Dog** badge instead. It is
