@@ -230,6 +230,7 @@ function renderGallery() {
   if (!els.gallery) return;
   snapshotsRowsReady = false;
   if (!snapshots.length) {
+    releaseMediaLifecycle(els.gallery);
     els.gallery.innerHTML = `
       <div class="activity-empty-state snapshots-empty-state">
         <div class="activity-empty-icon" aria-hidden="true">
@@ -341,7 +342,10 @@ function snapshotsQueryString(query) {
 async function loadSnapshots() {
   snapshotsLoadSession += 1;
   const session = snapshotsLoadSession;
-  if (els.gallery) els.gallery.innerHTML = '<p class="muted">Loading snapshots…</p>';
+  if (els.gallery) {
+    releaseMediaLifecycle(els.gallery);
+    els.gallery.innerHTML = '<p class="muted">Loading snapshots…</p>';
+  }
   const query = snapshotsQueryString(filters ? filters.query() : libraryDefaultQuery());
   snapshotsPager = createCursorPager(`/api/snapshots${query ? `?${query}` : ''}`, SNAPSHOTS_PAGE_SIZE);
   allSnapshots = [];
@@ -353,7 +357,10 @@ async function loadSnapshots() {
     if (session !== snapshotsLoadSession) return;
     allSnapshots = [];
     setLoadMoreSentinel('snapshots', null, loadMoreSnapshots);
-    if (els.gallery) els.gallery.innerHTML = '<p class="muted empty-state">Could not load snapshots.</p>';
+    if (els.gallery) {
+      releaseMediaLifecycle(els.gallery);
+      els.gallery.innerHTML = '<p class="muted empty-state">Could not load snapshots.</p>';
+    }
     if (typeof showToast === 'function') showToast('Failed to load snapshots.', true);
     return;
   }

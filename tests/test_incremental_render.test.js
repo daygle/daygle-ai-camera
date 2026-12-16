@@ -91,10 +91,11 @@ function loadUtils({ withObserver = true } = {}) {
 
   const observerCallbacks = [];
   const observed = [];
+  const unobserved = [];
   class FakeIntersectionObserver {
     constructor(callback) { observerCallbacks.push(callback); }
     observe(target) { observed.push(target); }
-    unobserve() {}
+    unobserve(target) { unobserved.push(target); }
     disconnect() {}
   }
 
@@ -133,6 +134,7 @@ function loadUtils({ withObserver = true } = {}) {
     sandbox,
     frames,
     observed,
+    unobserved,
     observerCallbacks,
     makeElement,
     // Run every queued frame until none remain (bounded, so a runaway
@@ -409,4 +411,19 @@ test('a single observer instance is shared across calls', () => {
   sandbox.observeMediaLifecycle(root);
   assert.equal(observerCallbacks.length, 1, 'the observer must be created once and reused');
   assert.equal(observed.length, 2, 'each call still observes its own media');
+});
+
+test('releasing a container unobserves its media and pauses a removed video', () => {
+  const { sandbox, unobserved, observerCallbacks } = loadUtils();
+  const video = makeMedia('video', { paused: false });
+  const img = makeMedia('img');
+  const root = { querySelectorAll: () => [video, img] };
+  sandbox.observeMediaLifecycle(root);
+  sandbox.releaseMediaLifecycle(root);
+
+  assert.deepEqual(unobserved, [video, img], 'both media elements must be unobserved');
+  assert.equal(video.paused, true, 'a removed playing video must pause');
+  // The observer callback must not resume a video whose container was replaced.
+  observerCallbacks[0]([{ target: video, isIntersecting: true }]);
+  assert.equal(video.playCount, 0, 'a removed video must not resume later');
 });

@@ -321,11 +321,17 @@ function _daygleMediaVisibilityChanged(entries) {
 }
 
 // Release media elements before their container is replaced so the shared
-// IntersectionObserver never retains detached DOM nodes.
+// IntersectionObserver never retains detached DOM nodes. A playing video is
+// paused first: a detached element is outside the viewport, so the observer
+// cannot pause it later and its audio would keep running in the background.
 function releaseMediaLifecycle(root) {
   if (!_daygleMediaObserver || !root) return;
   for (const media of root.querySelectorAll('video, img[data-daygle-release], img.lazy-media')) {
     _daygleMediaObserver.unobserve(media);
+    if (media.tagName === 'VIDEO') {
+      if (media.paused === false) media.pause();
+      _daygleMediaWanted.delete(media);
+    }
   }
 }
 

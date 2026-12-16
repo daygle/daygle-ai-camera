@@ -446,6 +446,7 @@ function renderList() {
   updateEventListStatus();
   if (!els.eventFeed) return;
   if (!events.length) {
+    releaseMediaLifecycle(els.eventFeed);
     els.eventFeed.innerHTML = `
       <div class="activity-empty-state">
         <div class="activity-empty-icon" aria-hidden="true">
@@ -465,6 +466,7 @@ function renderList() {
   // rest across frames) so a wide time range with thousands of events does not
   // block the main thread. The table chrome and its sortable headers render
   // immediately and are bound outside the incremental region.
+  releaseMediaLifecycle(els.eventFeed);
   els.eventFeed.innerHTML =
     '<div class="cameras-table-wrap"><table class="rule-table activity-table">' +
     '<thead><tr>' +
@@ -514,6 +516,7 @@ async function runEventSearch(query) {
   if (!els.eventFeed) return;
   eventsLoadSession += 1;
   const session = eventsLoadSession;
+  releaseMediaLifecycle(els.eventFeed);
   els.eventFeed.innerHTML = '<p class="muted">Searching…</p>';
   filters?.setNote('Searching event descriptions…');
   setLoadMoreSentinel('events', null, loadMoreEvents);
@@ -530,6 +533,7 @@ async function runEventSearch(query) {
   }
   renderStats();
   if (!allEvents.length) {
+    releaseMediaLifecycle(els.eventFeed);
     els.eventFeed.innerHTML = '<p class="muted empty-state">No described events matched. Only events described by the AI model are searchable this way; turn on Alert Events or Other Events descriptions under Intelligence → AI, or describe past events there. The Search button matches labels, cameras, zones and faces on every event.</p>';
     updateEventListStatus();
     return;
@@ -556,7 +560,10 @@ function eventsQueryString(query) {
 
 async function loadEvents() {
   filters?.setNote('');
-  if (els.eventFeed) els.eventFeed.innerHTML = '<p class="muted">Loading events…</p>';
+  if (els.eventFeed) {
+    releaseMediaLifecycle(els.eventFeed);
+    els.eventFeed.innerHTML = '<p class="muted">Loading events…</p>';
+  }
   // Restore scroll after the full re-render below (renderList() replaces
   // innerHTML and resets scroll to the top).
   let scrollTop = 0;
@@ -580,7 +587,10 @@ async function loadEvents() {
     allEvents = [];
     // The failed stream must not leave the old sentinel wired to a dead pager.
     setLoadMoreSentinel('events', null, loadMoreEvents);
-    if (els.eventFeed) els.eventFeed.innerHTML = '<p class="muted empty-state">Could not load events.</p>';
+    if (els.eventFeed) {
+      releaseMediaLifecycle(els.eventFeed);
+      els.eventFeed.innerHTML = '<p class="muted empty-state">Could not load events.</p>';
+    }
     if (typeof showToast === 'function') showToast('Failed to load events.', true);
     return;
   }
