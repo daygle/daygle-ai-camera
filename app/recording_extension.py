@@ -295,27 +295,20 @@ def extend_active_rtsp_recording(
         # if the capture dies before it writes the final set.
         _persist_extensions(recording_id, session)
     # Re-check that this recording is still the active one for this camera before
-    # writing labels/trigger - a new capture may have started between lock release
+    # writing labels - a new capture may have started between lock release
     # and here, in which case these updates belong to a now-closed recording.
     with _state.active_rtsp_recordings_lock:
         current_session = _state.active_rtsp_recordings.get(camera_id)
         still_active = current_session is not None and int(current_session.get('recording_id', -1)) == recording_id
     if detections and still_active:
-        _record_extension_labels(session, recording_id, detections, config)
+        _record_extension_labels(session, recording_id, detections)
     return recording_id
 
 
 def _record_extension_labels(
-    session: dict[str, Any], recording_id: int, detections: list[dict[str, Any]], config: dict[str, Any],
+    session: dict[str, Any], recording_id: int, detections: list[dict[str, Any]],
 ) -> None:
-    """Add what an extension saw to the clip's labels and, while its trigger is
-    still generic (motion), name the object as the trigger.
-
-    A clip extends on nearly every detection cycle while something is in view,
-    so the session remembers what is already stored: only a new label or a
-    higher confidence is written, and the trigger is no longer read once it
-    names an object.
-    """
+    """Add new labels or higher confidences from an extension to the clip."""
     confidences = detection_label_confidences(detections)
     with _state.active_rtsp_recordings_lock:
         stored = session.setdefault('stored_labels', {})
@@ -323,7 +316,6 @@ def _record_extension_labels(
             name for name in detection_label_strings(detections)
             if name not in stored or confidences.get(name, 0.0) > stored[name]
         ]
-        trigger_known = bool(session.get('trigger_specific'))
     if fresh:
         _state.database.add_recording_labels(
             recording_id, fresh, source='extension',
@@ -333,24 +325,6 @@ def _record_extension_labels(
         with _state.active_rtsp_recordings_lock:
             for name in fresh:
                 stored[name] = max(stored.get(name, 0.0), confidences.get(name, 0.0))
-    if trigger_known:
-        return
-    should_record, trigger_type, trigger_label = _state.recording_service.should_record(detections, config)
-    if not (should_record and trigger_label):
-        return
-    current_recording = _state.database.get_recording(recording_id) or {}
-    current_label = str(current_recording.get('trigger_label') or '').strip().lower()
-    current_type = str(current_recording.get('trigger_type') or '').strip().lower()
-    candidate_label = str(trigger_label).strip().lower()
-    generic_trigger = current_label in GENERIC_TRIGGER_LABELS or current_type in {'motion', 'human'}
-    if candidate_label not in GENERIC_TRIGGER_LABELS and generic_trigger:
-        _state.database.update_recording_trigger(
-            recording_id, trigger_type=trigger_type, trigger_label=candidate_label,
-        )
-        generic_trigger = False
-    if not generic_trigger:
-        with _state.active_rtsp_recordings_lock:
-            session['trigger_specific'] = True
 
 
 def active_recording_id(camera_id: str) -> int | None:
@@ -917,10 +891,6 @@ def start_rtsp_recording_capture(
         # _record_extension_labels): extensions write only what is new.
         'stored_labels': dict.fromkeys(detection_label_strings(detections), 0.0)
         | detection_label_confidences(detections),
-        'trigger_specific': (
-            str(trigger_label or '').strip().lower() not in GENERIC_TRIGGER_LABELS
-            and trigger_type.strip().lower() not in {'motion', 'human'}
-        ),
     }
     if camera_id:
         with _state.active_rtsp_recordings_lock:

@@ -133,23 +133,16 @@ class _Db:
         self.recording = {'trigger_type': trigger_type, 'trigger_label': trigger_label}
 
 
-class _Recorder:
-    def should_record(self, detections, _config=None):
-        labels = [d['label'] for d in detections if d.get('alert_triggered')]
-        return (True, 'alert', labels[0]) if labels else (False, 'none', None)
-
-
 @pytest.fixture
 def extension(monkeypatch):
     import app.recording_extension as ext
 
     db = _Db()
     monkeypatch.setattr(ext._state, 'database', db)
-    monkeypatch.setattr(ext._state, 'recording_service', _Recorder())
     now = time.time()
     session = {'recording_id': 7, 'start_capture_ts': now - 5, 'capture_deadline_ts': now + 30,
                'max_capture_deadline_ts': now + 300, 'extension_runs': [],
-               'stored_labels': {'person': 0.8}, 'trigger_specific': False}
+               'stored_labels': {'person': 0.8}}
     with ext._state.active_rtsp_recordings_lock:
         ext._state.active_rtsp_recordings['cam'] = session
 
@@ -181,11 +174,8 @@ def test_extension_writes_only_what_changes(extension):
     assert db.label_writes == []  # already stored at 0.8
     extend([{**person, 'confidence': 0.95}], step=60)
     assert db.label_writes == [(['person'], {'person': 0.95})]
-    # The motion trigger was named "person" once; later cycles skip the read.
-    assert db.trigger_updates == [('alert', 'person')]
-    reads = db.trigger_reads
-    extend([person], step=60)
-    assert db.trigger_reads == reads
+    assert db.trigger_updates == []
+    assert db.trigger_reads == 0
 
 
 # ---------------------------------------------------------------------------

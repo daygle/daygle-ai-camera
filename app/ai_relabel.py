@@ -92,6 +92,48 @@ def relabel_candidates(
     return candidates
 
 
+def enabled_event_relabel(event: dict[str, Any], source: str, target: str) -> bool:
+    """Whether all rows of the source label can be relabeled in their zones."""
+    from app.camera_policy import camera_policy
+    from app.zone_geometry import detection_center_in_zone
+
+    camera_id = str((event.get('metadata') or {}).get('camera_id') or '')
+    if not camera_id or target in _NOT_RELABELS:
+        return False
+    camera = next((camera for camera in _state.cameras_config if camera.get('id') == camera_id), None)
+    if camera is None:
+        camera = _state.camera_config
+        if camera.get('id') != camera_id:
+            return False
+
+    zones = camera_policy(camera).object_zones
+
+    def watches(zone, label: str) -> bool:
+        return any(label_matches(label, rule.get('label')) for rule in zone.rules)
+
+    def allows_target(detection: dict[str, Any]) -> bool:
+        zone_name = detection.get('zone_name')
+        if zone_name:
+            matched = [zone for zone in zones if zone_name == zone.zone.get('id')]
+            if not matched:
+                matched = [zone for zone in zones if zone_name == zone.zone.get('name')]
+        else:
+            box = detection.get('box') or {key: detection.get(key) for key in ('x', 'y', 'width', 'height')}
+            if not box.get('width') or not box.get('height'):
+                return False
+            matched = [
+                zone for zone in zones
+                if watches(zone, detection.get('label'))
+                and detection_center_in_zone({**detection, 'box': box}, zone.zone)
+            ]
+        # Stored reclassification writes every detection of this label. If
+        # the originating zone is ambiguous, all candidates must allow it.
+        return bool(matched) and all(watches(zone, target) for zone in matched)
+
+    detections = [row for row in event.get('detections') or [] if label_matches(row.get('label'), source)]
+    return bool(detections) and all(allows_target(row) for row in detections)
+
+
 def _source_box(event: dict[str, Any], alerts: list[dict[str, Any]]) -> dict[str, Any]:
     """The strongest stored detection of the rejected alerts' label (its box)."""
     names = {canonical_label(alert.get('label')) for alert in alerts}

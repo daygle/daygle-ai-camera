@@ -154,7 +154,7 @@ def test_detection_backoff_writes_camera_diagnostic(tmp_path, monkeypatch):
     assert state.database.count_camera_diagnostics(event_type='detection_recovered') == 1
 
 
-def test_extend_active_rtsp_recording_updates_trigger_label_to_specific_object(tmp_path, monkeypatch):
+def test_extend_active_rtsp_recording_keeps_original_trigger(tmp_path, monkeypatch):
     _load_app(tmp_path, monkeypatch)
     state = _m().state
     mods = _m()
@@ -198,8 +198,9 @@ def test_extend_active_rtsp_recording_updates_trigger_label_to_specific_object(t
     assert extended_id == recording_id
     updated = state.database.get_recording(recording_id)
     assert updated is not None
-    assert updated['trigger_label'] == 'dog'
-    assert updated['trigger_type'] == 'alert'
+    assert updated['trigger_label'] == 'motion'
+    assert updated['trigger_type'] == 'motion'
+    assert 'dog' in updated['labels']
 
     with state.active_rtsp_recordings_lock:
         state.active_rtsp_recordings.pop('camera-1', None)
@@ -295,7 +296,7 @@ def test_rtsp_recording_metadata_can_skip_generated_placeholder(tmp_path):
     assert not Path(metadata['file_path']).exists()
 
 
-def test_alert_recording_prefers_specific_object_label_over_motion(tmp_path):
+def test_motion_alert_recording_ignores_passive_object_for_trigger(tmp_path):
     from app.recordings import RecordingService
 
     service = RecordingService({
@@ -318,7 +319,7 @@ def test_alert_recording_prefers_specific_object_label_over_motion(tmp_path):
 
     assert metadata is not None
     assert metadata['trigger_type'] == 'alert'
-    assert metadata['trigger_label'] == 'person'
+    assert metadata['trigger_label'] == 'motion'
 
 
 def test_rtsp_recording_errors_redact_stream_password():

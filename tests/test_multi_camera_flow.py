@@ -136,6 +136,7 @@ def test_ai_answer_stays_on_its_own_camera(tmp_path, monkeypatch):
         {'reason': 'a cat', 'present': False, 'instead': 'cat'} if 'person' in prompt else {'reason': '', 'present': True}))
     front = _camera('front', [_rule('person', verify=True), _rule('cat')])
     back = _camera('back', [_rule('person')])
+    monkeypatch.setattr(_m().state, 'cameras_config', [front, back])
     start = time.time()
     shown = {'front': [], 'back': []}
     for index in range(4):

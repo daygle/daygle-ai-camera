@@ -157,37 +157,6 @@ function recordingDisplayTrigger(recording) {
 
   const triggerType = recordingTriggerType(recording);
   const triggerLabel = recordingTriggerLabel(recording);
-  const detectionLabels = recordingDetectionLabels(recording);
-  const hasDetections = detectionLabels.length > 0;
-
-  if (triggerType === 'motion' || triggerType === 'alert' || triggerType === 'human' || triggerType === 'object') {
-    // Show ALL concrete object labels joined by · on the pill (e.g. "Person · Cat · Dog").
-    if (detectionLabels.length) {
-      return detectionLabels.map((label) => titleCase(label)).join(' · ');
-    }
-    // A motion-only clip reads "Motion" even when a motion alert rule fired
-    // and stamped the recording's trigger_type as 'alert'.
-    if (isMotionOnlyRecording(recording)) return 'Motion';
-    // If detections exist and none are specific, trust the detection set and keep this as motion.
-    if (!hasDetections && triggerLabel && !GENERIC_TRIGGER_LABELS.has(triggerLabel)) return `${titleCase(triggerType)} · ${titleCase(triggerLabel)}`;
-    return titleCase(triggerType);
-  }
-
-  if (triggerType === 'continuous' || triggerType === 'none' || triggerType === 'off') {
-    // Real always-on chunks read as-is. Event clips recorded while continuous
-    // mode is enabled are also stamped 'continuous', so surface their actual
-    // trigger instead: a motion clip reads "motion", an object clip reads its
-    // concrete labels.
-    if (!isContinuousOnlyRecording(recording)) {
-      if (isMotionOnlyRecording(recording)) return 'Motion';
-      if (detectionLabels.length) {
-        return detectionLabels.map((label) => titleCase(label)).join(' · ');
-      }
-    }
-    return titleCase(triggerType);
-  }
-
-  if (triggerLabel && triggerLabel !== triggerType) return `${titleCase(triggerType)} · ${titleCase(triggerLabel)}`;
   return titleCase(triggerLabel || triggerType);
 }
 
@@ -593,12 +562,16 @@ function renderRecordingDetails(recording) {
   const zoneRow = zones.length
     ? safeHtml`<div><span>Zone</span><strong>${zones.join(', ')}</strong></div>`
     : '';
+  const clipObjects = isSoundRecording(recording) ? [] : recordingDetectionLabels(recording);
   const detailRows = [
     safeHtml`<div><span>Recording</span><strong>#${recording.id}</strong></div>`,
     safeHtml`<div><span>Event</span><strong>${recording.event_id || 'none'}</strong></div>`,
     safeHtml`<div><span>Camera</span><strong>${recordingCameraName(recording)}</strong></div>`,
     zoneRow,
     safeHtml`<div><span>Trigger</span><strong>${recordingDisplayTrigger(recording)}</strong></div>`,
+    clipObjects.length
+      ? safeHtml`<div><span>Objects in Clip</span><strong>${clipObjects.map(titleCase).join(' · ')}</strong></div>`
+      : '',
     (recording.ai_labels || []).length
       ? safeHtml`<div><span>AI Tags</span><strong>${recording.ai_labels.map((tag) => titleCase(tag)).join(' · ')}</strong></div>`
       : '',

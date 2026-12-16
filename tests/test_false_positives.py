@@ -205,6 +205,12 @@ def fp(monkeypatch, db):
     module = importlib.import_module('app.false_positives')
     av = importlib.import_module('app.ai_verification')
     monkeypatch.setattr(module._state, 'database', db)
+    monkeypatch.setattr(module._state, 'cameras_config', [{
+        'id': 'cam-1', 'detection': {'zones': [{
+            'id': 'yard', 'name': 'Yard', 'width': 1, 'height': 1,
+            'object_rules': [{'label': label} for label in ('animal', 'person', 'car', 'bicycle', 'motorcycle')],
+        }]},
+    }])
     monkeypatch.setattr(av, '_read_snapshot', lambda _event: b'jpeg')
     monkeypatch.setattr(av, 'focus_image', lambda image, *_a, **_k: image)
     return module
@@ -345,9 +351,62 @@ def test_a_cat_detected_as_a_dog_is_reclassified_never_a_false_positive(fp, db):
     recording = db.get_recording(recording_id)
     assert 'cat' in recording['labels'] and 'dog' not in recording['labels']
     assert recording['label_confidences']['cat'] == pytest.approx(0.62)
-    assert recording['trigger_label'] == 'cat'
+    assert recording['trigger_label'] == 'dog'
     assert recording['false_positive'] is None
     assert db.purge_false_positives(older_than=_iso(0)) == ([], [])
+
+
+def test_disabled_relabel_stays_unsure_even_if_enabled_in_another_zone(fp, db, monkeypatch):
+    monkeypatch.setattr(fp._state, 'cameras_config', [{
+        'id': 'cam-1', 'detection': {'zones': [
+            {'id': 'driveway', 'name': 'Driveway', 'object_rules': [
+                {'label': 'dog'}, {'label': 'bicycle', 'enabled': False},
+            ]},
+            {'id': 'yard', 'name': 'Yard', 'object_rules': [{'label': 'bicycle'}]},
+        ]},
+    }])
+    recording_id = _recording(db)
+    db.add_recording_labels(recording_id, ['dog'])
+    db.update_recording_trigger(recording_id, trigger_type='object', trigger_label='dog')
+    dog = {**PERSON, 'label': 'dog', 'confidence': 0.70, 'zone_name': 'Driveway'}
+    event_id = _event(db, [dog], hours_ago=1, recording_id=recording_id)
+    record = fp.check_event(db.get_event(event_id), _settings(),
+                            verifier=FakeVerifier({'dog': (False, 'bike-shaped object', 'bicycle')}))
+    assert record['status'] == 'unsure' and 'reclassified' not in record
+    assert record['labels']['dog']['suggested_label'] == 'bicycle'
+
+    assert fp.store_check(event_id, record)
+    stored = db.get_event(event_id)
+    assert stored['false_positive'] == 0
+    detection = stored['detections'][0]
+    assert detection['label'] == 'dog' and detection['ai_status'] == 'unsure'
+    assert 'bicycle' in detection['ai_reason']
+    recording = db.get_recording(recording_id)
+    assert recording['trigger_label'] == 'dog' and 'bicycle' not in recording['labels']
+
+
+def test_disabled_dog_suggestion_keeps_confirmed_person(fp, db, monkeypatch):
+    monkeypatch.setattr(fp._state, 'cameras_config', [{
+        'id': 'cam-1', 'detection': {'zones': [{'name': 'Driveway', 'object_rules': [
+            {'label': 'person'}, {'label': 'cat'}, {'label': 'dog', 'enabled': False},
+        ]}]},
+    }])
+    person = {**PERSON, 'zone_name': 'Driveway'}
+    cat = {**person, 'label': 'cat'}
+    event_id = _event(db, [person, cat], hours_ago=1)
+    record = fp.check_event(db.get_event(event_id), _settings(), verifier=FakeVerifier({
+        'person': (True, 'a person'),
+        'cat': (False, 'a dog next to the person', 'dog'),
+    }))
+    assert record['status'] == 'real' and 'reclassified' not in record
+    assert record['labels']['cat']['suggested_label'] == 'dog'
+
+    assert fp.store_check(event_id, record)
+    event = db.get_event(event_id)
+    assert event['false_positive'] == 0
+    assert {d['label']: d['ai_status'] for d in event['detections']} == {
+        'person': 'confirmed', 'cat': 'unsure',
+    }
 
 
 def test_reclassifying_keeps_a_label_another_event_in_the_clip_still_has(fp, db):

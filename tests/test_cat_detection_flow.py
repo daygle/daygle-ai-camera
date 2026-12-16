@@ -69,6 +69,7 @@ def _drive(tmp_path, monkeypatch, positions, *, rule_label='cat', record=True, l
     settings = _camera(rule_label, record=record)
     if rules is not None:
         settings['detection']['zones'][0]['object_rules'] = rules
+    monkeypatch.setattr(state, 'cameras_config', [settings])
     if live:
         state.database.set_setting('live', live, _m().utils.utc_now())
     in_view: dict = {'value': []}

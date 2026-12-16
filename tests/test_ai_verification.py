@@ -1082,6 +1082,12 @@ def relabel(av, monkeypatch):
                         lambda _fn, triggered, _event_id, _rules: forwarded.append(list(triggered)) or True)
     monkeypatch.setattr(av, '_read_snapshot', lambda _event: b'jpeg')
     av._state.live_event_presence.clear()
+    monkeypatch.setattr(av._state, 'cameras_config', [{
+        'id': 'cam', 'detection': {'zones': [{
+            'id': 'yard', 'name': 'Yard', 'width': 1, 'height': 1,
+            'object_rules': [{'label': label} for label in ('person', 'cat', 'dog')],
+        }]},
+    }])
 
     class Db(_FakeDb):
         def __init__(self, settings, detections):
@@ -1090,7 +1096,8 @@ def relabel(av, monkeypatch):
             self.alerts: list[dict] = []
 
         def get_event(self, event_id):
-            return {'id': event_id, 'snapshot_path': 'x.jpg', 'detections': self.detections, 'recording_id': 5}
+            return {'id': event_id, 'snapshot_path': 'x.jpg', 'detections': self.detections, 'recording_id': 5,
+                    'metadata': {'camera_id': 'cam'}}
 
         def add_alert(self, **row):
             self.alerts.append(row)
@@ -1130,6 +1137,25 @@ def test_rejected_person_the_model_calls_a_cat_fires_the_cat_rule(av, relabel):
     assert record['labels']['person']['instead'] == 'cat' and record['delivered'] is True
     # Known to be a cat now: the person is not re-checked on its next sighting.
     assert av._state.live_event_presence['cam']['cat']['high'] == 1
+
+
+def test_disabled_relabel_does_not_confirm_or_update_the_track(av, relabel, monkeypatch):
+    configure, forwarded = relabel
+    from app import false_positives, object_tracking
+
+    monkeypatch.setattr(false_positives, 'effective_false_positive_settings',
+                        lambda: {**false_positives.DEFAULT_FALSE_POSITIVE_SETTINGS, 'ai_check': True})
+    remembered = []
+    monkeypatch.setattr(object_tracking, 'note_ai_label', lambda *args: remembered.append(args))
+    db, asked = configure((False, 'looks like a bicycle', 'bicycle'))
+    alert = {**_alert('person', 0.68, rule_name='Yard / person'), 'ai_required': True, 'track_id': 123}
+    av.verify_and_forward([alert], 35, _YARD_RULES, '', camera_id='cam')
+
+    assert 'bicycle' in asked[0]
+    assert forwarded == [] and db.alerts == [] and remembered == []
+    verdict = db.metadata[35]['ai_verification']['labels']['person']
+    assert verdict['present'] is None and verdict['suggested_label'] == 'bicycle'
+    assert verdict['unsure'] and 'instead' not in verdict
 
 
 def test_relabelled_cat_alerts_once_while_it_stays(av, relabel):
