@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.database import EventDatabase
-from app.db.batching import _SQLITE_BATCH_SIZE, batched
 from tests.support import add_event
+
+_BATCH_SIZE = 400
+
+
+def _new_database(tmp_path, name: str):
+    database_module = importlib.import_module('app.database')
+    return database_module.EventDatabase(str(tmp_path / name))
 
 
 def _bulk_add_recordings(
-    database: EventDatabase,
+    database,
     rows: list[tuple[str, str, int | None]],
 ) -> list[int]:
     """Insert ``(started_at, file_path, event_id)`` rows in one transaction."""
@@ -38,7 +44,7 @@ def _bulk_add_recordings(
     return ids
 
 
-def _record_child_batch_sizes(database: EventDatabase, monkeypatch) -> list[int]:
+def _record_child_batch_sizes(database, monkeypatch) -> list[int]:
     batch_sizes: list[int] = []
     original = database._purge_recording_children
 
@@ -52,19 +58,20 @@ def _record_child_batch_sizes(database: EventDatabase, monkeypatch) -> list[int]
 
 
 def test_batched_yields_chunks_lazily() -> None:
-    chunks = batched(range(_SQLITE_BATCH_SIZE + 1))
+    batching = importlib.import_module('app.db.batching')
+    chunks = batching.batched(range(batching._SQLITE_BATCH_SIZE + 1))
 
     assert iter(chunks) is chunks
-    assert len(next(chunks)) == _SQLITE_BATCH_SIZE
-    assert next(chunks) == [_SQLITE_BATCH_SIZE]
+    assert len(next(chunks)) == batching._SQLITE_BATCH_SIZE
+    assert next(chunks) == [batching._SQLITE_BATCH_SIZE]
     assert list(chunks) == []
 
 
 def test_age_purge_deletes_in_bounded_batches(tmp_path, monkeypatch) -> None:
-    database = EventDatabase(str(tmp_path / 'age.sqlite3'))
+    database = _new_database(tmp_path, 'age.sqlite3')
     batch_sizes = _record_child_batch_sizes(database, monkeypatch)
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    count = _SQLITE_BATCH_SIZE + 7
+    count = _BATCH_SIZE + 7
 
     first_event = add_event(
         database,
@@ -103,8 +110,8 @@ def test_age_purge_deletes_in_bounded_batches(tmp_path, monkeypatch) -> None:
     assert [row['started_at'] for row in purged] == sorted(
         row['started_at'] for row in purged
     )
-    assert batch_sizes == [_SQLITE_BATCH_SIZE, count - _SQLITE_BATCH_SIZE]
-    assert max(batch_sizes) <= _SQLITE_BATCH_SIZE
+    assert batch_sizes == [_BATCH_SIZE, count - _BATCH_SIZE]
+    assert max(batch_sizes) <= _BATCH_SIZE
     assert set(linked_event_ids) == {first_event, last_event}
     assert database.get_recording(recent_id) is not None
     assert all(database.get_recording(recording_id) is None for recording_id in old_ids)
@@ -116,17 +123,15 @@ def test_age_purge_deletes_in_bounded_batches(tmp_path, monkeypatch) -> None:
 
 
 def test_size_purge_scans_and_deletes_in_bounded_batches(tmp_path, monkeypatch) -> None:
-    import importlib
-
     recordings_repo = importlib.import_module('app.db.recordings')
     monkeypatch.setattr(
         recordings_repo,
         'safe_storage_path',
         lambda raw, **_kwargs: Path(raw) if raw else None,
     )
-    database = EventDatabase(str(tmp_path / 'size.sqlite3'))
+    database = _new_database(tmp_path, 'size.sqlite3')
     batch_sizes = _record_child_batch_sizes(database, monkeypatch)
-    count = _SQLITE_BATCH_SIZE + 30
+    count = _BATCH_SIZE + 30
     keep = 20
     base = datetime.now(timezone.utc) - timedelta(days=2)
     oldest_event = add_event(
@@ -160,7 +165,7 @@ def test_size_purge_scans_and_deletes_in_bounded_batches(tmp_path, monkeypatch) 
         row['started_at'] for row in purged
     )
     assert len(batch_sizes) >= 2
-    assert max(batch_sizes) <= _SQLITE_BATCH_SIZE
+    assert max(batch_sizes) <= _BATCH_SIZE
     assert sum(batch_sizes) == len(old_ids)
     assert linked_event_ids == [oldest_event]
     assert all(database.get_recording(recording_id) is None for recording_id in old_ids)
