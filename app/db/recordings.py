@@ -478,14 +478,36 @@ class RecordingsMixin:
         return {str(row["file_path"]) for row in rows}
 
     def cleanup_incomplete_recordings(self) -> list[dict[str, Any]]:
-        """Delete rows whose recordings are known to be incomplete."""
-        with self.write_slot(), self.connect() as db:
-            rows = db.execute("SELECT * FROM recordings").fetchall()
-            incomplete = []
+        """Delete rows whose recordings are known to be incomplete.
+
+        Scan and delete one bounded page of recordings at a time so startup
+        cleanup does not load the full library into memory first. File stats run
+        outside the write transaction so a slow or stalled check cannot block
+        other database writers; each page delete commits in its own short
+        transaction.
+        """
+        incomplete: list[dict[str, Any]] = []
+        last_id: int | None = None
+        while True:
+            with self.connect() as db:
+                if last_id is None:
+                    rows = db.execute(
+                        "SELECT * FROM recordings ORDER BY id ASC LIMIT ?",
+                        (_SQLITE_BATCH_SIZE,),
+                    ).fetchall()
+                else:
+                    rows = db.execute(
+                        "SELECT * FROM recordings WHERE id > ? ORDER BY id ASC LIMIT ?",
+                        (last_id, _SQLITE_BATCH_SIZE),
+                    ).fetchall()
+            if not rows:
+                break
+            last_id = int(rows[-1]['id'])
+            page_incomplete: list[dict[str, Any]] = []
             for row in rows:
                 path = safe_storage_path(row['file_path'], roots=('recordings_dir',))
                 if path is None:
-                    incomplete.append(dict(row))
+                    page_incomplete.append(dict(row))
                     continue
                 try:
                     media = path.stat()
@@ -494,14 +516,16 @@ class RecordingsMixin:
                     # volume, even after startup recreated its mount directory.
                     continue
                 if not stat.S_ISREG(media.st_mode) or media.st_size == 0:
-                    incomplete.append(dict(row))
-            if incomplete:
-                ids = [int(r["id"]) for r in incomplete]
-                self._purge_recording_children(db, ids)
-                for batch in _batched(ids):
-                    placeholders = ','.join('?' * len(batch))
-                    db.execute(f"DELETE FROM recordings WHERE id IN ({placeholders})", batch)
-            return incomplete
+                    page_incomplete.append(dict(row))
+            if page_incomplete:
+                ids = [int(r["id"]) for r in page_incomplete]
+                with self.write_slot(), self.connect() as db:
+                    self._purge_recording_children(db, ids)
+                    for batch in _batched(ids):
+                        placeholders = ','.join('?' * len(batch))
+                        db.execute(f"DELETE FROM recordings WHERE id IN ({placeholders})", batch)
+                incomplete.extend(page_incomplete)
+        return incomplete
 
     def delete_all_recordings(self) -> list[dict[str, Any]]:
         with self.write_slot(), self.connect() as db:
