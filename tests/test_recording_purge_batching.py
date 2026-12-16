@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib
-from contextlib import contextmanager
+import sqlite3
+import threading
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -171,6 +173,109 @@ def test_size_purge_scans_and_deletes_in_bounded_batches(tmp_path, monkeypatch) 
     assert linked_event_ids == [oldest_event]
     assert all(database.get_recording(recording_id) is None for recording_id in old_ids)
     assert all(database.get_recording(recording_id) is not None for recording_id in kept_ids)
+
+
+def test_purge_streams_batches_to_callback_without_collecting_rows(
+    tmp_path, monkeypatch,
+) -> None:
+    recordings_repo = importlib.import_module('app.db.recordings')
+    monkeypatch.setattr(
+        recordings_repo,
+        'safe_storage_path',
+        lambda raw, **_kwargs: Path(raw) if raw else None,
+    )
+    monkeypatch.setattr(recordings_repo, '_SQLITE_BATCH_SIZE', 2)
+    database = _new_database(tmp_path, 'stream.sqlite3')
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = []
+    for index in range(5):
+        clip = tmp_path / f'old-{index}.mp4'
+        clip.write_bytes(b'x')
+        rows.append(((base + timedelta(seconds=index)).isoformat(), str(clip), None))
+    ids = _bulk_add_recordings(database, rows)
+    seen: list[list[int]] = []
+
+    def on_purged_batch(batch) -> None:
+        seen.append([row['id'] for row in batch])
+        with closing(sqlite3.connect(str(database.database_path), timeout=0.2)) as conn:
+            conn.execute(
+                'INSERT OR REPLACE INTO app_settings(key, value, updated_at) VALUES (?, ?, ?)',
+                ('batch-check', 'ok', '2026-01-01T00:00:00+00:00'),
+            )
+            conn.commit()
+
+    result = database.purge_recordings(
+        older_than='2026-02-01T00:00:00+00:00',
+        _on_purged_batch=on_purged_batch,
+    )
+
+    assert result == []
+    assert [recording_id for batch in seen for recording_id in batch] == ids
+    assert all(len(batch) <= 2 for batch in seen)
+
+
+def test_size_purge_does_not_hold_write_lock_while_checking_later_files(
+    tmp_path, monkeypatch,
+) -> None:
+    recordings_repo = importlib.import_module('app.db.recordings')
+    monkeypatch.setattr(recordings_repo, '_SQLITE_BATCH_SIZE', 2)
+    database = _new_database(tmp_path, 'lock.sqlite3')
+    base = datetime.now(timezone.utc) - timedelta(days=2)
+    paths = []
+    for index in range(4):
+        clip = tmp_path / f'clip-{index}.mp4'
+        if index == 2:
+            clip.touch()
+        else:
+            clip.write_bytes(b'x' * 100)
+        paths.append(clip)
+    ids = _bulk_add_recordings(database, [
+        ((base + timedelta(minutes=index)).isoformat(), str(paths[index]), None)
+        for index in range(4)
+    ])
+    blocked = threading.Event()
+    release = threading.Event()
+
+    def blocking_safe_path(raw, **_kwargs):
+        if str(raw) == str(paths[1]):
+            blocked.set()
+            assert release.wait(5)
+        return Path(raw) if raw else None
+
+    monkeypatch.setattr(recordings_repo, 'safe_storage_path', blocking_safe_path)
+    errors: list[BaseException] = []
+    purged_ids: list[int] = []
+
+    def run_purge() -> None:
+        try:
+            purged_ids.extend(
+                row['id'] for row in database.purge_recordings(max_storage_bytes=1000)
+            )
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run_purge)
+    worker.start()
+    try:
+        assert blocked.wait(5), 'purge did not reach the later file check'
+        write_error = None
+        try:
+            with closing(sqlite3.connect(str(database.database_path), timeout=0.5)) as conn:
+                conn.execute(
+                    'INSERT INTO app_settings(key, value, updated_at) VALUES (?, ?, ?)',
+                    ('concurrent-write', 'ok', '2026-01-01T00:00:00+00:00'),
+                )
+                conn.commit()
+        except sqlite3.OperationalError as exc:
+            write_error = exc
+    finally:
+        release.set()
+        worker.join(5)
+
+    assert write_error is None, f'concurrent write blocked during purge file scan: {write_error}'
+    assert not worker.is_alive()
+    assert errors == []
+    assert purged_ids == [ids[2]]
 
 
 def test_size_purge_continuation_seeks_and_keeps_tied_order(

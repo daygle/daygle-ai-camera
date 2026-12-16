@@ -247,6 +247,46 @@ def test_full_restore_rolls_back_media_when_database_swap_fails(tmp_path, monkey
         archive.unlink(missing_ok=True)
 
 
+def test_full_restore_surfaces_rollback_failure_with_recovery_paths(tmp_path, monkeypatch):
+    archive, target_root, target_snapshots, target_db = _make_restore_sources_and_target(
+        tmp_path, monkeypatch,
+    )
+    try:
+        target_root.mkdir(parents=True)
+        target_snapshots.mkdir(parents=True)
+        (target_root / 'clip.mp4').write_bytes(b'old-video')
+        (target_snapshots / 'event.jpg').write_bytes(b'old-snapshot')
+
+        def fail_swap(_source):
+            raise sqlite3.OperationalError('database is locked')
+
+        monkeypatch.setattr(backup_module, 'overwrite_database_from_file', fail_swap)
+        real_replace = backup_module.os.replace
+
+        def fail_saved_copy_restore(source, destination, *args, **kwargs):
+            if Path(source).name.startswith('.restore-old-'):
+                raise OSError('rollback rename failed')
+            return real_replace(source, destination, *args, **kwargs)
+
+        monkeypatch.setattr(backup_module.os, 'replace', fail_saved_copy_restore)
+
+        with pytest.raises(backup_module.FullRestoreRollbackError, match='Manual recovery is required') as error:
+            backup_module.restore_full_backup(archive)
+
+        message = str(error.value)
+        backups = list(tmp_path.rglob('.restore-old-*'))
+        assert backups
+        for backup in backups:
+            assert str(backup) in message
+        assert str(target_root / 'clip.mp4') in message
+        assert 'database is locked' in message
+        assert isinstance(error.value.__cause__, sqlite3.OperationalError)
+        assert (target_root / 'clip.mp4').read_bytes() == b'video'
+        assert any(backup.read_bytes() == b'old-video' for backup in backups)
+    finally:
+        archive.unlink(missing_ok=True)
+
+
 def test_full_restore_keeps_media_when_post_commit_checkpoint_fails(
     tmp_path, monkeypatch, caplog,
 ):

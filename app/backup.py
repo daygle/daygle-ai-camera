@@ -70,6 +70,10 @@ FULL_BACKUP_MAX_MEMBERS = 200_000
 FULL_BACKUP_MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024 * 1024
 
 
+class FullRestoreRollbackError(RuntimeError):
+    """A full restore failed and media rollback could not finish cleanly."""
+
+
 def _normalize_ddl(sql: str | None) -> str:
     """Normalise a CREATE statement for allowlist comparison.
 
@@ -616,24 +620,55 @@ def _commit_staged_files(staged: list[tuple[Path, Path]]) -> list[tuple[Path, Pa
                     raise
             try:
                 os.replace(temp_file, target_file)
-            except BaseException:
+            except BaseException as exc:
+                rollback_failures: list[str] = []
                 if backup_file is not None:
-                    os.replace(backup_file, target_file)
+                    try:
+                        os.replace(backup_file, target_file)
+                    except OSError as rollback_exc:
+                        rollback_failures.append(
+                            f'restore original {target_file} from saved copy '
+                            f'{backup_file}: {rollback_exc}'
+                        )
+                rollback_failures.extend(_rollback_committed_files(committed))
+                if rollback_failures:
+                    raise _rollback_failure_error(rollback_failures, exc) from exc
                 raise
             committed.append((target_file, backup_file))
-    except BaseException:
-        _rollback_committed_files(committed)
+    except FullRestoreRollbackError:
+        raise
+    except BaseException as exc:
+        failures = _rollback_committed_files(committed)
+        if failures:
+            raise _rollback_failure_error(failures, exc) from exc
         raise
     return committed
 
 
-def _rollback_committed_files(committed: list[tuple[Path, Path | None]]) -> None:
+def _rollback_committed_files(committed: list[tuple[Path, Path | None]]) -> list[str]:
+    failures: list[str] = []
     for target_file, backup_file in reversed(committed):
-        with contextlib.suppress(OSError):
+        try:
             if backup_file is not None:
                 os.replace(backup_file, target_file)
             else:
                 target_file.unlink(missing_ok=True)
+        except OSError as exc:
+            if backup_file is not None:
+                failures.append(
+                    f'restore original {target_file} from saved copy {backup_file}: {exc}'
+                )
+            else:
+                failures.append(f'remove restored file {target_file}: {exc}')
+    return failures
+
+
+def _rollback_failure_error(failures: list[str], cause: BaseException) -> FullRestoreRollbackError:
+    return FullRestoreRollbackError(
+        'Full restore failed and media rollback was incomplete. Manual recovery is required: '
+        'original files saved in .restore-old-* copies must be restored. '
+        f'Failed rollback actions: {"; ".join(failures)}. Original error: {cause}'
+    )
 
 
 def _discard_commit_backups(committed: list[tuple[Path, Path | None]]) -> None:
@@ -680,8 +715,10 @@ def restore_full_backup(path: Path) -> dict[str, Any]:
             committed = _commit_staged_files(staged_files)
             try:
                 overwrite_database_from_file(staged_database)
-            except BaseException:
-                _rollback_committed_files(committed)
+            except BaseException as exc:
+                failures = _rollback_committed_files(committed)
+                if failures:
+                    raise _rollback_failure_error(failures, exc) from exc
                 raise
             _discard_commit_backups(committed)
         finally:
@@ -989,27 +1026,34 @@ def purge_recordings_by_policy(*, force: bool = False) -> dict[str, Any]:
     # Capture linked events while the recording rows still exist. Events with
     # another surviving recording are retained by the database cleanup below.
     linked_event_ids: list[int] = []
-    purged = _state.database.purge_recordings(
+    bytes_deleted = 0
+    files_deleted = 0
+    purged_count = 0
+
+    def handle_purged_batch(batch: list[dict[str, Any]]) -> None:
+        nonlocal bytes_deleted, files_deleted, purged_count
+        purged_count += len(batch)
+        for recording in batch:
+            file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
+            if file_path is None:
+                continue
+            # The purge rows are already gone from the database at this point,
+            # so a file that vanishes between the checks and the stat (another
+            # delete, a concurrent sweep) must not raise: that aborted retention
+            # before ``delete_recording_files``/the orphan sweep ran and left the
+            # remaining media on disk with no row pointing at it.
+            with contextlib.suppress(OSError):
+                if file_path.is_file():
+                    bytes_deleted += file_path.stat().st_size
+                    files_deleted += 1
+        delete_recording_files(batch)
+
+    _state.database.purge_recordings(
         older_than=older_than,
         max_storage_bytes=max_storage_bytes,
         _linked_event_ids=linked_event_ids,
+        _on_purged_batch=handle_purged_batch,
     )
-    bytes_deleted = 0
-    files_deleted = 0
-    for recording in purged:
-        file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
-        if file_path is None:
-            continue
-        # The purge rows are already gone from the database at this point, so a
-        # file that vanishes between the checks and the stat (another delete, a
-        # concurrent sweep) must not raise: that aborted retention before
-        # ``delete_recording_files``/``_sweep_orphans_after_retention`` ran and
-        # left the remaining media on disk with no row pointing at it.
-        with contextlib.suppress(OSError):
-            if file_path.is_file():
-                bytes_deleted += file_path.stat().st_size
-                files_deleted += 1
-    delete_recording_files(purged)
     # Remove events whose only media was the recordings just purged, then
     # age out older frameless/snapshot-only events. The database methods keep
     # events that are still backed by another recording.
@@ -1024,13 +1068,13 @@ def purge_recordings_by_policy(*, force: bool = False) -> dict[str, Any]:
     snapshot_files_deleted, snapshot_bytes_deleted = delete_snapshot_files(removed_events)
     _sweep_orphans_after_retention()
     return {
-        'purged': len(purged),
+        'purged': purged_count,
         'files_deleted': files_deleted,
         'bytes_deleted': bytes_deleted,
         'events_purged': len(removed_events),
         'snapshot_files_deleted': snapshot_files_deleted,
         'snapshot_bytes_deleted': snapshot_bytes_deleted,
-        'recordings': purged,
+        'recordings': [],
     }
 
 

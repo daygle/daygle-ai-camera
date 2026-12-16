@@ -96,6 +96,29 @@ test('dragging a corner updates the overlay in place without rebuilding the zone
   }
 });
 
+test('dragging tripwire endpoints onto each other clears the old line before pointerup', async () => {
+  const page = await zonesPage();
+  try {
+    stageOverlay(page);
+    page.click('[data-select-zone="0"]');
+    const handle = page.$('.tripwire-handle[data-tripwire-index="0"][data-tripwire-end="a"]');
+
+    sendPointer(page, handle, 'pointerdown', 20, 50);
+    sendPointer(page, handle, 'pointermove', 80, 50);
+
+    const wireSvg = page.$('.monitor-tripwire[data-zone-index="0"]');
+    assert.ok(wireSvg, 'the tripwire overlay stays in place during the drag');
+    assert.equal(wireSvg.querySelector('line'), null, 'the old line must clear when endpoints overlap');
+    assert.equal(wireSvg.querySelectorAll('polyline').length, 0, 'the old arrows must clear too');
+
+    sendPointer(page, handle, 'pointerup', 80, 50);
+    await page.settle();
+    assert.equal(page.$('.monitor-tripwire[data-zone-index="0"]'), null);
+  } finally {
+    page.close();
+  }
+});
+
 test('dragging a tripwire endpoint updates its line in place without rebuilding the zone list', async () => {
   const page = await zonesPage();
   try {

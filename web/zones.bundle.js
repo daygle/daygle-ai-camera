@@ -1454,13 +1454,20 @@ function updateZoneOverlayGeometry(zone, index) {
     box.classList.toggle('is-stale', !ignoreAreaInZone(zone, area));
   });
   const wire = tripwireOf(zone);
-  if (!wire) return;
-  const a = tripwirePoint(wire.a);
-  const b = tripwirePoint(wire.b);
   const wireSvg = overlay.querySelector(`.monitor-tripwire[data-zone-index="${index}"]`);
-  if (wireSvg && a && b) {
-    wireSvg.innerHTML = `<line x1="${a.x * 100}" y1="${a.y * 100}" x2="${b.x * 100}" y2="${b.y * 100}"></line>`
-      + tripwireArrowMarkup(a, b, wire.direction || 'both');
+  let a = null;
+  let b = null;
+  if (!wire) {
+    // Dragging the endpoints onto each other normalizes the tripwire away;
+    // clear the stale line now instead of leaving it until pointerup.
+    if (wireSvg) wireSvg.innerHTML = '';
+  } else {
+    a = tripwirePoint(wire.a);
+    b = tripwirePoint(wire.b);
+    if (wireSvg && a && b) {
+      wireSvg.innerHTML = `<line x1="${a.x * 100}" y1="${a.y * 100}" x2="${b.x * 100}" y2="${b.y * 100}"></line>`
+        + tripwireArrowMarkup(a, b, wire.direction || 'both');
+    }
   }
   [['a', a], ['b', b]].forEach(([end, point]) => {
     const handle = overlay.querySelector(`.tripwire-handle[data-tripwire-index="${index}"][data-tripwire-end="${end}"]`);
