@@ -2,9 +2,9 @@
 // Snapshots pages (web/library_filters.js).
 //
 // The pure helpers (time window, URL <-> state) run in a vm context after
-// utils.js, the same pattern as test_since_range_helpers.test.js. The page
-// scripts are checked for the wiring that keeps the three pages unified: each
-// loads the shared bar, mounts it, and maps its state onto the list API.
+// utils.js, the same pattern as test_since_range_helpers.test.js. The wiring
+// that keeps the three pages unified (each mounts the shared bar and maps its
+// state onto its list API) is driven through the real pages.
 //
 // Run with:
 //   node --test tests/test_library_filters.test.js
@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { loadPage } from './helpers/page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(path.resolve(here, '../web', name), 'utf8');
@@ -73,29 +74,58 @@ function localMidnightMs(daysFromNow) {
   return d.getTime();
 }
 
-test('every library page loads the shared bar before its own script and mounts it', () => {
-  for (const [page, script, mount] of [
-    ['events.html', 'events.js', 'eventFilters'],
-    ['recordings.html', 'recordings.js', 'recordingFilters'],
-    ['snapshots.html', 'snapshots.js', 'snapshotFilters'],
-  ]) {
-    const html = read(page);
-    const shared = html.indexOf('/static/library_filters.js');
-    assert.ok(shared > html.indexOf('/static/utils.js'), `${page} must load library_filters.js after utils.js`);
-    assert.ok(shared < html.indexOf(`/static/${script}`), `${page} must load library_filters.js before ${script}`);
-    assert.match(html, new RegExp(`<div id="${mount}"></div>`));
-    assert.match(read(script), /createLibraryFilters\(\{/);
-    // The old per-page forms (and their Apply buttons) are gone.
-    assert.doesNotMatch(html, /Apply Filters/);
+// The three library pages, loaded for real with empty lists.
+const LIBRARY_PAGES = {
+  events: { html: 'events.html', mount: 'eventFilters', list: '/api/events' },
+  recordings: { html: 'recordings.html', mount: 'recordingFilters', list: '/api/recordings' },
+  snapshots: { html: 'snapshots.html', mount: 'snapshotFilters', list: '/api/snapshots' },
+};
+
+function libraryPage(name, search = '', api = {}) {
+  const { html, list } = LIBRARY_PAGES[name];
+  return loadPage(html, {
+    url: `http://camera.test/${name}${search}`,
+    api: {
+      'GET /api/cameras': { cameras: [] },
+      'GET /api/config': { cameras: [] },
+      'GET /api/overlay/box_colors': {},
+      'GET /api/library/facets': {},
+      [`GET ${list}`]: { items: [] },
+      ...api,
+    },
+  });
+}
+
+const lastListQuery = (page, name) => new URL(page.requestsTo('GET', LIBRARY_PAGES[name].list).at(-1).url, 'http://x').searchParams;
+
+test('every library page mounts the shared bar in place of its old form', async () => {
+  for (const name of Object.keys(LIBRARY_PAGES)) {
+    const page = await libraryPage(name);
+    try {
+      const mount = page.$(`#${LIBRARY_PAGES[name].mount}`);
+      assert.ok(mount.querySelector('[data-library-more]'), `${name} mounts the shared bar`);
+      assert.ok(mount.querySelector('[aria-label="Time range"]'));
+      // The old per-page forms (and their Apply buttons) are gone.
+      assert.ok(!page.$$('button').some((button) => /Apply Filters/.test(button.textContent)), name);
+      assert.deepEqual(page.errors, [], name);
+    } finally {
+      page.close();
+    }
   }
 });
-
-test('Delete All Recordings stays in the library header', () => {
-  const html = read('recordings.html');
-  const header = html.slice(html.indexOf('<h2>Recordings Library</h2>'), html.indexOf('id="recordingFilters"'));
-  assert.match(header, /id="deleteAllRecordingsBtn"/);
+test('Delete All Recordings stays in the library header', async () => {
+  const page = await libraryPage('recordings');
+  try {
+    const button = page.$('#deleteAllRecordingsBtn');
+    const bar = page.$('#recordingFilters');
+    const heading = page.$$('h2').find((h2) => h2.textContent === 'Recordings Library');
+    const FOLLOWING = page.window.Node.DOCUMENT_POSITION_FOLLOWING;
+    assert.ok(heading.compareDocumentPosition(button) & FOLLOWING, 'after the heading');
+    assert.ok(button.compareDocumentPosition(bar) & FOLLOWING, 'before the filter bar');
+  } finally {
+    page.close();
+  }
 });
-
 test('the default window starts at local midnight today', () => {
   const sandbox = createSandbox();
   const query = run(sandbox, 'libraryDefaultQuery()');
@@ -178,25 +208,58 @@ test('events and snapshots send every bar filter to the server', () => {
   }
 });
 
-test('recordings map the window to started_after/before and type to source_type', () => {
-  const html = read('recordings.js');
-  const start = html.indexOf('function recordingsQueryParams(query) {');
-  const body = html.slice(start, html.indexOf('\n}\n', start));
-  assert.match(body, /params\.set\('started_after', query\.since\)/);
-  assert.match(body, /params\.set\('started_before', query\.until\)/);
-  assert.match(body, /query\.label && query\.label !== 'motion'/, 'Motion filters client-side; the server strips generic labels');
-  assert.match(body, /params\.set\('source_type', 'sound'\)/);
+test('recordings map the window to started_after/before and type to source_type', async () => {
+  let page = await libraryPage('recordings');
+  try {
+    const params = lastListQuery(page, 'recordings');
+    assert.equal(Date.parse(params.get('started_after')), localMidnightMs(0), 'the window maps to started_after');
+    assert.equal(params.get('since'), null);
+  } finally {
+    page.close();
+  }
+  page = await libraryPage('recordings', '?range=custom&from=2026-01-01T08:00&to=2026-01-02T09:30&type=sound&label=person');
+  try {
+    const params = lastListQuery(page, 'recordings');
+    assert.ok(params.get('started_after') && params.get('started_before'), 'a custom range maps both ends');
+    assert.equal(params.get('source_type'), 'sound');
+    assert.equal(params.get('label'), 'person');
+  } finally {
+    page.close();
+  }
+  // Motion filters client-side: the server strips generic labels.
+  page = await libraryPage('recordings', '?label=motion');
+  try {
+    assert.equal(lastListQuery(page, 'recordings').get('label'), null);
+  } finally {
+    page.close();
+  }
 });
+test('the collapsed panel counts its active filters and remembers being open', async () => {
+  const page = await libraryPage('events');
+  try {
+    const more = page.$('[data-library-more]');
+    const badge = more.querySelector('[data-library-badge]');
+    assert.equal(badge.hidden, true, 'no active filters: no count');
+    assert.equal(more.classList.contains('is-filtered'), false);
 
-test('the collapsed panel counts its active filters and the caret flips', () => {
-  const js = read('library_filters.js');
-  assert.match(js, /els\.badge\.hidden = !count;/);
-  assert.match(js, /els\.more\.classList\.toggle\('is-filtered', count > 0\)/);
-  assert.match(js, /try \{ localStorage\.setItem\(LIBRARY_FILTER_PANEL_KEY/);
+    page.click(more);
+    assert.equal(more.getAttribute('aria-expanded'), 'true');
+    assert.equal(page.window.localStorage.getItem('daygle.library.filters.open'), '1');
+    page.input(page.$$('#eventFilters input[type="checkbox"]')[0], true, 'change');
+    await page.settle();
+    assert.equal(badge.hidden, false);
+    assert.equal(badge.textContent, '1');
+    assert.ok(more.classList.contains('is-filtered'));
+    assert.equal(more.getAttribute('aria-label'), 'Filters, 1 active');
+    page.click(more);
+    assert.equal(page.window.localStorage.getItem('daygle.library.filters.open'), '0');
+  } finally {
+    page.close();
+  }
+  // The caret flip is CSS, kept as text.
   const css = readFileSync(path.resolve(here, '../web/styles.css'), 'utf8');
   assert.match(css, /\.library-more-toggle\[aria-expanded="true"\] \.library-filter-caret \{ transform: rotate\(180deg\); \}/);
 });
-
 test('the Events AI Check filter round-trips through the URL only where shown', () => {
   const sandbox = createSandbox();
   const shown = '{ range: true, camera: true, sort: true, aiCheck: true }';
@@ -207,8 +270,23 @@ test('the Events AI Check filter round-trips through the URL only where shown', 
   // Recordings and Snapshots do not show it, so it is neither read nor written there.
   assert.equal(run(sandbox, `libraryStateFromSearch('?ai_check=filtered', ['all']).aiCheck`), '');
   assert.equal(run(sandbox, `libraryStateFromSearch('?ai_check=bogus', ['all'], ${shown}).aiCheck`), '');
-  assert.match(read('events.js'), /showAiCheck: true/);
-  assert.match(read('events.js'), /params\.set\('ai_check', query\.ai_check\)/);
+});
+
+test('the Events page shows the AI Check filter and sends it; Recordings ignores it', async () => {
+  let page = await libraryPage('events', '?ai_check=filtered');
+  try {
+    assert.equal(lastListQuery(page, 'events').get('ai_check'), 'filtered');
+    const field = page.$$('#eventFilters label').find((label) => label.querySelector('span')?.textContent === 'AI Check');
+    assert.equal(field.hidden, false);
+  } finally {
+    page.close();
+  }
+  page = await libraryPage('recordings', '?ai_check=filtered');
+  try {
+    assert.equal(lastListQuery(page, 'recordings').get('ai_check'), null);
+  } finally {
+    page.close();
+  }
 });
 
 test('the False Positives filter round-trips the URL only where a page shows it', () => {
@@ -224,15 +302,40 @@ test('the False Positives filter round-trips the URL only where a page shows it'
   assert.equal(bogus.falsePositive, '');
 });
 
-test('the three library pages offer the False Positives filter and send it to the API', () => {
-  for (const script of ['events.js', 'snapshots.js', 'recordings.js']) {
-    const source = read(script);
-    assert.match(source, /showFalsePositive: true/, `${script} shows the filter`);
-    assert.match(source, /params\.set\('false_positive', query\.false_positive\)/, `${script} sends it`);
-    assert.match(source, /bindFalsePositiveButtons\(/, `${script} wires the mark button`);
+test('the three library pages offer the False Positives filter and send it to the API', async () => {
+  for (const name of Object.keys(LIBRARY_PAGES)) {
+    const page = await libraryPage(name, '?false_positive=hide');
+    try {
+      const field = page.$$(`#${LIBRARY_PAGES[name].mount} label`).find((label) => label.querySelector('span')?.textContent === 'False Positives');
+      assert.equal(field.hidden, false, `${name} shows the filter`);
+      assert.equal(lastListQuery(page, name).get('false_positive'), 'hide', `${name} sends it`);
+    } finally {
+      page.close();
+    }
   }
 });
 
+test('the snapshot and recording rows wire the false-positive mark', async () => {
+  const created = new Date().toISOString();
+  for (const [name, item, endpoint] of [
+    ['snapshots', { id: 9, camera_id: 'c1', label: 'person', detections: [{ label: 'person' }], created_at: created }, '/api/events/9/false-positive'],
+    ['recordings', { id: 4, event_id: 30, camera_id: 'c1', camera_name: 'Front', labels: ['person'], source_type: 'object', started_at: created, created_at: created, media_ready: true }, '/api/recordings/4/false-positive'],
+  ]) {
+    const page = await libraryPage(name, '', {
+      [`GET ${LIBRARY_PAGES[name].list}`]: { items: [item] },
+      [`POST ${endpoint}`]: { false_positive: true },
+    });
+    try {
+      const button = page.$('[data-false-positive-kind]');
+      assert.ok(button, `${name} rows carry the mark button`);
+      page.click(button);
+      await page.settle();
+      assert.equal(page.requestsTo('POST', endpoint).length, 1, `${name} sends the mark`);
+    } finally {
+      page.close();
+    }
+  }
+});
 test('false-positive badge and button render for the right users and states', () => {
   const sandbox = createSandbox();
   assert.equal(run(sandbox, 'eventFalsePositive({ false_positive: 0 })'), null);
