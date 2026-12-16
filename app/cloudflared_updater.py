@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from app.cloudflare_tunnel import DEFAULT_CLOUDFLARED_BINARY, resolve_cloudflare_tunnel_settings
+from app.process_logs import run_logged_process
 
 logger = logging.getLogger('daygle.ai.tunnel.update')
 
@@ -373,8 +374,15 @@ class CloudflaredUpdater:
             f'DAYGLE_CLOUDFLARED_VERSION={version}',
             f'DAYGLE_CLOUDFLARED_SHA256={sha256}',
         ]
-        command = [*updates, 'bash', str(INSTALL_SCRIPT)]
+        # Run the deadline under the same privileges as the installer so
+        # its subprocesses can also be stopped on a sudo-managed install.
+        command = [*updates, 'timeout', '--kill-after=5s', str(UPDATE_TIMEOUT_SECONDS), 'bash', str(INSTALL_SCRIPT)]
         return ['sudo', '-n', *command] if privileged else command
+
+    def _append_update_line(self, line: str) -> None:
+        with self._lock:
+            self._log.append(line)
+        logger.info('cloudflared update: %s', line)
 
     def _run_update(self, target: Path, privileged: bool, version: str, sha256: str, was_running: bool) -> None:
         ok = False
@@ -382,28 +390,10 @@ class CloudflaredUpdater:
         command = self._command(target, privileged, version, sha256)
         logger.info('Updating cloudflared to %s at %s', version, target)
         try:
-            process = self._popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                bufsize=1,
-                cwd=str(BASE_DIR),
-            )
-            deadline = time.monotonic() + UPDATE_TIMEOUT_SECONDS
-            for line in process.stdout or ():
-                line = line.rstrip()
-                if line:
-                    with self._lock:
-                        self._log.append(line)
-                    logger.info('cloudflared update: %s', line)
-                if time.monotonic() > deadline:
-                    process.kill()
-                    error = f'The update timed out after {UPDATE_TIMEOUT_SECONDS // 60} minutes.'
-                    break
-            returncode = process.wait(timeout=30)
-            if error is None:
+            returncode = run_logged_process(command, BASE_DIR, self._append_update_line, popen=self._popen)
+            if returncode in (124, 137, -9):
+                error = f'The update timed out after {UPDATE_TIMEOUT_SECONDS // 60:g} minutes.'
+            else:
                 ok = returncode == 0
                 if not ok:
                     error = f'The installer exited with status {returncode}; see the output below.'

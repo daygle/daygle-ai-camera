@@ -23,6 +23,7 @@ constants come from :mod:`app.sound_detector`, coercion helpers from
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -95,7 +96,7 @@ def _normalize_profile_value(key: str, value: Any) -> int | float | str | bool |
             return round(max(0.001, min(1.0, float(value))), 6)
         if key == 'motion_background_alpha':
             return round(max(0.001, min(0.5, float(value))), 6)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if key in {
         'background_detection_enabled', 'always_run_object_detection',
@@ -124,7 +125,7 @@ def effective_camera_live_settings(
 ) -> dict[str, Any]:
     """Merge the active camera Day/Night profile over global live defaults."""
     merged = dict(global_settings)
-    profiles = normalize_camera_detection_profiles(
+    profiles = normalize_camera_profiles_with_legacy(
         camera.get('detection_profiles'), camera,
     )
     active = profiles.get('active', 'day')
@@ -289,15 +290,15 @@ def normalize_camera_ptz_settings(settings: Any) -> dict[str, Any]:
     def _int(value: Any, default: int, lo: int, hi: int) -> int:
         try:
             return max(lo, min(hi, int(value or default)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
 
     def _float(value: Any, default: float, lo: float, hi: float) -> float:
         try:
             f = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
-        if f != f:  # NaN guard
+        if not math.isfinite(f):
             return default
         return max(lo, min(hi, f))
 
@@ -333,7 +334,9 @@ def _normalize_camera_sound_settings(raw: Any) -> dict[str, Any]:
     # window every half second); higher values cut YAMNet CPU proportionally.
     try:
         interval = float(raw.get('detection_interval_seconds', 0.5))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        interval = 0.5
+    if not math.isfinite(interval):
         interval = 0.5
     detection_interval_seconds = round(max(0.1, min(0.5, interval)), 3)
     raw_rules = raw.get('rules') if isinstance(raw.get('rules'), list) else []
@@ -357,11 +360,15 @@ def _normalize_camera_sound_settings(raw: Any) -> dict[str, Any]:
                 0.1,
                 min(1.0, float(r.get('confidence_threshold', default['confidence_threshold']))),
             )
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            threshold = default['confidence_threshold']
+        if not math.isfinite(threshold):
             threshold = default['confidence_threshold']
         try:
             cooldown = max(5.0, float(r.get('cooldown_seconds', default['cooldown_seconds'])))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            cooldown = float(default['cooldown_seconds'])
+        if not math.isfinite(cooldown):
             cooldown = float(default['cooldown_seconds'])
         rules.append({
             'class': cls,

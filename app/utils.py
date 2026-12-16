@@ -106,17 +106,20 @@ def local_day_bounds_to_utc(
     When a range spans a clock change, pass the next midnight's offset as
     ``end_offset_minutes`` to resolve the end independently.
     """
-    tz = UTC if tz_offset_minutes is None else timezone(timedelta(minutes=-tz_offset_minutes))
-    start: datetime | None = None
-    end: datetime | None = None
-    if day_from:
-        d = date.fromisoformat(day_from)
-        start = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(UTC)
-    if day_to:
-        d = date.fromisoformat(day_to) + timedelta(days=1)
-        end_tz = tz if end_offset_minutes is None else timezone(timedelta(minutes=-end_offset_minutes))
-        end = datetime(d.year, d.month, d.day, tzinfo=end_tz).astimezone(UTC)
-    return start, end
+    try:
+        tz = UTC if tz_offset_minutes is None else timezone(timedelta(minutes=-tz_offset_minutes))
+        start: datetime | None = None
+        end: datetime | None = None
+        if day_from:
+            d = date.fromisoformat(day_from)
+            start = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(UTC)
+        if day_to:
+            d = date.fromisoformat(day_to) + timedelta(days=1)
+            end_tz = tz if end_offset_minutes is None else timezone(timedelta(minutes=-end_offset_minutes))
+            end = datetime(d.year, d.month, d.day, tzinfo=end_tz).astimezone(UTC)
+        return start, end
+    except (ValueError, OverflowError) as exc:
+        raise ValueError('Date range is outside the supported range.') from exc
 
 
 def _non_empty_setting(settings: dict[str, Any], key: str) -> str:
@@ -420,10 +423,10 @@ def _normalize_iso_to_utc(value: Any, *, raise_on_invalid: bool = False) -> str 
         text = text[:-1] + '+00:00'
     try:
         parsed = datetime.fromisoformat(text)
-    except (ValueError, TypeError) as exc:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC).isoformat()
+    except (ValueError, TypeError, OverflowError) as exc:
         if raise_on_invalid:
             raise ValueError(f"Invalid ISO timestamp {value!r}: {exc}") from exc
         return str(value)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC).isoformat()

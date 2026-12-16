@@ -15,6 +15,7 @@ from app.db.library_filters import (
 )
 from app.db.false_positives import event_false_positive_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
+from app.db.event_metadata import patch_event_metadata
 from app.db.batching import batched as _batched
 from app.utils import _normalize_iso_to_utc, parse_json_object
 
@@ -159,7 +160,7 @@ class EventsMixin:
             AND events.created_at <= COALESCE(r.ended_at, r.started_at)
             AND (
                 r.camera_id IS NULL
-                OR r.camera_id = json_extract(events.metadata, '$.camera_id')
+                OR r.camera_id = json_extract(CASE WHEN json_valid(events.metadata) THEN events.metadata ELSE '{}' END, '$.camera_id')
             )
         """
         db.execute(
@@ -216,6 +217,7 @@ class EventsMixin:
         for batch in _batched([int(event_id) for event_id in event_ids]):
             placeholders = ','.join('?' * len(batch))
             db.execute(f"DELETE FROM detections WHERE event_id IN ({placeholders})", batch)
+            db.execute(f"DELETE FROM alert_delivery_outbox WHERE event_id IN ({placeholders})", batch)
             db.execute(f"DELETE FROM alert_history WHERE event_id IN ({placeholders})", batch)
             db.execute(f"UPDATE recordings SET event_id = NULL WHERE event_id IN ({placeholders})", batch)
 
@@ -250,6 +252,7 @@ class EventsMixin:
             # detection and alert_history row references an event, so clear them,
             # and detach any recordings that pointed at a now-deleted event.
             db.execute("DELETE FROM detections")
+            db.execute("DELETE FROM alert_delivery_outbox")
             db.execute("DELETE FROM alert_history")
             db.execute("UPDATE recordings SET event_id = NULL")
             db.execute("DELETE FROM events")
@@ -666,11 +669,7 @@ class EventsMixin:
         alert verification. Returns False when the event no longer exists.
         """
         with self.connect() as db:
-            cursor = db.execute(
-                "UPDATE events SET metadata = json_patch(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
-                (json.dumps(patch), int(event_id)),
-            )
-            return cursor.rowcount > 0
+            return patch_event_metadata(db, event_id, patch)
 
     def stats(self, since: str | None = None) -> dict[str, Any]:
         # Same normalisation as ``search_events`` / ``alerts``: the frontend
@@ -751,7 +750,7 @@ class EventsMixin:
                 WHERE d.label != 'motion'
                   AND e.source != 'sound'
                   AND (
-                      EXISTS (SELECT 1 FROM recordings WHERE recordings.event_id = e.id)
+                      EXISTS (SELECT 1 FROM recordings WHERE recordings.event_id = e.id OR recordings.id = e.recording_id)
                       OR EXISTS (
                           SELECT 1 FROM alert_history ah
                           JOIN recordings r ON r.id = ah.recording_id

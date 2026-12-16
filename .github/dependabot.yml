@@ -83,7 +83,7 @@ updates:
       # CUDA 12.8+/12.9 wheels drop them, which silently breaks GPU inference on
       # the Tesla P4. They move only via docs/tesla-p4-gpu-setup.md.
       - dependency-name: "nvidia-*-cu12"
-    # Exact-pinned entries (e.g. ultralytics==8.4.113) still get Dependabot
+    # Exact-pinned entries (e.g. ultralytics==8.4.233) still get Dependabot
     # PRs -- an exact pin does not stop Dependabot on its own; it simply
     # proposes a new pin at the latest release. That is intended here:
     # requirements.txt pins ultralytics to a reviewed known-good release and
@@ -91,7 +91,7 @@ updates:
     # so the Dependabot PR is the review trigger. If an exact pin must never
     # be auto-bumped at all, it needs an `ignore` rule above (see the
     # nvidia-*-cu12 entries). Tight ranges that stay below the newest release
-    # (e.g. bcrypt>=5.0,<6.0) still let Dependabot propose only safe interim
+    # (e.g. bcrypt>=5.1,<6.0) still let Dependabot propose only safe interim
     # bumps.
 
   # --- npm (web/ frontend lint+test tooling) ------------------------------

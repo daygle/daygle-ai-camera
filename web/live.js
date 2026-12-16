@@ -395,6 +395,25 @@ function formatCameraFps(camera) {
 
 function renderCameraGrid() {
   if (!liveEls.cameraGrid) return;
+  const existingIds = Array.from(liveEls.cameraGrid.querySelectorAll('img[data-camera-id]'))
+    .map((image) => image.dataset.cameraId);
+  if (existingIds.length === cameras.length
+      && existingIds.every((id, index) => id === String(cameras[index].id))) {
+    // Polls only change runtime FPS metadata: update tile text in place so
+    // in-flight frames and the stalled-load guard keep their DOM nodes.
+    liveEls.cameraGrid.querySelectorAll('.live-camera-tile').forEach((tile, index) => {
+      const camera = cameras[index];
+      const nameEl = tile.querySelector('.live-camera-tile-name');
+      if (nameEl) nameEl.textContent = camera.name || camera.id;
+      const metaEl = tile.querySelector('.live-camera-tile-meta');
+      if (metaEl) {
+        const res = `${camera.width || 1280}×${camera.height || 720}`;
+        metaEl.textContent = `${res} · ${formatCameraFps(camera)}`;
+      }
+    });
+    renderCameraGridFrames();
+    return;
+  }
   liveEls.cameraGrid.innerHTML = cameras.map((camera) => {
     const res = `${camera.width || 1280}×${camera.height || 720}`;
     const fps = formatCameraFps(camera);

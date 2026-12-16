@@ -161,9 +161,19 @@ def validate_push_notification_settings(payload: dict[str, Any]) -> dict[str, An
             status_code=400,
             detail=f"priority must be one of: {', '.join(sorted(valid_priorities))}.",
         )
-    parsed_server = urlsplit(updated['server_url'])
-    if parsed_server.scheme not in ('http', 'https') or not parsed_server.hostname:
-        raise HTTPException(status_code=400, detail='Server URL must be an http:// or https:// URL.')
+    try:
+        parsed_server = urlsplit(updated['server_url'])
+        server_host = parsed_server.hostname
+        server_port = parsed_server.port
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail='Server URL must be a valid http:// or https:// URL.') from exc
+    if (parsed_server.scheme not in ('http', 'https') or not server_host
+            or (server_port is not None and not 1 <= server_port <= 65535)
+            or parsed_server.query or parsed_server.fragment):
+        raise HTTPException(
+            status_code=400,
+            detail='Server URL must be an http:// or https:// URL without a query or fragment.',
+        )
     # ntfy only accepts ``[-_A-Za-z0-9]{1,64}`` topics. Anything else never
     # delivered, and ``/``, ``?`` or ``#`` would silently rewrite the request
     # URL (the topic is appended to the server URL).

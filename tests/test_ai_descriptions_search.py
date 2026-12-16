@@ -783,3 +783,50 @@ def test_describe_only_defers_to_catch_up_while_the_model_cools_down(av, monkeyp
     monkeypatch.setattr(av, 'model_cooling_down', lambda: False)
     av.describe_only(6, 'Gate')
     assert described == [{'background': True}]
+
+
+@pytest.mark.parametrize('drop_index', [False, True])
+def test_description_backfill_accepts_older_data(tmp_path, drop_index):
+    path = tmp_path / 'legacy.sqlite3'
+    db = EventDatabase(str(path))
+    if not db._description_fts:
+        pytest.skip('requires SQLite FTS5')
+    now = datetime.now(timezone.utc).isoformat()
+    event_id = add_event(db, created_at=now, source='rtsp', snapshot_path=None, detections=[],
+                         metadata={'ai_description': {'text': 'parcel delivery', 'tags': 42}})
+    with db.connect() as conn:
+        if drop_index:
+            conn.execute('DROP TRIGGER trg_events_delete_description')
+            conn.execute('DROP TABLE event_description_fts')
+        else:
+            conn.execute("DELETE FROM app_settings WHERE key = '_migration_event_description_fts_v1'")
+
+    # A second open must not duplicate the FTS row.
+    for _ in range(2):
+        db = EventDatabase(str(path))
+        with db.connect() as conn:
+            hits = conn.execute(
+                "SELECT rowid FROM event_description_fts WHERE event_description_fts MATCH 'parcel'"
+            ).fetchall()
+        assert [hit['rowid'] for hit in hits] == [event_id]
+
+
+@pytest.mark.parametrize('write_description', [False, True])
+def test_metadata_patch_keeps_fields_from_legacy_json(tmp_path, write_description):
+    db = EventDatabase(str(tmp_path / 'legacy.sqlite3'))
+    now = datetime.now(timezone.utc).isoformat()
+    event_id = add_event(db, created_at=now, source='rtsp', snapshot_path=None, detections=[],
+                         metadata={'camera_id': 'driveway', 'confidence': float('nan')})
+
+    if write_description:
+        assert db.set_event_description(event_id, {'text': 'parcel delivery'})
+    else:
+        assert db.merge_event_metadata(event_id, {'reviewed': True})
+
+    metadata = db.get_event(event_id)['metadata']
+    assert metadata['camera_id'] == 'driveway'
+    assert metadata['confidence'] is None
+    if write_description:
+        assert metadata['ai_description']['text'] == 'parcel delivery'
+    else:
+        assert metadata['reviewed'] is True

@@ -71,7 +71,7 @@ def _now_hm_in_admin_tz() -> str:
     tz_name, _, _ = _alert_datetime_prefs()
     try:
         now_local = datetime.now(UTC).astimezone(ZoneInfo(tz_name))
-    except (ZoneInfoNotFoundError, KeyError):
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
         now_local = datetime.now(UTC)
     return now_local.strftime('%H:%M')
 

@@ -250,12 +250,15 @@ def get_app_log(
     # Resolve the requested calendar days in the viewer's timezone, then hand
     # journalctl absolute ``@<epoch>`` bounds so the window is unambiguous
     # regardless of the server's own timezone (mirrors /api/recordings/timeline).
-    start, end = local_day_bounds_to_utc(
-        parsed_from.isoformat() if parsed_from else None,
-        parsed_to.isoformat() if parsed_to else None,
-        tz_offset_minutes,
-        end_offset_minutes=tz_end_offset_minutes,
-    )
+    try:
+        start, end = local_day_bounds_to_utc(
+            parsed_from.isoformat() if parsed_from else None,
+            parsed_to.isoformat() if parsed_to else None,
+            tz_offset_minutes,
+            end_offset_minutes=tz_end_offset_minutes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     # Keep user-controlled pagination out of the subprocess argument list.
     # The query parameter is applied to the parsed entries below instead.
     # The level filter is applied to the parsed entries, not with journalctl

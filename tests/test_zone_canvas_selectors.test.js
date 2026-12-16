@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -66,4 +67,59 @@ test('every drag hook the canvas script looks up is built by the script that own
 test('web/zones.js is gone and its script tag is gone too', () => {
   assert.equal(existsSync(path.resolve(here, '../web/zones.js')), false, 'web/zones.js is empty and must be deleted');
   assert.ok(!html.includes('/static/zones.js'), 'zones.html must not load the deleted zones.js');
+});
+
+
+test('clicking a different zone moves its add-point handles without editing geometry', () => {
+  const handlers = {};
+  const shape = {
+    points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }],
+    x: 0,
+    y: 0,
+  };
+  const overlay = {
+    addEventListener(type, handler) { handlers[type] = handler; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    setPointerCapture() {},
+  };
+  const sandbox = {
+    liveEls: { zoneOverlay: overlay },
+    selectedCamera: {},
+    selectedZoneIndex: 0,
+    drawingMode: false,
+    zones: [structuredClone(shape), structuredClone(shape)],
+    clamp: (value) => value,
+    escapeHtml: (value) => value,
+    isFullFrameZone: () => false,
+    tripwireOf: () => null,
+    updateSelectionStyles() {},
+    markZoneUnsaved() { assert.fail('clicking a zone must not edit it'); },
+  };
+  sandbox.cameraDetection = () => ({ zones: sandbox.zones });
+  runInNewContext(`${canvas}
+${markup}
+    function renderZones() {
+      liveEls.zoneOverlay.innerHTML = zones.map(renderZoneBox).join('');
+    }
+    bindZoneDrawing();
+    renderZones();`, sandbox);
+  assert.match(overlay.innerHTML, /data-add-point="0:0"/);
+
+  const event = {
+    clientX: 40,
+    clientY: 40,
+    preventDefault() {},
+    target: {
+      closest(selector) {
+        return selector.startsWith('.monitor-zone-polygon') ? { dataset: { zoneIndex: '1' } } : null;
+      },
+    },
+  };
+  handlers.pointerdown(event);
+  handlers.pointerup(event);
+
+  assert.equal(sandbox.selectedZoneIndex, 1);
+  assert.match(overlay.innerHTML, /data-add-point="1:0"/);
+  assert.doesNotMatch(overlay.innerHTML, /data-add-point="0:/);
+  assert.deepEqual(sandbox.zones, [shape, shape]);
 });

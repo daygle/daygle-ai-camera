@@ -106,7 +106,7 @@ def _check_same_origin(request: Request) -> tuple[bool, str]:
     if is_trusted_proxy(direct_peer):
         forwarded_proto = request.headers.get('x-forwarded-proto')
         if forwarded_proto:
-            expected_scheme = forwarded_proto.split(',')[0].strip() or expected_scheme
+            expected_scheme = forwarded_proto.split(',')[0].strip().lower() or expected_scheme
         forwarded_host = request.headers.get('x-forwarded-host')
         if forwarded_host:
             # First hop is the external host; may be ``host`` or ``host:port``

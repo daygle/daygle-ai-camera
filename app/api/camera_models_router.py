@@ -107,8 +107,9 @@ def _persist_camera_model(
 
 
 @router.get('/api/camera-models')
-def get_camera_models():
+def get_camera_models(request: Request):
     """Current per-camera assignments plus the installed models to assign."""
+    require_admin(request)
     return _assignment_payload()
 
 

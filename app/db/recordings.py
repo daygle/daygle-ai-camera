@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+import stat
 from datetime import datetime, timedelta, UTC
 from typing import Any
 
@@ -385,7 +386,7 @@ class RecordingsMixin:
                     OR (
                         r.camera_id IS NULL
                         -- prefer json_extract for metadata camera_id
-                        AND json_extract(e.metadata, '$.camera_id') = ?
+                        AND json_extract(CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{}' END, '$.camera_id') = ?
                     )
                 )
                 AND r.started_at < ?
@@ -476,17 +477,22 @@ class RecordingsMixin:
         return {str(row["file_path"]) for row in rows}
 
     def cleanup_incomplete_recordings(self) -> list[dict[str, Any]]:
-        """Delete recordings whose files were never written (e.g. service restarted mid-capture)."""
+        """Delete rows whose recordings are known to be incomplete."""
         with self.write_slot(), self.connect() as db:
             rows = db.execute("SELECT * FROM recordings").fetchall()
             incomplete = []
             for row in rows:
-                file_path = row["file_path"]
-                if not file_path:
+                path = safe_storage_path(row['file_path'], roots=('recordings_dir',))
+                if path is None:
                     incomplete.append(dict(row))
                     continue
-                path = safe_storage_path(file_path, roots=('recordings_dir',))
-                if path is None or not (path.exists() and path.is_file() and path.stat().st_size > 0):
+                try:
+                    media = path.stat()
+                except OSError:
+                    # A missing file is indistinguishable from an unmounted
+                    # volume, even after startup recreated its mount directory.
+                    continue
+                if not stat.S_ISREG(media.st_mode) or media.st_size == 0:
                     incomplete.append(dict(row))
             if incomplete:
                 ids = [int(r["id"]) for r in incomplete]

@@ -451,7 +451,7 @@ def write_recording_detection_track(
         with os.fdopen(fd, 'w', encoding='utf-8') as handle:
             json.dump(track, handle)
         os.replace(tmp_path, sidecar_path)
-    except OSError:
+    except BaseException:
         # Best-effort cleanup of the orphan tmp file so a future
         # successful write is not blocked by the junk sitting next to
         # the sidecar.
@@ -572,8 +572,10 @@ def _safe_rmtree_no_follow(target: Path) -> int:
             return 1
         if not target.is_dir():
             return 0
+        directories: list[Path] = []
         for root, dirs, files in os.walk(target, followlinks=False, topdown=True):
             root_path = Path(root)
+            directories.append(root_path)
             # Prune symlinked directories: unlink the link, tell os.walk NOT
             # to descend into it (in-place list swap is how walk honours
             # the descent set).
@@ -600,10 +602,14 @@ def _safe_rmtree_no_follow(target: Path) -> int:
                         count += 1
                 except OSError:
                     continue
-        # Tree is now empty of real entries; lift the (possibly nested)
-        # empty directories upward. Each rmdir only succeeds if empty.
-        target.rmdir()
-        count += 1
+        # Tree is now empty of real entries; remove nested directories
+        # deepest-first. Each rmdir only succeeds if empty.
+        for directory in reversed(directories):
+            try:
+                directory.rmdir()
+                count += 1
+            except OSError:
+                continue
     except OSError:
         # Mirrors prior ``shutil.rmtree(ignore_errors=True)`` policy:
         # tolerate per-entry failures, do not abort the whole wipe.
@@ -860,8 +866,9 @@ def start_rtsp_recording_capture(
     duration_seconds = float(metadata.get('duration_seconds') or 1)
     trigger_type = str(metadata.get('trigger_type') or 'motion')
     trigger_label = metadata.get('trigger_label')
-    pre_seconds = max(0, int((recording_config or {}).get('pre_event_seconds', 0)))
-    post_seconds = max(0, int((recording_config or {}).get('post_event_seconds', 0)))
+    active_config = recording_config if recording_config is not None else effective_recording_config()
+    pre_seconds = max(0, int(active_config.get('pre_event_seconds', 0)))
+    post_seconds = max(0, int(active_config.get('post_event_seconds', 0)))
     try:
         triggered_at = datetime.fromisoformat(str(event_time or utc_now()))
     except ValueError:
@@ -887,7 +894,7 @@ def start_rtsp_recording_capture(
     start_capture_ts = triggered_at.timestamp() - pre_seconds
     initial_deadline_ts = triggered_at.timestamp() + post_seconds
     max_clip_seconds = max(
-        1, int((recording_config or effective_recording_config()).get('max_clip_seconds', 60))
+        1, int(active_config.get('max_clip_seconds', 60))
     )
     max_deadline_ts = start_capture_ts + max(duration_seconds, float(max_clip_seconds))
     # This capture's own session record. Extensions update it through the

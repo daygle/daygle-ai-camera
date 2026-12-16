@@ -30,7 +30,7 @@ from app.ai_insights import (
 from app.auth import utc_now
 from app.auth_gates import require_admin
 from app.deps import get_apply_cameras_settings, get_database
-from app.request_helpers import admin_json_object, read_json_object, write_audit_log
+from app.request_helpers import SQLITE_MAX_INT, admin_json_object, read_json_object, write_audit_log
 
 router = APIRouter()
 
@@ -80,8 +80,11 @@ async def test_ai_verification_settings(request: Request):
         {key: value for key, value in raw_settings.items() if key != 'event_id'}
     )
     event_id = payload.get('event_id')
-    if event_id is not None and (isinstance(event_id, bool) or not isinstance(event_id, int)):
-        raise HTTPException(status_code=400, detail='event_id must be an integer.')
+    if event_id is not None and (
+        isinstance(event_id, bool) or not isinstance(event_id, int)
+        or not 1 <= event_id <= SQLITE_MAX_INT
+    ):
+        raise HTTPException(status_code=400, detail='event_id must be a positive integer.')
     try:
         return await run_in_threadpool(run_connection_test, settings, event_id=event_id)
     except VerificationError as exc:

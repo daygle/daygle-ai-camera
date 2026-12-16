@@ -43,8 +43,8 @@ class AlertsMixin:
                 f"""
                 SELECT ah.*,
                        r.id AS recording_id,
-                       json_extract(e.metadata, '$.camera_name') AS camera_name,
-                       json_extract(e.metadata, '$.camera_id') AS camera_id
+                       json_extract(CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{{}}' END, '$.camera_name') AS camera_name,
+                       json_extract(CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{{}}' END, '$.camera_id') AS camera_id
                 FROM alert_history ah
                 LEFT JOIN events e ON e.id = ah.event_id
                 LEFT JOIN recordings r ON r.id = ah.recording_id
@@ -59,6 +59,7 @@ class AlertsMixin:
     def delete_all_alerts(self) -> int:
         with self.write_slot(), self.connect() as db:
             count = db.execute("SELECT COUNT(*) AS count FROM alert_history").fetchone()["count"]
+            db.execute("DELETE FROM alert_delivery_outbox")
             db.execute("DELETE FROM alert_history")
             return int(count)
 

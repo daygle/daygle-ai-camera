@@ -44,7 +44,7 @@ def _positive_int(value: Any, name: str) -> int:
         raise ValueError(f'{name} must be a positive integer')
     try:
         parsed = int(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f'{name} must be a positive integer') from exc
     if parsed < 1:
         raise ValueError(f'{name} must be a positive integer')
@@ -54,7 +54,7 @@ def _positive_int(value: Any, name: str) -> int:
 def _positive_float(value: Any, name: str) -> float:
     try:
         parsed = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f'{name} must be a positive number') from exc
     if not math.isfinite(parsed) or parsed <= 0:
         raise ValueError(f'{name} must be a positive number')
@@ -64,7 +64,7 @@ def _positive_float(value: Any, name: str) -> float:
 def _non_negative_float(value: Any, name: str) -> float:
     try:
         parsed = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f'{name} must be a non-negative number') from exc
     if not math.isfinite(parsed) or parsed < 0:
         raise ValueError(f'{name} must be a non-negative number')

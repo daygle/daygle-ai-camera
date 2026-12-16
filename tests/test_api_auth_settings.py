@@ -613,18 +613,12 @@ def test_cloudflare_connector_update_runs_the_installer_with_the_checked_digest(
         released = threading.Event()
 
         class _Process:
-            def __init__(self):
-                self.stdout = iter(["cloudflared installed at /tmp/cloudflared."])
+            def poll(self):
+                return 0 if released.is_set() else None
 
-            def wait(self, timeout=None):
-                released.wait(timeout)
-                return 0
-
-            def kill(self):
-                pass
-
-        def fake_popen(command, **kwargs):
+        def fake_popen(command, *, stdout, **_kwargs):
             commands.append(list(command))
+            stdout.write(b"cloudflared installed at /tmp/cloudflared.\n")
             return _Process()
 
         fake = CloudflaredUpdater(

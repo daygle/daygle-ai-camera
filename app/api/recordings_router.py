@@ -228,7 +228,7 @@ def recordings_timeline(
     if day:
         try:
             target_day = datetime.strptime(day, '%Y-%m-%d').date()
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail='Invalid day. Use YYYY-MM-DD.') from exc
     else:
         target_day = datetime.now(UTC).date()
@@ -238,10 +238,13 @@ def recordings_timeline(
     else:
         timeline_timezone = timezone(timedelta(minutes=-tz_offset_minutes))
 
-    day_start_local = datetime.combine(target_day, datetime.min.time(), tzinfo=timeline_timezone)
-    day_end_local = day_start_local + timedelta(days=1)
-    day_start = day_start_local.astimezone(UTC)
-    day_end = day_end_local.astimezone(UTC)
+    try:
+        day_start_local = datetime.combine(target_day, datetime.min.time(), tzinfo=timeline_timezone)
+        day_end_local = day_start_local + timedelta(days=1)
+        day_start = day_start_local.astimezone(UTC)
+        day_end = day_end_local.astimezone(UTC)
+    except (OverflowError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail='Day is outside the supported range.') from exc
 
     recordings_list = db.list_recordings_for_camera_day(selected_camera_id, day_start.isoformat(), day_end.isoformat())
     if str(user.get('role') or '').strip().lower() != 'admin':

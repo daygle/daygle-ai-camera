@@ -41,7 +41,7 @@ failure.
 CI runs exactly this command, so a local run matches what CI checks.
 
 **Add `--no-cov` when running a subset.** `pytest.ini` sets
-`--cov-fail-under=60`, so running one file reports a coverage failure and exits
+`--cov-fail-under=86`, so running one file reports a coverage failure and exits
 non-zero even when every test passed. Only the full-suite run should be subject
 to the floor.
 
@@ -116,7 +116,7 @@ The repository carries two independent suites and CI (`.github/workflows/python-
   `npm run build:zones` and commit the rebuilt bundle;
   `tests/test_zones_bundle.test.js` fails while it is out of date.
 - Coverage is enforced on every pytest run via `pytest.ini`
-  (`--cov-fail-under=60`). **The floor is a floor, not a target** - raise it
+  (`--cov-fail-under=86`). **The floor is a floor, not a target** - raise it
   deliberately as coverage grows rather than relying on the headroom.
 
 ## Lint policy

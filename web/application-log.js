@@ -169,7 +169,7 @@ function updateCount() {
     entryCount.textContent = `${visible} of ${total} entr${total === 1 ? 'y' : 'ies'}`;
   }
   const hasVisible = visible > 0;
-  applicationLogEmpty.hidden = hasVisible || total === 0;
+  applicationLogEmpty.hidden = hasVisible;
   applicationLogTable.hidden = total === 0;
 }
 
@@ -299,6 +299,7 @@ function connectStream() {
       eventSource.close();
       eventSource = null;
       liveStatus.textContent = 'Connection timed out';
+      liveWanted = false;
       setLiveActive(false);
     }
   }, 8000);

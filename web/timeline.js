@@ -14,7 +14,7 @@ const els = {
   // delegation so we don't keep a hand-bound listener per card.
   // timelineLegend is intentionally NOT exposed here any more: after the
   // two-card split the page dropped both the #timelineLegend element and
-  // the global renderLegend() call in favour of per-card renderCardKey()
+  // per-card renderCardKey()
   // driven by the shared partitionRecordingsForKeys() helper.
   clipPlayer: document.getElementById('clipPlayer'),
   clipOverlay: document.getElementById('clipOverlay'),
@@ -730,9 +730,8 @@ function reportTimelineError(message) {
   });
 }
 
-// Single source of truth for the timeline colour-key partition. All three
-// - now-test-only - global renderLegend() and the per-card renderCardKey()
-// consume the same { objectChips, soundChips } data so any future regression
+// Single source of truth for the timeline colour-key partition. The per-card
+// renderCardKey() consumes this { objectChips, soundChips } data so any future regression
 // fix (Dog Bark duplicates, motion vs object, sound-class labels on
 // object recordings) lands in one place. Each chip carries
 // { label, color, icon } so both renderers (grouped eyebrow + flat
@@ -816,9 +815,8 @@ function buildTimelineLayout(recordings, preEventSeconds = 0) {
 // recordings of one kind, so the key is a flat row of chips for the
 // distinct categories that landed here today. The actual partitioning
 // + dedup + icon selection lives in partitionRecordingsForKeys() so
-// the per-card render and the (test-only) global renderLegend() agree
-// on Dog Bark / motion / sound-class classification - and a future
-// regression fix lands in one place rather than two parallel copies.
+// the per-card render keeps Dog Bark / motion / sound-class classification
+// consistent - and a future regression fix lands in one place.
 function renderCardKey(card, cardRecordings) {
   if (!card.key) return;
   // card.key is a stable landmark - initTimelineCards() binds it once at
@@ -923,7 +921,7 @@ function renderTimelineForCard(card, viewPayload, cardRecordings, totalRecording
       return {
         chipKind: 'empty',
         chipLabel: 'No Recordings',
-        statusText: `No ${kindWord} recordings found for ${escapeHtml(cameraName)} on ${escapeHtml(formattedDay)}.`,
+        statusText: `No ${kindWord} recordings found for ${cameraName} on ${formattedDay}.`,
         rowHtml: `<div class="empty timeline-empty">No ${kindWord} recordings for ${escapeHtml(cameraName)} on ${escapeHtml(formattedDay)}.</div>`,
       };
     }
@@ -931,7 +929,7 @@ function renderTimelineForCard(card, viewPayload, cardRecordings, totalRecording
       return {
         chipKind: 'filtered',
         chipLabel: `No ${reasonPrefix} matches`,
-        statusText: `No ${kindWord} recordings match the selected filter for ${escapeHtml(cameraName)} on ${escapeHtml(formattedDay)}.`,
+        statusText: `No ${kindWord} recordings match the selected filter for ${cameraName} on ${formattedDay}.`,
         rowHtml: `<div class="empty timeline-empty">No ${kindWord} recordings match the selected filter for ${escapeHtml(cameraName)} on ${escapeHtml(formattedDay)}.</div>`,
       };
     }
@@ -998,7 +996,7 @@ function renderTimelineForCard(card, viewPayload, cardRecordings, totalRecording
   if (card.status) {
     const filterPart = isFiltered ? ' matching the filters' : '';
     const windowPart = isWindowed ? ` from ${formatUserClock(fromSeconds)} to ${formatUserClock(toSeconds)}` : '';
-    card.status.textContent = `${cardRecordings.length} ${kindWord} clip${cardRecordings.length === 1 ? '' : 's'}${filterPart}${windowPart} for ${escapeHtml(cameraName)} on ${escapeHtml(formattedDay)}.`;
+    card.status.textContent = `${cardRecordings.length} ${kindWord} clip${cardRecordings.length === 1 ? '' : 's'}${filterPart}${windowPart} for ${cameraName} on ${formattedDay}.`;
   }
 }
 
@@ -1154,11 +1152,8 @@ async function renderFilteredTimeline({ preserveSelection = true } = {}) {
   // Partition the filtered set so each card sees only its own slice.
   // Sound clips route to Sounds, motion-only clips route to Motion, and
   // mixed motion/object clips remain on Objects so one recording is not
-  // duplicated across timeline tracks. renderLegend() is intentionally not called
-  // here: the cards themselves now split the day visually, so a
-  // standalone eyebrow row above them would be redundant. The function
-  // stays defined so tests/test_timeline_legend_js.test.js keeps
-  // passing unchanged.
+  // duplicated across timeline tracks. No standalone legend is rendered:
+  // the cards themselves split the day visually.
   // Always-on capture segments get their own Continuous track so they don't
   // pad out the Objects card (they carry no detection). isContinuousOnlyRecording
   // already excludes sounds, and motion-only excludes the continuous trigger

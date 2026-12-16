@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Any
 from collections.abc import Iterator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.utils import _normalize_iso_to_utc, _parse_iso_datetime, utc_now
 
@@ -309,10 +310,12 @@ class AuthService:
             # sessions on their next request. (``get_session`` now also
             # tolerates naive values defensively, but keeping the stored
             # form canonical avoids the round-trip entirely.)
+            cap_modifier = f'+{int(self.absolute_session_lifetime.total_seconds())} seconds'
             db.execute(
                 "UPDATE user_sessions "
-                "SET absolute_expires_at = strftime('%Y-%m-%dT%H:%M:%S+00:00', created_at, '+14 days') "
-                "WHERE absolute_expires_at IS NULL"
+                "SET absolute_expires_at = strftime('%Y-%m-%dT%H:%M:%S+00:00', created_at, ?) "
+                "WHERE absolute_expires_at IS NULL",
+                (cap_modifier,),
             )
             db.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (utc_now(),))
 
@@ -655,6 +658,10 @@ class AuthService:
             timezone_name = timezone_name.strip()
             if not timezone_name:
                 raise AuthError("Timezone is required.")
+            try:
+                ZoneInfo(timezone_name)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise AuthError("Timezone is not valid.") from exc
             updates.append("timezone = ?")
             params.append(timezone_name)
         if date_format is not None:
@@ -838,6 +845,7 @@ class AuthService:
                     _equalize_password_timing(password)
                     raise AuthError("Account is temporarily locked. Try again later.")
                 if self.too_many_recent_failures(db, username, ip_address, now_dt):
+                    _equalize_password_timing(password)
                     raise AuthError("Too many failed login attempts. Try again later.")
                 if not self.verify_password(password, row["password_hash"]):
                     self._record_failed_password(db, row, now_dt)
@@ -1050,11 +1058,17 @@ class AuthService:
         try:
             from app.backup import purge_camera_diagnostics_by_policy
             purge_camera_diagnostics_by_policy()
+        except Exception as diag_purge_exc:  # noqa: BLE001 - one purge failing must not skip the others
+            logging.getLogger('daygle.ai.auth').warning(
+                'cleanup_expired_sessions: camera_diagnostics purge failed: %s',
+                diag_purge_exc,
+            )
+        try:
             from app.backup import purge_ai_diagnostics_by_policy
             purge_ai_diagnostics_by_policy()
         except Exception as diag_purge_exc:  # noqa: BLE001 - one purge failing must not skip the others
             logging.getLogger('daygle.ai.auth').warning(
-                'cleanup_expired_sessions: camera_diagnostics purge failed: %s',
+                'cleanup_expired_sessions: ai_diagnostics purge failed: %s',
                 diag_purge_exc,
             )
         # Face-identity retention: strip recognised-identity data from events
