@@ -1095,6 +1095,12 @@ def purge_recordings_by_policy(
         expired_events = _state.database.purge_expired_events_without_recordings(older_than)
         events_purged += len(expired_events)
         delete_event_snapshots(expired_events)
+    if include_recordings:
+        # Preserve the manual purge API's oldest-first order even when a
+        # size-based sweep streams batches newest-first.
+        purged_recordings.sort(
+            key=lambda row: (str(row.get('started_at') or ''), int(row['id']))
+        )
     _sweep_orphans_after_retention()
     return {
         'purged': purged_count,

@@ -167,6 +167,40 @@ def test_failed_later_batch_does_not_orphan_events_from_earlier_batch(
         assert connection.execute('SELECT COUNT(*) FROM recordings').fetchone()[0] == 0
 
 
+def test_manual_purge_returns_recordings_oldest_first(monkeypatch):
+    import app.backup as backup
+    import app.state as state
+
+    class _OutOfOrderDatabase(_RecordingDatabase):
+        def purge_recordings(self, **kwargs):
+            self.purge_kwargs = kwargs
+            callback = kwargs['_on_purged_batch']
+            callback([
+                {'id': 3, 'started_at': '2026-01-01T00:03:00+00:00'},
+                {'id': 4, 'started_at': '2026-01-01T00:04:00+00:00'},
+            ])
+            callback([
+                {'id': 1, 'started_at': '2026-01-01T00:01:00+00:00'},
+                {'id': 2, 'started_at': '2026-01-01T00:02:00+00:00'},
+            ])
+            return []
+
+    database = _OutOfOrderDatabase()
+    monkeypatch.setattr(backup, 'effective_recording_config', lambda: {
+        'retention_days': 7, 'max_storage_gb': 5, 'auto_purge_enabled': True,
+    })
+    monkeypatch.setattr(backup, 'safe_storage_path', lambda _raw, **_kwargs: None)
+    monkeypatch.setattr(state, 'database', database)
+    monkeypatch.setattr(backup, 'delete_recording_files', lambda _rows: None)
+    monkeypatch.setattr(backup, 'delete_snapshot_files', lambda _rows: (0, 0))
+    monkeypatch.setattr(backup, '_sweep_orphans_after_retention', lambda: {})
+
+    result = backup.purge_recordings_by_policy(force=True)
+
+    assert [row['id'] for row in result['recordings']] == [1, 2, 3, 4]
+    assert backup.purge_recordings_by_policy()['recordings'] == []
+
+
 def _stub_retention(monkeypatch, calls, *, record_paths=None):
     import app.backup as backup
     import app.recording_files as recording_files
