@@ -62,7 +62,7 @@ function updateDraggedZone(event) {
   }
   zoneDrag.moved = true;
   normalizeZone(zone);
-  renderZones();
+  updateZoneOverlayGeometry(zone, zoneDrag.index);
   markZoneUnsaved();
 }
 
@@ -229,7 +229,7 @@ function bindZoneDrawing() {
   liveEls.zoneOverlay.addEventListener('pointerup', (event) => {
     if (zoneDrag) {
       updateDraggedZone(event);
-      const refreshHandles = zoneDrag.selectionChanged && !zoneDrag.moved;
+      const refreshHandles = zoneDrag.selectionChanged || zoneDrag.moved;
       zoneDrag = null;
       if (refreshHandles) renderZones();
     }

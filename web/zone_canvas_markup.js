@@ -74,7 +74,7 @@ function renderTripwireOverlay(zone, index) {
     + `<i class="zone-handle tripwire-handle" data-tripwire-index="${index}" data-tripwire-end="b" title="Drag to move the line end" style="left:${bx}%;top:${by}%"></i>`
   ) : '';
   return `
-    <svg class="monitor-tripwire${selected ? ' selected' : ''}" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <svg class="monitor-tripwire${selected ? ' selected' : ''}" data-zone-index="${index}" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"></line>
       ${tripwireArrowMarkup(a, b, wire.direction || 'both')}
     </svg>
@@ -168,4 +168,68 @@ function renderZoneBox(zone, index) {
     ${renderIgnoreAreaBoxes(zone, index)}
     ${renderTripwireOverlay(zone, index)}
   `;
+}
+
+// Update one area's overlay elements in place while it is dragged. Rebuilding
+// the whole zone list, rule cards and every handle on each pointermove made
+// dragging expensive on cameras with several areas. renderZones() still runs
+// once on pointerup to reconcile the page.
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for zone_canvas.js
+function updateZoneOverlayGeometry(zone, index) {
+  const overlay = liveEls.zoneOverlay;
+  if (!overlay) return;
+  const points = zone.points.map((point) => `${point.x * 100},${point.y * 100}`).join(' ');
+  const polygon = overlay.querySelector(`.monitor-zone-polygon[data-zone-index="${index}"] polygon`);
+  if (polygon) polygon.setAttribute('points', points);
+  const label = overlay.querySelector(`.zone-label[data-zone-index="${index}"]`);
+  if (label) {
+    label.style.left = `${zone.x * 100}%`;
+    label.style.top = `${zone.y * 100}%`;
+    const fullFrame = isFullFrameZone(zone);
+    const badge = label.querySelector('.zone-shape-badge');
+    if (badge) {
+      badge.className = `zone-shape-badge zone-shape-badge--${fullFrame ? 'full' : 'poly'}`;
+      badge.title = `${fullFrame ? 'Full frame' : 'Polygon'} shape`;
+      badge.textContent = fullFrame ? 'Full' : 'Poly';
+    }
+  }
+  zone.points.forEach((point, pointIndex) => {
+    const handle = overlay.querySelector(`.zone-point-handle[data-zone-index="${index}"][data-point-index="${pointIndex}"]`);
+    if (handle) {
+      handle.style.left = `${point.x * 100}%`;
+      handle.style.top = `${point.y * 100}%`;
+    }
+    const addHandle = overlay.querySelector(`[data-add-point="${index}:${pointIndex}"]`);
+    if (addHandle) {
+      const next = zone.points[(pointIndex + 1) % zone.points.length];
+      addHandle.style.left = `${((point.x + next.x) / 2) * 100}%`;
+      addHandle.style.top = `${((point.y + next.y) / 2) * 100}%`;
+    }
+  });
+  const ignoreBoxes = overlay.querySelectorAll(`.zone-ignore-area[data-zone-index="${index}"]`);
+  zoneIgnoreAreas(zone).forEach((area, areaIndex) => {
+    const box = ignoreBoxes[areaIndex];
+    if (!box) return;
+    box.style.left = `${area.x * 100}%`;
+    box.style.top = `${area.y * 100}%`;
+    box.style.width = `${area.width * 100}%`;
+    box.style.height = `${area.height * 100}%`;
+    box.classList.toggle('is-stale', !ignoreAreaInZone(zone, area));
+  });
+  const wire = tripwireOf(zone);
+  if (!wire) return;
+  const a = tripwirePoint(wire.a);
+  const b = tripwirePoint(wire.b);
+  const wireSvg = overlay.querySelector(`.monitor-tripwire[data-zone-index="${index}"]`);
+  if (wireSvg && a && b) {
+    wireSvg.innerHTML = `<line x1="${a.x * 100}" y1="${a.y * 100}" x2="${b.x * 100}" y2="${b.y * 100}"></line>`
+      + tripwireArrowMarkup(a, b, wire.direction || 'both');
+  }
+  [['a', a], ['b', b]].forEach(([end, point]) => {
+    const handle = overlay.querySelector(`.tripwire-handle[data-tripwire-index="${index}"][data-tripwire-end="${end}"]`);
+    if (handle && point) {
+      handle.style.left = `${point.x * 100}%`;
+      handle.style.top = `${point.y * 100}%`;
+    }
+  });
 }

@@ -287,6 +287,7 @@ const WEB_SHARED_GLOBALS = {
   // polygon and label, corner and mid-edge handles, ignore-area boxes and the
   // tripwire line. Loaded after zone_canvas.js, before zone_page_events.js.
   renderZoneBox: 'readonly',
+  updateZoneOverlayGeometry: 'readonly',
   renderTripwireOverlay: 'readonly',
   renderIgnoreAreaList: 'readonly',
   // Read by web/zone_row_bindings.js's remove-spot handler on the zone row.
