@@ -584,6 +584,11 @@ async function apiOnce(path, options = {}) {
     if (/csrf|invalid.?token|missing.?cookie|invalid.?x-csr/i.test(detail)) {
       const retried = await retryAfterCsrfRefresh(path, options);
       if (retried && retried.status !== 403) {
+        if (retried.status === 401) {
+          // The session died between the CSRF refresh and the retry.
+          handleSessionLoss('Session expired - please sign in again', defaultReturnTo());
+          throw new Error('Session expired');
+        }
         const retryPayload = await retried.json().catch(() => {});
         if (retried.ok) return retryPayload || {};
         throw new Error((retryPayload && retryPayload.detail) || `Request failed: ${retried.status}`);

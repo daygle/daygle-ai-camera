@@ -69,6 +69,11 @@ profileForm.addEventListener('submit', async (event) => {
   try {
     const updated = await api('/api/profile', { method: 'PUT', body: JSON.stringify(payload) });
     renderProfile(updated);
+    // Keep the shared auth state (and the nav account area) in step with the
+    // saved profile; setApiAuth also broadcasts the auth-state-changed event.
+    if (typeof setApiAuth === 'function') {
+      setApiAuth(updated, window.daygleAuth?.csrfToken, window.daygleAuth?.expiresAt);
+    }
     // Clear the current-password field on success so the typed secret does
     // not linger in the form (renderProfile does not touch this field).
     if (profileForm.elements.current_password) profileForm.elements.current_password.value = '';

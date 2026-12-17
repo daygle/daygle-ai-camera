@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.utils import parse_json_object
+
 
 class AuditLogMixin:
     """Append-only audit log.
@@ -79,7 +81,7 @@ class AuditLogMixin:
         result = []
         for row in rows:
             entry = dict(row)
-            entry['details'] = json.loads(entry.get('details') or '{}')
+            entry['details'] = parse_json_object(entry.get('details'))
             result.append(entry)
         return result
 

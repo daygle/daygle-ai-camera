@@ -343,8 +343,11 @@ async def update_ai_model(request: Request, db=Depends(get_database)):
     # flag comes from the catalog entry by default (matching
     # download_ai_model) and can be overridden by the caller for parity
     # with that endpoint.
-    is_face_model = bool(body.get('is_face_model'))
-    if 'is_face_model' not in body:
+    if 'is_face_model' in body:
+        if not isinstance(body['is_face_model'], bool):
+            raise HTTPException(status_code=400, detail='is_face_model must be true or false.')
+        is_face_model = body['is_face_model']
+    else:
         is_face_model = str(info.get('labels') or '').endswith('face.names')
     # Audit-log gate (audit-trail finding): same shape as
     # ``download_ai_model`` so the admin actions for the matching

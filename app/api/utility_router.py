@@ -20,6 +20,7 @@ from app.config_facades import (
 )
 from app.deps import get_cameras_config, get_database
 from app.detector import load_labels
+from app.request_helpers import write_audit_log
 from app.sound_detector import SOUND_CLASSES
 from app.storage_metrics import storage_status
 from app.system_metrics import GPU_TEMP_CRITICAL_C, GPU_TEMP_WARN_C, system_resources
@@ -137,4 +138,5 @@ def available_labels():
 def delete_all_objects(request: Request, db=Depends(get_database)):
     require_admin(request)
     deleted = db.delete_all_objects()
+    write_audit_log(request, db, 'delete_all', 'objects', details={'deleted': deleted})
     return {'ok': True, 'deleted': deleted}

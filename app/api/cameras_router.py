@@ -119,34 +119,36 @@ async def update_cameras(
 
 
 def _persist_and_apply_cameras(settings, db, apply_cameras_settings) -> list:
-    old_configs = list(effective_cameras_config())
-    # Only migrate state/dirs for unambiguous single renames. See
-    # ``camera_id_renames``: pairing the two lists positionally would migrate a
-    # camera's state onto an unrelated camera whenever the list length changes.
-    for old_id, new_id in camera_id_renames(old_configs, settings):
-        # Stop the OLD camera's ingest workers BEFORE renaming its on-disk
-        # dirs. The running ffmpeg writes via precomputed path strings and
-        # never re-mkdirs mid-run, so renaming underneath it makes every
-        # segment/frame/audio write fail ENOENT until the stall detector
-        # kill-loops the worker -- destroying that camera's rolling
-        # prebuffer right when an operator renames it.
-        stop_workers = getattr(
-            getattr(_state, 'recording_service', None),
-            'stop_camera_workers',
-            None,
-        )
-        if callable(stop_workers):
-            try:
-                stop_workers(str(old_id))
-            except Exception as exc:  # noqa: BLE001 - sentinel / mid-swap: rename is still safe
-                logger.debug('Could not stop workers before camera id rename: %s', exc)
-        _migrate_camera_id(old_id, new_id)
-    # Serialize against the profile monitor's persist (and the other API
-    # writers) so its stale whole-list snapshot cannot resurrect a reverted
-    # edit over this one.
-    # Linked Day/Night profiles: copy each camera's chosen profile in.
-    settings, _changed = link_camera_profiles(settings, db.get_setting('camera_profile_presets'))
+    # Serialize the whole read-rename-persist-apply section against the other
+    # camera-config writers (single-camera PUT, profile monitor, model/label
+    # routers): a concurrent writer must not read the same old list and then
+    # overwrite this edit with a stale snapshot, and two bulk saves must not
+    # migrate the same camera id twice.
     with _state._cameras_config_write_lock:
+        old_configs = list(effective_cameras_config())
+        # Only migrate state/dirs for unambiguous single renames. See
+        # ``camera_id_renames``: pairing the two lists positionally would migrate a
+        # camera's state onto an unrelated camera whenever the list length changes.
+        for old_id, new_id in camera_id_renames(old_configs, settings):
+            # Stop the OLD camera's ingest workers BEFORE renaming its on-disk
+            # dirs. The running ffmpeg writes via precomputed path strings and
+            # never re-mkdirs mid-run, so renaming underneath it makes every
+            # segment/frame/audio write fail ENOENT until the stall detector
+            # kill-loops the worker -- destroying that camera's rolling
+            # prebuffer right when an operator renames it.
+            stop_workers = getattr(
+                getattr(_state, 'recording_service', None),
+                'stop_camera_workers',
+                None,
+            )
+            if callable(stop_workers):
+                try:
+                    stop_workers(str(old_id))
+                except Exception as exc:  # noqa: BLE001 - sentinel / mid-swap: rename is still safe
+                    logger.debug('Could not stop workers before camera id rename: %s', exc)
+            _migrate_camera_id(old_id, new_id)
+        # Linked Day/Night profiles: copy each camera's chosen profile in.
+        settings, _changed = link_camera_profiles(settings, db.get_setting('camera_profile_presets'))
         db.set_setting('cameras', settings, utc_now())
         apply_cameras_settings(settings)
     # A saved host/credential edit must take effect now, not when the probe

@@ -933,7 +933,7 @@ def normalize_zone_ignore_areas(zone: dict[str, Any]) -> list[dict[str, Any]]:
     for item in raw:
         if not isinstance(item, dict):
             continue
-        label = str(item.get('label') or '').strip().lower()
+        label = canonical_label(item.get('label'))
         try:
             x, y, width, height = (float(item[key]) for key in ('x', 'y', 'width', 'height'))
         except (KeyError, TypeError, ValueError, OverflowError):

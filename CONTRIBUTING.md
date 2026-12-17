@@ -90,7 +90,7 @@ The repository carries two independent suites and CI (`.github/workflows/python-
 
 | Suite | Command | Scope |
 |---|---|---|
-| Backend | `python -m compileall app && python -m pytest` | `app/` + `scripts/` behaviour, security, and API regression tests |
+| Backend | `ruff check app/ scripts/ tests/ && python -m pytest` | `app/` + `scripts/` behaviour, security, and API regression tests |
 | Frontend | `npm run lint && npm test` | `web/` dashboard scripts via ESLint + Node's test runner |
 
 - Backend tests use the shared harness in `tests/support.py` (`_load_app`,

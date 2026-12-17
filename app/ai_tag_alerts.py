@@ -265,14 +265,20 @@ def _confirm_terms(event: dict[str, Any], terms: list[str], camera_name: str,
                     )
                     cache[keys[term]] = (True, False)
                     continue
-                if not present:
+                if present is False:
                     log_ai_diagnostic(
                         'ai_tag_alert_suppressed',
                         f'AI tag alert suppressed for event #{event.get("id")}: {term} not confirmed ({reason or "not present"})',
                         camera_id=(event.get('metadata') or {}).get('camera_id'),
                         details={'event_id': event.get('id'), 'term': term, 'reason': reason},
                     )
-                cache[keys[term]] = (present, True)
+                    cache[keys[term]] = (False, True)
+                elif present is True:
+                    cache[keys[term]] = (True, True)
+                else:
+                    # UNSURE / unclear: fail open (keep the term) but do not
+                    # claim the model confirmed it.
+                    cache[keys[term]] = (True, False)
     return ([term for term in terms if cache[keys[term]][0]],
             {term for term in terms if cache[keys[term]][1]})
 

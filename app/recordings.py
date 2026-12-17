@@ -252,6 +252,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         # for a camera without a running ingest.
         self._shared_continuous: dict[str, dict[str, Any]] = {}
         # Decoder each camera's ingest is using ('gpu' / 'cpu'), for status.
+        self._ingest_decode_lock = threading.Lock()
         self._ingest_decode: dict[str, dict[str, Any]] = {}
         # Maps each camera's decoded detection frames onto the clip clock (see
         # app.frame_capture_clock); latest_frame_jpeg reads it.
@@ -650,7 +651,8 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
 
     def ingest_decode_status(self) -> dict[str, dict[str, Any]]:
         """Per-camera decoder in use by the shared ingest (for System > Health)."""
-        return {key: dict(value) for key, value in self._ingest_decode.items()}
+        with self._ingest_decode_lock:
+            return {key: dict(value) for key, value in self._ingest_decode.items()}
 
     def stop_continuous_chunk_recording(self, camera_id: str) -> None:
         camera_key = self._camera_key(camera_id)
@@ -691,21 +693,27 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         """
         camera_key = self._camera_key(camera_id)
         self._shared_continuous.pop(camera_key, None)
-        self._ingest_decode.pop(camera_key, None)
-        # A removed camera must not leave its no-audio memory behind: if the
-        # camera is later re-added with a different stream, the replacement
-        # worker would otherwise inherit video-only mode without ever
-        # re-probing the new stream.
-        self._audio_disabled_marker(camera_key).unlink(missing_ok=True)
         with self._prebuffer_lock:
             worker = self._prebuffer_workers.pop(camera_key, None)
             if worker:
                 self._stop_worker(worker, join_timeout=self.PREBUFFER_WORKER_JOIN_TIMEOUT_SECONDS)
+            self._prebuffer_last_restart.pop(camera_key, None)
         self._ingest_started_at.pop(camera_key, None)
         with self._continuous_lock:
             worker = self._continuous_workers.pop(camera_key, None)
             if worker:
                 self._stop_worker(worker, join_timeout=self.CONTINUOUS_WORKER_JOIN_TIMEOUT_SECONDS)
+        with self._ingest_decode_lock:
+            self._ingest_decode.pop(camera_key, None)
+        with self._disk_full_lock:
+            self._disk_full_warned_at.pop(camera_key, None)
+        self._frame_clock.forget_camera(camera_key)
+        # A removed camera must not leave its no-audio memory behind: if the
+        # camera is later re-added with a different stream, the replacement
+        # worker would otherwise inherit video-only mode without ever
+        # re-probing the new stream. Unlink AFTER the workers are joined so a
+        # worker's finally block cannot recreate the marker afterwards.
+        self._audio_disabled_marker(camera_key).unlink(missing_ok=True)
 
     def _ensure_continuous_chunk_worker(
         self,
@@ -803,13 +811,15 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                                 'Continuous chunk callback failed for %s/%s: %s',
                                 camera_key, segment_name, exc,
                             )
-                    seen_count = index + 1
             except Exception as exc:  # noqa: BLE001 - a callback failure must not stop the chunk loop
                 logger.warning(
                     'Continuous chunk callback failed for %s/%s: %s',
                     camera_key, segment_name, exc,
                 )
-                seen_count = index + 1
+            # Advance even when the entry is missing/empty: it will never
+            # become a valid chunk, and retrying it every tick would stall the
+            # drain index on a vanished or zero-byte segment.
+            seen_count = index + 1
         return seen_count
 
     def _run_continuous_chunk_worker(
@@ -1559,8 +1569,16 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 {},
             )
             _live_config = effective_camera_live_settings(camera_config, _live_config)
-            _ingest_fps = int(_live_config.get('ingest_frame_fps', self.INGEST_FRAME_FPS))
-            _snapshot_quality = int(_live_config.get('snapshot_quality', self.SNAPSHOT_QUALITY))
+            try:
+                _ingest_fps = int(_live_config.get('ingest_frame_fps', self.INGEST_FRAME_FPS))
+            except (TypeError, ValueError, OverflowError):
+                _ingest_fps = self.INGEST_FRAME_FPS
+            _ingest_fps = max(1, min(30, _ingest_fps))
+            try:
+                _snapshot_quality = int(_live_config.get('snapshot_quality', self.SNAPSHOT_QUALITY))
+            except (TypeError, ValueError, OverflowError):
+                _snapshot_quality = self.SNAPSHOT_QUALITY
+            _snapshot_quality = max(2, min(31, _snapshot_quality))
             # Pipe for the detection frames' stream times (see
             # app.frame_capture_clock); without it frames keep the mtime stamp.
             stats_read_fd: int | None = None
@@ -1662,12 +1680,13 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             decode = 'cpu' if gpu_decode_failed else desired_decode
             input_index = command.index('-i')
             command[input_index:input_index] = hwaccel_input_args(decode)
-            self._ingest_decode[camera_key] = {
-                'camera_id': camera_id,
-                'decode': decode,
-                'setting': normalize_video_decode(_live_config.get('video_decode')),
-                'gpu_fallback': gpu_decode_failed,
-            }
+            with self._ingest_decode_lock:
+                self._ingest_decode[camera_key] = {
+                    'camera_id': camera_id,
+                    'decode': decode,
+                    'setting': normalize_video_decode(_live_config.get('video_decode')),
+                    'gpu_fallback': gpu_decode_failed,
+                }
             # Output 4 (only while continuous recording is on): the continuous
             # chunks, from this same connection instead of a second RTSP session.
             continuous = self._shared_continuous.get(camera_key)
@@ -2173,7 +2192,11 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
 
     @staticmethod
     def redact_stream_credentials(message: str) -> str:
-        return re.sub(r'(rtsps?://[^:\s/@]+):[^@]+@', r'\1:***@', message)
+        # Case-insensitive; the username may be empty. The username stops at
+        # the first ':' (a colon in the password must never be kept as part of
+        # the username), and the password may contain ':' or '@' (match
+        # greedily up to the last '@' before '/' or whitespace).
+        return re.sub(r'(?i)(rtsps?://[^:/\s@]*):[^/\s]*@', r'\1:***@', message)
 
     @staticmethod
     def _url_diff_summary(old_url: str, new_url: str) -> str:
@@ -2185,8 +2208,8 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         because the diff only needs to show host/port/path differences;
         ``redact_stream_credentials`` preserves the username portion for
         operator recognition in error messages."""
-        a = re.sub(r'(rtsps?://)[^@]+@', r'\1<creds>@', old_url)
-        b = re.sub(r'(rtsps?://)[^@]+@', r'\1<creds>@', new_url)
+        a = re.sub(r'(?i)(rtsps?://)[^/\s]*@', r'\1<creds>@', old_url)
+        b = re.sub(r'(?i)(rtsps?://)[^/\s]*@', r'\1<creds>@', new_url)
         if a == b:
             return '(credentials-only change)'
         return f'{a} -> {b}'

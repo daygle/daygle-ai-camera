@@ -367,6 +367,7 @@ def _validate_full_backup_archive(path: Path) -> tuple[dict[str, Any], str]:
             raise HTTPException(status_code=400, detail='Full backup contains too many files.')
         total_size = 0
         names: set[str] = set()
+        file_members: set[str] = set()
         allowed_roots = {'database', 'recordings', 'snapshots', 'events', 'models'}
         database_members: list[str] = []
         for info in infos:
@@ -374,6 +375,10 @@ def _validate_full_backup_archive(path: Path) -> tuple[dict[str, Any], str]:
             if name in names:
                 raise HTTPException(status_code=400, detail='Full backup contains duplicate archive paths.')
             names.add(name)
+            if info.flag_bits & 0x1:
+                raise HTTPException(status_code=400, detail='Full backup contains an encrypted file.')
+            if not info.is_dir():
+                file_members.add(name)
             mode = (info.external_attr >> 16) & 0o170000
             if mode == 0o120000:
                 raise HTTPException(status_code=400, detail='Full backup contains a symbolic link.')
@@ -393,6 +398,13 @@ def _validate_full_backup_archive(path: Path) -> tuple[dict[str, Any], str]:
             total_size += max(0, int(info.file_size))
             if total_size > FULL_BACKUP_MAX_UNCOMPRESSED_BYTES:
                 raise HTTPException(status_code=400, detail='Full backup is too large to restore safely.')
+        # A file member cannot also be a parent directory of another member:
+        # extraction would fail with FileExistsError/IsADirectoryError (HTTP 500)
+        # instead of rejecting the malformed archive as a client error.
+        for name in file_members:
+            for parent in PurePosixPath(name).parents:
+                if parent.as_posix() in file_members:
+                    raise HTTPException(status_code=400, detail='Full backup contains conflicting archive paths.')
         if 'manifest.json' not in names:
             raise HTTPException(status_code=400, detail='Full backup is missing manifest.json.')
         if archive.getinfo('manifest.json').file_size > FULL_BACKUP_MAX_MANIFEST_BYTES:
@@ -426,32 +438,39 @@ def _extract_full_backup(path: Path, destination: Path) -> tuple[dict[str, Any],
     manifest, database_member = _validate_full_backup_archive(path)
     destination.mkdir(parents=True, exist_ok=True)
     written_total = 0
-    with zipfile.ZipFile(path) as archive:
-        for info in archive.infolist():
-            name = _normalise_archive_member(info.filename)
-            if info.is_dir():
-                continue
-            target = (destination / name).resolve(strict=False)
-            if not target.is_relative_to(destination.resolve(strict=False)):
-                raise HTTPException(status_code=400, detail='Full backup extraction escaped its staging directory.')
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # Enforce the size cap on the bytes actually written, not on the
-            # ``file_size`` the central directory claims: that number is
-            # attacker-controlled metadata, so a crafted archive can understate
-            # it and a zip bomb would fill the staging disk before the CRC
-            # check failed.
-            with archive.open(info, 'r') as source, target.open('wb') as output:
-                while True:
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    written_total += len(chunk)
-                    if written_total > FULL_BACKUP_MAX_UNCOMPRESSED_BYTES:
-                        raise HTTPException(
-                            status_code=400,
-                            detail='Full backup is too large to restore safely.',
-                        )
-                    output.write(chunk)
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for info in archive.infolist():
+                name = _normalise_archive_member(info.filename)
+                if info.is_dir():
+                    continue
+                target = (destination / name).resolve(strict=False)
+                if not target.is_relative_to(destination.resolve(strict=False)):
+                    raise HTTPException(status_code=400, detail='Full backup extraction escaped its staging directory.')
+                target.parent.mkdir(parents=True, exist_ok=True)
+                # Enforce the size cap on the bytes actually written, not on the
+                # ``file_size`` the central directory claims: that number is
+                # attacker-controlled metadata, so a crafted archive can understate
+                # it and a zip bomb would fill the staging disk before the CRC
+                # check failed.
+                with archive.open(info, 'r') as source, target.open('wb') as output:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        written_total += len(chunk)
+                        if written_total > FULL_BACKUP_MAX_UNCOMPRESSED_BYTES:
+                            raise HTTPException(
+                                status_code=400,
+                                detail='Full backup is too large to restore safely.',
+                            )
+                        output.write(chunk)
+    except HTTPException:
+        raise
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError) as exc:
+        # Corrupt/unsupported members (bad CRC, unsupported compression,
+        # encrypted entry, path conflict) are a bad upload, not a server fault.
+        raise HTTPException(status_code=400, detail='Full backup contains invalid or conflicting archive paths.') from exc
     return manifest, destination / database_member
 
 
@@ -810,13 +829,11 @@ def overwrite_database_from_file(restore_source: Path) -> None:
     # subsequent ``source.backup(...)`` reuses the same connection after the
     # checks pass, so the destination receives the still-validated schema.
     source = sqlite3.connect(str(restore_source))
-    committed = False
     try:
         _validate_restore_schema(source)
         destination = sqlite3.connect(str(_state.database.database_path))
         try:
             source.backup(destination)
-            committed = True
             try:
                 checkpoint = destination.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
                 if checkpoint and checkpoint[0] != 0:
@@ -830,10 +847,7 @@ def overwrite_database_from_file(restore_source: Path) -> None:
             with contextlib.suppress(sqlite3.Error, OSError):
                 destination.close()
     finally:
-        if committed:
-            with contextlib.suppress(sqlite3.Error, OSError):
-                source.close()
-        else:
+        with contextlib.suppress(sqlite3.Error, OSError):
             source.close()
 
 

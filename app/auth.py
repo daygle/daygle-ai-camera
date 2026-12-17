@@ -325,6 +325,8 @@ class AuthService:
             return bool(row["count"])
 
     def validate_password_complexity(self, password: str) -> list[str]:
+        if not isinstance(password, str):
+            return ["Password must be text."]
         errors: list[str] = []
         if len(password) < 8:
             errors.append("Password must be at least 8 characters long.")
@@ -370,6 +372,21 @@ class AuthService:
             return False
 
     def create_user(self, username: str, password: str, role: str = "viewer", *, first_name: str = "", last_name: str = "", email: str = "") -> dict[str, Any]:
+        # JSON null for the optional profile fields means "empty", not a type
+        # error: the API accepts null and stores blank strings.
+        first_name = "" if first_name is None else first_name
+        last_name = "" if last_name is None else last_name
+        email = "" if email is None else email
+        for field_name, field_value in (
+            ("username", username),
+            ("password", password),
+            ("role", role),
+            ("first name", first_name),
+            ("last name", last_name),
+            ("email", email),
+        ):
+            if not isinstance(field_value, str):
+                raise AuthError(f"{field_name.capitalize()} must be text.")
         username = username.strip()
         if not username:
             raise AuthError("Username is required.")
@@ -403,6 +420,18 @@ class AuthService:
         email: str = "",
     ) -> dict[str, Any]:
         """Create the first administrator exactly once across concurrent requests."""
+        first_name = "" if first_name is None else first_name
+        last_name = "" if last_name is None else last_name
+        email = "" if email is None else email
+        for field_name, field_value in (
+            ("username", username),
+            ("password", password),
+            ("first name", first_name),
+            ("last name", last_name),
+            ("email", email),
+        ):
+            if not isinstance(field_value, str):
+                raise AuthError(f"{field_name.capitalize()} must be text.")
         username = username.strip()
         if not username:
             raise AuthError("Username is required.")

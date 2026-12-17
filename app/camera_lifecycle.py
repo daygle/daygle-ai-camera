@@ -208,12 +208,20 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
         for cam_id in removed_ids:
             _state._frame_motion_prev.pop(cam_id, None)
             _state._frame_motion_last_frame.pop(cam_id, None)
+            _state._frame_motion_ingest_window.pop(cam_id, None)
             _state._frame_motion_last_gray.pop(cam_id, None)
             _state._frame_motion_mog2.pop(cam_id, None)
             _state._frame_motion_mog2_meta.pop(cam_id, None)
             _state._frame_motion_scene_streak.pop(cam_id, None)
             _state._frame_motion_shadow_mask.pop(cam_id, None)
             _state._frame_motion_error_cameras.discard(cam_id)
+    with _state._camera_motion_lock:
+        for cam_id in removed_ids:
+            _state._camera_motion_state.pop(cam_id, None)
+    with _state.active_rtsp_recordings_lock:
+        for cam_id in removed_ids:
+            _state.last_rtsp_capture_end.pop(cam_id, None)
+            _state.last_rtsp_capture_capped.pop(cam_id, None)
     # Also drop the per-camera motion-gate log throttle so a deleted camera
     # cannot leak its entry (and its timestamp) for the life of the process.
     from app.detection_state import clear_motion_log_throttle
@@ -225,6 +233,7 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
     with _state.live_detection_worker_lock:
         for cam_id in removed_ids:
             _state.live_detection_last_checked.pop(cam_id, None)
+            _state.face_detection_last_checked.pop(cam_id, None)
             _state.active_live_detection_cameras.discard(cam_id)
     with _state._sound_statuses_lock:
         for cam_id in removed_ids:

@@ -10,6 +10,7 @@ const aiTestBtn = document.getElementById('aiTestBtn');
 const aiBackfillBtn = document.getElementById('aiBackfillBtn');
 let aiCameraIds = [];
 let aiBackfillTimer = null;
+let aiBackfillRetries = 0;
 
 // Keep the form usable with a partial API response; the backend owns
 // validation and persistence.
@@ -172,21 +173,37 @@ function renderAiBackfill(status) {
   }
   if (aiBackfillBtn) aiBackfillBtn.disabled = Boolean(status.running);
   if (status.running && !aiBackfillTimer) {
-    // One poll at a time: a setInterval fired a new request every 3s even
-    // while the previous one was still waiting on a busy server, so slow
-    // responses stacked up and could render out of order. Each poll now
-    // schedules the next only after it has finished.
-    aiBackfillTimer = setTimeout(async () => {
-      let next = null;
-      try {
-        next = await api('/api/settings/ai-verification/describe-backfill');
-      } catch (_error) {
-        // Stop polling; the status line keeps its last known progress.
-      }
-      aiBackfillTimer = null;
-      if (next) renderAiBackfill(next);
-    }, 3000);
+    aiBackfillRetries = 0;
+    pollAiBackfill();
   }
+}
+
+// One poll at a time: a setInterval fired a new request every 3s even while
+// the previous one was still waiting on a busy server, so slow responses
+// stacked up and could render out of order. Each poll schedules the next only
+// after it has finished. A transient failure (e.g. a server restart) is
+// retried a few times before giving up, so the button cannot stay disabled
+// forever after one failed request.
+function pollAiBackfill() {
+  aiBackfillTimer = setTimeout(async () => {
+    let next = null;
+    try {
+      next = await api('/api/settings/ai-verification/describe-backfill');
+      aiBackfillRetries = 0;
+    } catch (_error) {
+      aiBackfillRetries += 1;
+      if (aiBackfillRetries >= 5) {
+        aiBackfillTimer = null;
+        if (aiBackfillBtn) aiBackfillBtn.disabled = false;
+        const el = document.getElementById('aiBackfillStatus');
+        if (el) el.textContent = 'Could not check backfill progress. Try again.';
+        return;
+      }
+    }
+    aiBackfillTimer = null;
+    if (next) renderAiBackfill(next);
+    else if (aiBackfillRetries > 0) pollAiBackfill();
+  }, 3000);
 }
 
 async function loadAiPage() {

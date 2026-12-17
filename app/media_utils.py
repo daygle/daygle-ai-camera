@@ -545,7 +545,17 @@ def newest_video_file(directory: Path | None) -> Path | None:
         ]
     except OSError:
         return None
-    return max(candidates, key=lambda path: path.stat().st_mtime) if candidates else None
+    newest: Path | None = None
+    newest_mtime = float('-inf')
+    for path in candidates:
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            # Retention can delete a chunk between the listing and this stat.
+            continue
+        if mtime > newest_mtime:
+            newest, newest_mtime = path, mtime
+    return newest
 
 
 # Background pre-conversion: an H.265/H.265+ recording gets its H.264 playback

@@ -142,3 +142,22 @@ test('the live list keeps the newest 500 rows and scrolls to the top', async () 
     page.close();
   }
 });
+
+test('a dropped live stream reconnects instead of stopping', async () => {
+  const page = await logPage();
+  try {
+    const first = page.eventSources[0];
+    first.open();
+    assert.equal(page.text('#liveStatus'), 'Live');
+    first.fail();
+    assert.equal(page.text('#liveStatus'), 'Reconnecting…');
+    assert.equal(page.eventSources.length, 1, 'the reconnect waits for the backoff timer');
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    assert.equal(page.eventSources.length, 2, 'a new stream opens after the backoff');
+    assert.equal(page.eventSources[1].url, '/api/application-log/stream');
+    page.eventSources[1].open();
+    assert.equal(page.text('#liveStatus'), 'Live');
+  } finally {
+    page.close();
+  }
+});

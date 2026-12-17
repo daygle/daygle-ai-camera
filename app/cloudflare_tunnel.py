@@ -150,7 +150,7 @@ def resolve_cloudflare_tunnel_settings(
     """
     config = config or {}
     persisted = persisted or {}
-    environ = environ or os.environ
+    environ = os.environ if environ is None else environ
     config_block = config.get("cloudflare_tunnel")
     if not isinstance(config_block, Mapping):
         config_block = {}

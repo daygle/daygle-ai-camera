@@ -205,7 +205,7 @@ def _parse_entry(raw: dict) -> dict:
     ts_us = raw.get('__REALTIME_TIMESTAMP', '')
     try:
         ts = datetime.fromtimestamp(int(ts_us) / 1_000_000, tz=UTC).isoformat()
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError, OSError):
         ts = ''
     priority = str(raw.get('PRIORITY', '6'))
     message = raw.get('MESSAGE', '')

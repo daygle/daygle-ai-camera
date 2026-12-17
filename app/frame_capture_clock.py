@@ -181,6 +181,22 @@ class FrameCaptureClock:
             self._offsets.pop(camera_key, None)
             self._lags.pop(camera_key, None)
 
+    def forget_camera(self, camera_key: str) -> None:
+        """Forget every per-camera entry when a camera is removed.
+
+        Unlike ``detach`` (which keeps the last stamp across ingest restarts
+        so clock jitter cannot move frames backwards), a removed camera must
+        leave nothing behind: a re-added camera with the same key would
+        otherwise inherit its old stamp and learned-frame marker.
+        """
+        with self._lock:
+            self._rings.pop(camera_key, None)
+            self._segment_lists.pop(camera_key, None)
+            self._offsets.pop(camera_key, None)
+            self._lags.pop(camera_key, None)
+            self._last_stamp.pop(camera_key, None)
+            self._last_learned.pop(camera_key, None)
+
     def _read_stats(self, camera_key: str, read_fd: int, ring: deque[tuple[float, float]]) -> None:
         # Runs until ffmpeg exits and the pipe reaches EOF. Draining promptly
         # matters: a full pipe would block ffmpeg's muxing.

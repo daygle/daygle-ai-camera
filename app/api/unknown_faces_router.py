@@ -131,7 +131,10 @@ def dismiss_unknown_face(face_id: DbRowId, request: Request, db=Depends(get_data
         raise HTTPException(status_code=404, detail='Unknown face not found.')
     if face['status'] != 'pending':
         raise HTTPException(status_code=400, detail='This face has already been reviewed.')
-    db.dismiss_unknown_face(face_id)
+    if not db.dismiss_unknown_face(face_id):
+        # Lost a race with an assign/delete between the read above and the
+        # compare-and-set update.
+        raise HTTPException(status_code=400, detail='This face has already been reviewed.')
     write_audit_log(request, db, 'dismiss', 'unknown_face', resource_id=str(face_id))
     return {'ok': True}
 

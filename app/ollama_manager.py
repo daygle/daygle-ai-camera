@@ -439,7 +439,12 @@ class OllamaManager:
     def _check_release(self) -> None:
         if not self._asset:
             with self._lock:
-                self._release.update({'checked_at': _now(), 'error': 'No Ollama build for this CPU.'})
+                # Replace the whole dict: keeping the previous latest_version /
+                # sha256 after a failed check would still offer the stale release.
+                self._release = {
+                    'latest_version': None, 'sha256': None,
+                    'checked_at': _now(), 'error': 'No Ollama build for this CPU.',
+                }
             return
         try:
             latest = self._updates.latest_version()
@@ -455,7 +460,10 @@ class OllamaManager:
         except Exception as exc:  # noqa: BLE001 - network, TLS, rate limit, bad JSON: all "unknown"
             logger.warning('Ollama release check failed (%s).', exc)
             with self._lock:
-                self._release.update({'checked_at': _now(), 'error': 'Could not check GitHub for a newer Ollama.'})
+                self._release = {
+                    'latest_version': None, 'sha256': None,
+                    'checked_at': _now(), 'error': 'Could not check GitHub for a newer Ollama.',
+                }
             return
         with self._lock:
             self._release = release

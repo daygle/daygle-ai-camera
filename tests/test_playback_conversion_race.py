@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -180,6 +181,35 @@ def test_newest_video_file_skips_temporary_files(tmp_path):
     _fake_mp4(tmp_path / 'chunk_3.tmp.mp4', b'avc1')
     assert mu.newest_video_file(tmp_path) == new
     assert mu.newest_video_file(tmp_path / 'nope') is None
+
+
+def test_newest_video_file_skips_a_chunk_deleted_before_its_stat(tmp_path, monkeypatch):
+    """Retention can remove a chunk between the directory listing and the
+    mtime stat; the newest surviving chunk must still be returned."""
+    class _VanishingChunk:
+        def __init__(self, name, mtime, *, vanish=False):
+            self.name = name
+            self._mtime = mtime
+            self._vanish = vanish
+            self._stat_calls = 0
+
+        def is_file(self):
+            return True
+
+        def stat(self):
+            self._stat_calls += 1
+            if self._vanish and self._stat_calls > 1:
+                raise FileNotFoundError(self.name)
+            return SimpleNamespace(st_size=16, st_mtime=self._mtime)
+
+    kept = _VanishingChunk('kept.mp4', 100.0)
+    vanished = _VanishingChunk('vanished.mp4', 200.0, vanish=True)
+    monkeypatch.setattr(Path, 'glob', lambda _self, _pattern: iter([vanished, kept]))
+    assert mu.newest_video_file(tmp_path) is kept
+
+    gone = _VanishingChunk('gone.mp4', 300.0, vanish=True)
+    monkeypatch.setattr(Path, 'glob', lambda _self, _pattern: iter([gone]))
+    assert mu.newest_video_file(tmp_path) is None
 
 
 def test_gpu_conversion_falls_back_to_the_cpu(tmp_path, monkeypatch):

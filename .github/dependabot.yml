@@ -38,7 +38,7 @@ updates:
       # Monday is the common Dependabot default; staggered from github-actions
       # to avoid two waves landing in the inbox at the same time.
       day: "monday"
-    # 13 direct deps at weekly cadence -- 5 keeps the review queue
+    # Direct deps at weekly cadence -- 5 keeps the review queue
     # manageable when several ranges open up at once.
     open-pull-requests-limit: 5
     rebase-strategy: "auto"

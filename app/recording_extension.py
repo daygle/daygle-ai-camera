@@ -216,10 +216,19 @@ def extend_active_rtsp_recording(
     if event_dt.tzinfo is None:
         event_dt = event_dt.replace(tzinfo=UTC)
     config = recording_config or effective_recording_config()
-    extension_step_seconds = max(
-        0,
-        int(config.get('extension_step_seconds', config.get('post_event_seconds', 10))),
-    ) if step_seconds is None else max(0.0, float(step_seconds))
+    if step_seconds is None:
+        try:
+            extension_step_seconds = max(
+                0,
+                int(config.get('extension_step_seconds', config.get('post_event_seconds', 10))),
+            )
+        except (TypeError, ValueError, OverflowError):
+            extension_step_seconds = 10
+    else:
+        try:
+            extension_step_seconds = max(0.0, float(step_seconds))
+        except (TypeError, ValueError, OverflowError):
+            extension_step_seconds = 0.0
     extend_until = event_dt.timestamp() + extension_step_seconds
     with _state.active_rtsp_recordings_lock:
         session = _state.active_rtsp_recordings.get(camera_id)
@@ -376,7 +385,10 @@ def continue_active_recording(
         track_ids = set(session.get('track_ids') or ())
         last_object_ts = session.get('last_object_ts')
     config = recording_config or effective_recording_config()
-    post_seconds = max(1, int(config.get('post_event_seconds', 15)))
+    try:
+        post_seconds = max(1, int(config.get('post_event_seconds', 15)))
+    except (TypeError, ValueError, OverflowError):
+        post_seconds = 15
     event_time = datetime.fromtimestamp(frame_ts, tz=UTC).isoformat()
     still = [
         detection for detection in still_detections or []
@@ -837,12 +849,21 @@ def start_rtsp_recording_capture(
 ) -> None:
     from app.diagnostics import log_camera_diagnostic
     file_path = Path(str(metadata.get('file_path') or ''))
-    duration_seconds = float(metadata.get('duration_seconds') or 1)
+    try:
+        duration_seconds = float(metadata.get('duration_seconds') or 1)
+    except (TypeError, ValueError, OverflowError):
+        duration_seconds = 1.0
     trigger_type = str(metadata.get('trigger_type') or 'motion')
     trigger_label = metadata.get('trigger_label')
     active_config = recording_config if recording_config is not None else effective_recording_config()
-    pre_seconds = max(0, int(active_config.get('pre_event_seconds', 0)))
-    post_seconds = max(0, int(active_config.get('post_event_seconds', 0)))
+    try:
+        pre_seconds = max(0, int(active_config.get('pre_event_seconds', 0)))
+    except (TypeError, ValueError, OverflowError):
+        pre_seconds = 0
+    try:
+        post_seconds = max(0, int(active_config.get('post_event_seconds', 0)))
+    except (TypeError, ValueError, OverflowError):
+        post_seconds = 0
     try:
         triggered_at = datetime.fromisoformat(str(event_time or utc_now()))
     except ValueError:
@@ -867,9 +888,10 @@ def start_rtsp_recording_capture(
                 pre_seconds = max(0, int(available_pre_seconds))
     start_capture_ts = triggered_at.timestamp() - pre_seconds
     initial_deadline_ts = triggered_at.timestamp() + post_seconds
-    max_clip_seconds = max(
-        1, int(active_config.get('max_clip_seconds', 60))
-    )
+    try:
+        max_clip_seconds = max(1, int(active_config.get('max_clip_seconds', 60)))
+    except (TypeError, ValueError, OverflowError):
+        max_clip_seconds = 60
     max_deadline_ts = start_capture_ts + max(duration_seconds, float(max_clip_seconds))
     # This capture's own session record. Extensions update it through the
     # camera's slot; the capture keeps the reference so it can still read its
