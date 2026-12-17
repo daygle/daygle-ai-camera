@@ -890,25 +890,6 @@ def test_compute_minimum_rule_confidence(tmp_path, monkeypatch, zone_rules, glob
     assert _alert_dispatch.compute_minimum_rule_confidence() == pytest.approx(expected)
 
 
-def test_motion_near_a_recorded_subject_is_not_a_new_event():
-    """Motion while an object (or face) is on record is that subject moving;
-    motion on its own is an event once, then covered while it continues."""
-    import app.state as state
-    from app.event_presence import drop_covered_motion, observe_presence
-
-    state.live_event_presence.pop('camera-m', None)
-    try:
-        assert observe_presence('camera-m', {'person': 1}, absence=45.0, now=0.0) == {'person'}
-        new = observe_presence('camera-m', {'person': 1, 'motion': 1}, absence=45.0, now=1.0)
-        assert drop_covered_motion('camera-m', new) == set()
-        state.live_event_presence.pop('camera-m', None)
-        new = observe_presence('camera-m', {'motion': 1}, absence=45.0, now=2.0)
-        assert drop_covered_motion('camera-m', new) == {'motion'}
-        assert observe_presence('camera-m', {'motion': 1}, absence=45.0, now=3.0) == set()
-    finally:
-        state.live_event_presence.pop('camera-m', None)
-
-
 def test_ongoing_activity_stays_one_event_until_it_has_been_gone(tmp_path, monkeypatch):
     """No cooldown to outlast: the same person seen on and off for minutes is
     one event; only after the person has been gone longer than the absence

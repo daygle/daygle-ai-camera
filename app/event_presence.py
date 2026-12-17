@@ -214,14 +214,10 @@ def claim_presence(camera_id: str, key: str, *, recording_id: int | None = None,
         return True
 
 
-def drop_covered_motion(camera_id: str, new: set[str]) -> set[str]:
-    """Motion around something already on record (an object, a face) is that
-    subject moving, not a new event: drop ``motion`` from ``new`` then."""
-    if 'motion' not in new:
-        return new
-    with _state.live_event_presence_lock:
-        others = set(_state.live_event_presence.get(camera_id) or ()) - {'motion'}
-    return new - {'motion'} if others else new
+def motion_presence_key(detection: dict[str, Any]) -> str:
+    """Use a separate presence entry for each motion zone."""
+    zone = str(detection.get('zone_id') or detection.get('zone_name') or '').strip()
+    return f'motion:{zone}' if zone else 'motion'
 
 
 def bind_presence_recording(camera_id: str, recording_id: int, *, seen_since: float) -> None:
