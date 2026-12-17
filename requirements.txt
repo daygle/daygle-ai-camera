@@ -127,7 +127,7 @@ onnxscript>=0.7.2,<1.0
 # Pascal-sensitive pins (onnxruntime <1.21, the nvidia-*-cu12 wheels) are
 # untouched.
 # Pinned at 8.4.233; re-run the A/B export check before bumping this exact pin.
-ultralytics==8.4.236
+ultralytics==8.4.237
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
 # putText/getTextSize, VideoWriter[_fourcc], VideoCapture + CAP_PROP_BUFFERSIZE,
