@@ -7,7 +7,9 @@ detection entry points (``queue_live_stream_alerts``,
 """
 
 from __future__ import annotations
+
 import logging
+import math
 import threading
 import time
 from pathlib import Path
@@ -133,7 +135,13 @@ from app.event_debounce import (
     schedule_live_camera_backoff,
 )
 from app.event_presence import absence_seconds, bind_presence_recording, motion_presence_key, observe_presence, presence_keys
-from app.overlap_suppression import drop_animals_on_heads, head_reason
+from app.overlap_suppression import (
+    DEFAULT_FRAME_ASPECT,
+    drop_animals_on_heads,
+    drop_people_boxed_as_animals,
+    head_reason,
+    overlap_reason,
+)
 from app.recording_extension import (
     _make_continuous_chunk_callback,
     active_recording_id,
@@ -906,6 +914,29 @@ def faces_on_people(camera_id: str, faces: list, detections: list) -> list:
     return [face for face in faces if _on_person(face)]
 
 
+def _detection_frame_aspect(image: Any, frame: dict[str, Any], settings: dict[str, Any]) -> float:
+    """Width / height of the frame the detection boxes are normalized to.
+
+    Prefers the decoded image, then the frame metadata, then the camera's
+    configured size; a 16:9 frame when none of them is usable.
+    """
+    candidates: list[tuple[Any, Any]] = []
+    shape = getattr(image, 'shape', None)
+    if shape is not None and len(shape) >= 2:
+        candidates.append((shape[1], shape[0]))
+    if isinstance(frame, dict):
+        candidates.append((frame.get('width'), frame.get('height')))
+    candidates.append((settings.get('width'), settings.get('height')))
+    for width, height in candidates:
+        try:
+            w, h = float(width), float(height)
+        except (TypeError, ValueError):
+            continue
+        if w > 0 and h > 0 and math.isfinite(w) and math.isfinite(h):
+            return w / h
+    return DEFAULT_FRAME_ASPECT
+
+
 def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict[str, Any], *, enforce_interval: bool = True) -> int | None:
     camera_id = str(settings.get('id') or 'camera')
     live_settings = effective_camera_live_settings(settings, effective_live_config())
@@ -1560,6 +1591,14 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # Unwatched labels are filtered out of the log below, so a drop here that
     # reaches the log is a watched object outside the zones watching it.
     _note_dropped(detections, object_detections, lambda det: f"Outside the zones watching {det.get('label')}")
+    # A squat person box drawn on an animal the detector also boxed (more
+    # confidently) is that animal: drop it before it can be confirmed or
+    # alert. Every box this cycle is the evidence, so an animal no zone
+    # watches still explains it. Person-shaped boxes are always kept.
+    _frame_aspect = _detection_frame_aspect(image, frame, settings)
+    _before_overlap = object_detections
+    object_detections = drop_people_boxed_as_animals(object_detections, _before_motion_mode, frame_aspect=_frame_aspect)
+    _note_dropped(_before_overlap, object_detections, lambda det: overlap_reason(det, _before_motion_mode, frame_aspect=_frame_aspect))
     _telemetry_candidates['after_camera_filter'] = len(object_detections)
     _telemetry_rejected[REJECT_CAMERA_SCOPE] = max(
         0, _camera_scope_input - len(object_detections),
