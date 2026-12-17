@@ -326,9 +326,22 @@ confidence window is: the zone matcher, the alert engine and the record check.
 
 Daygle evaluates a person and an animal against their own detection rules
 even when their boxes overlap. This keeps a person visible when they carry a
-large pet or pass closely behind an animal. If ONNX labels one animal as both
-an animal and a person, both detections can reach their rules. AI alert
-verification can check the Person detection when enabled.
+large pet or pass closely behind an animal.
+
+One case is resolved as a single object. A small, low-contrast animal can come
+back from the detector twice in one frame, for example as `cat` at 85% and
+`person` at 68% on the same spot. A person box is dropped as the same object
+only when both of these hold:
+
+- it overlaps a more confident animal box (bird, cat, dog, horse, sheep, cow,
+  elephant, bear, zebra, giraffe) by at least 50% intersection over union, and
+- it is clearly wider than tall in pixels (more than 1.3 times as wide as it
+  is tall, measured against the frame's real aspect ratio), which an upright
+  person is not.
+
+The animal counts even when no zone watches it. The detection log lists the
+dropped box as "Same object as cat (85%)". AI alert verification can also
+check a Person detection when enabled.
 
 ## Low-light enhancement and second look
 
