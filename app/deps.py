@@ -152,6 +152,23 @@ def _filter_sensitive_settings(settings: dict[str, Any], *, role: str | None) ->
     return redacted
 
 
+def _request_role(request: Request) -> str | None:
+    """Role of the caller, treating auth-disabled requests as admin.
+
+    With authentication disabled the middleware returns before setting
+    ``request.state.user``; every caller is the anonymous admin, so the
+    settings read endpoints must not strip credentials in that mode (the
+    settings page would otherwise save an empty password back over the
+    stored one).
+    """
+    user = getattr(request.state, 'user', None)
+    if user:
+        return user.get('role')
+    if not get_auth_enabled(request):
+        return ADMIN_ROLE
+    return None
+
+
 def get_redacted_email_alert_settings(request: Request) -> dict[str, Any]:
     """Effective email alert settings, with ``password`` stripped for
     non-admin callers.
@@ -164,8 +181,7 @@ def get_redacted_email_alert_settings(request: Request) -> dict[str, Any]:
     see the same dict minus the ``password`` key.
     """
     settings = effective_email_alert_settings()
-    user = getattr(request.state, 'user', None) or {}
-    return _filter_sensitive_settings(settings, role=user.get('role'))
+    return _filter_sensitive_settings(settings, role=_request_role(request))
 
 
 def get_redacted_push_notification_settings(request: Request) -> dict[str, Any]:
@@ -174,5 +190,4 @@ def get_redacted_push_notification_settings(request: Request) -> dict[str, Any]:
     :func:`get_redacted_email_alert_settings` for the rationale.
     """
     settings = effective_push_notification_settings()
-    user = getattr(request.state, 'user', None) or {}
-    return _filter_sensitive_settings(settings, role=user.get('role'))
+    return _filter_sensitive_settings(settings, role=_request_role(request))

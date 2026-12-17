@@ -37,6 +37,19 @@ from app.zone_schema import normalize_label_list, normalize_monitoring_zones
 logger = logging.getLogger('daygle.ai.cameras')
 
 
+def _positive_int(value: Any, default: int, *, maximum: int = 16384) -> int:
+    """Coerce a stored numeric setting to a positive int, else *default*."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if parsed <= 0:
+        return default
+    return min(maximum, parsed)
+
+
 def normalize_camera_settings(
     settings: dict[str, Any],
     index: int = 1,
@@ -53,13 +66,17 @@ def normalize_camera_settings(
     camera_settings['backend'] = str(
         camera_settings.get('backend') or 'onvif'
     ).lower()
-    camera_settings['width'] = int(camera_settings.get('width') or 1280)
-    camera_settings['height'] = int(camera_settings.get('height') or 720)
+    camera_settings['width'] = _positive_int(camera_settings.get('width'), 1280)
+    camera_settings['height'] = _positive_int(camera_settings.get('height'), 720)
     raw_fps = camera_settings.get('fps')
     if raw_fps is None or (isinstance(raw_fps, str) and not raw_fps.strip()):
         camera_settings['fps'] = None
     else:
-        camera_settings['fps'] = int(raw_fps)
+        try:
+            parsed_fps = int(raw_fps)
+        except (TypeError, ValueError, OverflowError):
+            parsed_fps = 0
+        camera_settings['fps'] = parsed_fps if parsed_fps > 0 else None
     camera_settings['timezone'] = str(camera_settings.get('timezone') or 'UTC').strip() or 'UTC'
     for _location_key, _low, _high in (
         ('latitude', -90.0, 90.0),
@@ -78,7 +95,11 @@ def normalize_camera_settings(
     if raw_stale is None or (isinstance(raw_stale, str) and not raw_stale.strip()):
         camera_settings['stale_frame_grabs'] = None
     else:
-        camera_settings['stale_frame_grabs'] = int(raw_stale)
+        try:
+            parsed_stale = int(raw_stale)
+        except (TypeError, ValueError, OverflowError):
+            parsed_stale = 0
+        camera_settings['stale_frame_grabs'] = parsed_stale if parsed_stale > 0 else None
     detection = default_camera_detection_settings()
     if isinstance(camera_settings.get('detection'), dict):
         detection.update(camera_settings['detection'])

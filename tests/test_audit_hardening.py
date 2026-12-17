@@ -140,6 +140,40 @@ def test_delete_all_events_removes_snapshot_files(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
+def test_delete_all_objects_writes_audit_row(tmp_path, monkeypatch):
+    """DELETE /api/objects must record how many detections it removed."""
+    app, _db = _load_app(tmp_path, monkeypatch)
+    import app.state as _state
+
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        csrf = _login(client)
+        add_event(
+            _state.database,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            source='camera',
+            snapshot_path=None,
+            detections=[{
+                'label': 'person', 'confidence': 0.9,
+                'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2},
+            }],
+        )
+        status, _h, body = client.request('/api/objects', method='DELETE', headers={'X-CSRF-Token': csrf})
+        assert status == 200, body
+        assert body == {'ok': True, 'deleted': 1}
+
+        rows = _state.database.list_audit_logs(limit=10, action='delete_all', resource='objects')
+        assert len(rows) == 1
+        row = rows[0]
+        assert row['username'] == 'admin'
+        assert row['details'] == {'deleted': 1}
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_clear_auth_cookies_uses_configured_cookie_domain(monkeypatch):
     import app.auth_helpers as auth_helpers
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hmac
 import logging
 from collections.abc import Callable
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -167,9 +168,19 @@ async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(g
     setup_ip = _request_ip(request)
     if setup_ip and setup_limiter.is_rate_limited(setup_ip):
         def _audit_setup_rate_limit() -> None:
+            from app import state as _state
             from app.request_helpers import write_audit_log
             from app.database import EventDatabase
-            db_for_audit = EventDatabase(str(auth.database_path))
+            # Reuse the live database singleton when the app is running and it
+            # is the same database this AuthService uses: a fresh EventDatabase
+            # runs the whole schema init/migration on every rate-limited request,
+            # which an attacker could trigger at will. A stale singleton from an
+            # earlier app (tests, reloads) must not receive this audit row.
+            db_for_audit = _state.database
+            if db_for_audit is None or (
+                Path(db_for_audit.database_path).resolve() != Path(auth.database_path).resolve()
+            ):
+                db_for_audit = EventDatabase(str(auth.database_path))
             write_audit_log(
                 request=request,
                 database=db_for_audit,

@@ -1482,9 +1482,18 @@ def _reopen_rejected(camera_id: Any, triggered: list[dict[str, Any]], kept: list
         return {str(alert.get('label') or '').strip().lower() for alert in alerts} - {''}
 
     # The presence gate counts detected labels, not a group rule's label. A
-    # relabelled object is known for what it is, so it is not re-checked.
+    # relabelled object is known for what it is, so it is not re-checked. A
+    # group-confirmed alert was rewritten to its confirmed kind while keeping
+    # the original detector label in ``detector_label``; that original label
+    # must not be treated as rejected and reopened.
     relabelled = {str(alert.get('ai_relabel_from') or '') for alert in kept}
-    labels = detected([alert for alert in triggered if alert not in kept]) - detected(kept) - relabelled
+    kept_detector_labels = {
+        str(alert.get('detector_label') or '').strip().lower() for alert in kept
+    } - {''}
+    labels = (
+        detected([alert for alert in triggered if alert not in kept])
+        - detected(kept) - kept_detector_labels - relabelled
+    )
     try:
         reopened = reopen_rejected(str(camera_id), labels, recording_id=event.get('recording_id'))
     except Exception:  # noqa: BLE001 - the verdict is recorded; a re-check is optional

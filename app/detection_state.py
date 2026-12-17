@@ -402,6 +402,10 @@ def confirm_motion_detections(
         return required
 
     if required <= 1 and not any(_required_for(key) > 1 for key in (required_by_zone or {})):
+        # Confirmation is off: drop any streak left from when it was on, so
+        # re-enabling it later cannot confirm on the first frame from old data.
+        with _state._motion_confirm_lock:
+            _state._motion_confirm_streaks.pop(camera_id, None)
         return detections
 
     current_zone_ids = {

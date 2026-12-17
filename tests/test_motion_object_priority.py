@@ -185,6 +185,27 @@ def test_motion_without_an_object_fires_after_the_hold_at_its_start(tmp_path, mo
     assert abs(created - base) < 0.01  # stamped when the motion began
 
 
+def test_released_motion_history_sample_uses_the_motion_start_time(tmp_path, monkeypatch):
+    """Playback history must stamp released held motion at the time it began,
+    not at the later cycle that released it, so overlays line up with the
+    motion event's clip."""
+    state, cycle, _labels, base = _pipeline(tmp_path, monkeypatch)
+    assert cycle(0.0, motion=True) is None
+    assert cycle(1.0, motion=True) is None
+    event_id = cycle(3.2)
+    assert event_id is not None
+
+    motion_samples = [
+        (entry[0], entry[1])
+        for entry in state.live_detection_history['cam-night']
+        if any(det.get('label') == 'motion' for det in entry[1])
+    ]
+    assert len(motion_samples) == 1
+    sample_ts, sample = motion_samples[0]
+    assert abs(sample_ts - base) < 0.01
+    assert sample[0]['label'] == 'motion'
+
+
 def test_motion_beside_a_lingering_car_makes_no_motion_event(tmp_path, monkeypatch):
     # The camera-wide trailing window (5s after a non-motion event) used to
     # expire while the car was still in view: beam spill beside its box then

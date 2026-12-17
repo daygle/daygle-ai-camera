@@ -551,7 +551,12 @@ def _dispatch(camera_id: str, state: _CameraState, job: Callable[[], None], what
             with _lock:
                 state.busy = False
 
-    _get_executor().submit(_run)
+    try:
+        _get_executor().submit(_run)
+    except Exception:  # noqa: BLE001 - reset the busy flag before propagating
+        with _lock:
+            state.busy = False
+        raise
     return True
 
 

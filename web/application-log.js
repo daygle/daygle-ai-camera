@@ -31,6 +31,9 @@ let activeSearch = '';
 let activeDateFrom = '';
 let activeDateTo = '';
 let connectTimeout = null;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+const MAX_RECONNECT_ATTEMPTS = 5;
 
 // Priority order for level filtering (highest severity first)
 const LEVEL_ORDER = ['EMERG', 'ALERT', 'CRIT', 'ERROR', 'WARNING', 'NOTICE', 'INFO', 'DEBUG'];
@@ -278,12 +281,41 @@ function clearConnectTimeout() {
   }
 }
 
-function connectStream() {
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+// A dropped SSE connection is usually transient (server restart, proxy idle
+// timeout). Retry with a bounded backoff instead of stopping live tailing
+// until the operator clicks Resume.
+function scheduleReconnect() {
+  if (!liveWanted || reconnectTimer) return;
+  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+    liveWanted = false;
+    liveStatus.textContent = 'Disconnected';
+    setLiveActive(false);
+    return;
+  }
+  reconnectAttempts += 1;
+  const delay = Math.min(15000, 1000 * 2 ** (reconnectAttempts - 1));
+  liveStatus.textContent = 'Reconnecting…';
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (liveWanted && !eventSource && !document.hidden) connectStream();
+  }, delay);
+}
+
+function connectStream(resetRetries = false) {
   if (eventSource) {
     eventSource.close();
     eventSource = null;
   }
   clearConnectTimeout();
+  clearReconnectTimer();
+  if (resetRetries) reconnectAttempts = 0;
   liveWanted = true;
   liveStatus.textContent = 'Connecting…';
   setLiveActive(true);
@@ -298,14 +330,13 @@ function connectStream() {
     if (eventSource && liveStatus.textContent === 'Connecting…') {
       eventSource.close();
       eventSource = null;
-      liveStatus.textContent = 'Connection timed out';
-      liveWanted = false;
-      setLiveActive(false);
+      scheduleReconnect();
     }
   }, 8000);
 
   eventSource.onopen = () => {
     clearConnectTimeout();
+    reconnectAttempts = 0;
     liveStatus.textContent = 'Live';
   };
 
@@ -325,16 +356,18 @@ function connectStream() {
 
   eventSource.onerror = () => {
     clearConnectTimeout();
-    liveStatus.textContent = 'Disconnected';
-    setLiveActive(false);
-    liveWanted = false;
-    eventSource.close();
-    eventSource = null;
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    scheduleReconnect();
   };
 }
 
 function disconnectStream() {
   clearConnectTimeout();
+  clearReconnectTimer();
+  reconnectAttempts = 0;
   if (eventSource) {
     eventSource.close();
     eventSource = null;
@@ -352,6 +385,7 @@ function suspendStream() {
   // leave the status line exactly as the operator left it.
   if (!eventSource) return;
   clearConnectTimeout();
+  clearReconnectTimer();
   eventSource.close();
   eventSource = null;
   liveStatus.textContent = 'Paused (tab hidden)';
@@ -370,14 +404,14 @@ document.addEventListener('visibilitychange', () => {
       if (window.daygleAuth?.redirecting) return;
       window.showToast?.(err.message, true);
     })
-    .finally(() => { if (liveWanted && !eventSource) connectStream(); });
+    .finally(() => { if (liveWanted && !eventSource) connectStream(true); });
 });
 
 liveBtn.addEventListener('click', () => {
   if (liveWanted) {
     disconnectStream();
   } else {
-    connectStream();
+    connectStream(true);
   }
 });
 
@@ -392,7 +426,7 @@ document.getElementById('applyFiltersBtn').addEventListener('click', async () =>
     return;
   }
   await loadEntries();
-  if (!eventSource) connectStream();
+  if (!eventSource) connectStream(true);
 });
 
 document.getElementById('clearFiltersBtn').addEventListener('click', async () => {
@@ -407,7 +441,7 @@ document.getElementById('clearFiltersBtn').addEventListener('click', async () =>
   activeDateFrom = '';
   activeDateTo = '';
   await loadEntries();
-  if (!eventSource) connectStream();
+  if (!eventSource) connectStream(true);
 });
 
 // Source is applied client-side to the buffered rows, so it filters at once.
@@ -445,7 +479,7 @@ async function init() {
   activeDateFrom = document.getElementById('filterDateFrom').value;
   activeDateTo = document.getElementById('filterDateTo').value;
   await loadEntries();
-  connectStream();
+  connectStream(true);
 }
 
 init().catch((err) => {

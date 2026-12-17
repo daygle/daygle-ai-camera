@@ -393,32 +393,45 @@ class RtspBroker:
             return message
         header_end = message.find(b'\r\n\r\n')
         header = message[:header_end] if header_end != -1 else message
-        location_match = _LOCATION_RE.search(header)
-        if location_match is None:
+        # Check EVERY Location header: a response with two of them must not
+        # smuggle a cross-authority redirect past the first one.
+        rewritten_headers: list[tuple[re.Match[bytes], bytes]] = []
+        for location_match in _LOCATION_RE.finditer(header):
+            location = location_match.group(1).decode('utf-8', errors='replace')
+            try:
+                matches = _location_authority_matches(self._scheme, self._hostname, self._port, location)
+            except ValueError:
+                # urlsplit/.port raise on unparseable Locations (invalid port,
+                # malformed IPv6). Fail closed like any other non-match.
+                logger.warning('Blocked RTSP redirect with unparseable Location from %s:%s', self._hostname, self._port)
+                return None
+            if not matches:
+                parsed = urlsplit(location)
+                logger.warning(
+                    'Blocked RTSP redirect from %s:%s to %s://%s:%s',
+                    self._hostname, self._port,
+                    parsed.scheme or '(relative)', parsed.hostname or '(none)',
+                    parsed.port or '(default)',
+                )
+                return None
+            rewritten = _rewrite_location(location, self._authority, self._userinfo)
+            if rewritten != location:
+                # Preserve the matched line's CR (the regex consumes it before
+                # the LF) and use a bytes replacement built by slicing, not a
+                # regex replacement string (a Location containing ``\1`` or
+                # ``\g<...>`` must not be interpreted as a backreference).
+                ending = b'\r' if location_match.group(0).endswith(b'\r') else b''
+                rewritten_headers.append((location_match, b'Location: ' + rewritten.encode('utf-8') + ending))
+        if not rewritten_headers:
             return message
-        location = location_match.group(1).decode('utf-8', errors='replace')
-        try:
-            matches = _location_authority_matches(self._scheme, self._hostname, self._port, location)
-        except ValueError:
-            # urlsplit/.port raise on unparseable Locations (invalid port,
-            # malformed IPv6). Fail closed like any other non-match.
-            logger.warning('Blocked RTSP redirect with unparseable Location from %s:%s', self._hostname, self._port)
-            return None
-        if not matches:
-            parsed = urlsplit(location)
-            logger.warning(
-                'Blocked RTSP redirect from %s:%s to %s://%s:%s',
-                self._hostname, self._port,
-                parsed.scheme or '(relative)', parsed.hostname or '(none)',
-                parsed.port or '(default)',
-            )
-            return None
-        rewritten = _rewrite_location(location, self._authority, self._userinfo)
-        if rewritten == location:
-            return message
-        return _LOCATION_RE.sub(
-            b'Location: ' + rewritten.encode('utf-8'), message, count=1,
-        )
+        result = bytearray()
+        cursor = 0
+        for location_match, replacement in rewritten_headers:
+            result.extend(message[cursor:location_match.start()])
+            result.extend(replacement)
+            cursor = location_match.end()
+        result.extend(message[cursor:])
+        return bytes(result)
 
 
 def start_camera_broker(stream_url: str) -> RtspBroker | None:

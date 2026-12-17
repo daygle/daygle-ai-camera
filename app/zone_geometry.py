@@ -70,7 +70,9 @@ def _in_ignore_area(detection: dict[str, Any], zone: dict[str, Any]) -> bool:
     areas = zone.get('ignore_areas')
     if not areas:
         return False
-    label = str(detection.get('label') or '').strip().lower()
+    from app.zone_schema import canonical_label
+
+    label = canonical_label(detection.get('label'))
     box = detection.get('box') if isinstance(detection, dict) else None
     if not label or not isinstance(box, dict):
         return False
@@ -80,7 +82,7 @@ def _in_ignore_area(detection: dict[str, Any], zone: dict[str, Any]) -> bool:
     except (KeyError, TypeError, ValueError):
         return False
     for area in areas:
-        if str(area.get('label') or '') != label:
+        if canonical_label(area.get('label')) != label:
             continue
         try:
             x, y = float(area['x']), float(area['y'])

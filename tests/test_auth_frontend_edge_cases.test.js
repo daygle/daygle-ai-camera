@@ -541,3 +541,56 @@ describe('cached-user consumers tolerate a null user', () => {
     }
   });
 });
+
+describe('profile save and CSRF retry', () => {
+  test('saving the profile updates the shared auth state', async () => {
+    const page = await loadPage('profile.html', {
+      url: 'http://camera.test/profile',
+      api: {
+        'PUT /api/profile': (req) => ({ ...req.body, username: 'admin', role: 'admin' }),
+      },
+    });
+    try {
+      await page.window.daygleAuthReady;
+      const form = page.$('#profileForm');
+      form.elements.first_name.value = 'Grace';
+      form.dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
+      await page.settle();
+      assert.equal(page.window.daygleAuth.user.first_name, 'Grace');
+      assert.equal(page.window.daygleAuth.csrfToken, 'test-csrf');
+      assert.equal(page.text('#profileMessage'), 'Profile saved.');
+    } finally {
+      page.close();
+    }
+  });
+
+  test('a CSRF retry that returns 401 ends the session', async () => {
+    let profileCalls = 0;
+    const page = await loadPage('profile.html', {
+      url: 'http://camera.test/profile',
+      api: {
+        'PUT /api/profile': () => {
+          profileCalls += 1;
+          if (profileCalls === 1) return { status: 403, body: { detail: 'Invalid CSRF token' } };
+          return { status: 401, body: { detail: 'Authentication required' } };
+        },
+        'GET /api/auth/me': () => ({
+          user: { username: 'admin', role: 'admin' },
+          csrf_token: 'fresh-token',
+          expires_at: '2099-01-01T00:00:00Z',
+        }),
+      },
+    });
+    try {
+      await page.window.daygleAuthReady;
+      await assert.rejects(
+        () => page.window.api('/api/profile', { method: 'PUT', body: '{}' }),
+        /Session expired/,
+      );
+      assert.equal(profileCalls, 2);
+      assert.equal(page.window.daygleAuth.user, null);
+    } finally {
+      page.close();
+    }
+  });
+});

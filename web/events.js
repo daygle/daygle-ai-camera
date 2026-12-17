@@ -393,7 +393,12 @@ function renderListFooter() {
 
 function wireLoadMore() {
   const button = document.getElementById('event-feed-more-btn');
-  if (button) button.addEventListener('click', () => loadMoreEvents());
+  // The footer button survives streamed appends, so bind its click handler
+  // once instead of stacking a new listener on every appended page.
+  if (button && !button.dataset.daygleBound) {
+    button.dataset.daygleBound = '1';
+    button.addEventListener('click', () => loadMoreEvents());
+  }
   const sentinel = document.getElementById('event-feed-more');
   setLoadMoreSentinel('events', (eventsPager && !eventsPager.done) ? sentinel : null, loadMoreEvents);
 }

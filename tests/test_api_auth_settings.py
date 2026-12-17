@@ -474,6 +474,36 @@ def test_system_settings_are_editable_from_api(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
+def test_storage_settings_save_reports_an_unusable_directory_as_400(tmp_path, monkeypatch):
+    """A directory that cannot be created (here: the path is a file) must be a
+    clean 400 and must not persist the setting before the background restart."""
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    state = _m().state
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        csrf = _login(client)
+        blocked = tmp_path / 'blocked-storage'
+        blocked.write_text('not a directory', encoding='utf-8')
+        before = state.database.get_setting('storage')
+
+        status, _headers, body = client.request(
+            '/api/settings/system/storage',
+            method='PUT',
+            json_body={'data_dir': str(blocked)},
+            headers={'X-CSRF-Token': csrf},
+        )
+        assert status == 400, body
+        assert body['detail'].startswith('Could not create storage directory for data_dir:')
+        assert state.database.get_setting('storage') == before
+        rows = state.database.list_audit_logs(limit=10, action='update', resource='settings.storage')
+        assert rows == []
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_cloudflare_tunnel_loopback_toggle_persists(tmp_path, monkeypatch):
     """The Serve-LAN toggle survives a tunnel-settings save and is reported back."""
     app, _database_path = _load_app(tmp_path, monkeypatch)

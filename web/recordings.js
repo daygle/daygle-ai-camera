@@ -326,7 +326,12 @@ function renderRecordingsFooter() {
 
 function wireRecordingLoadMore() {
   const button = document.getElementById('recordings-more-btn');
-  if (button) button.addEventListener('click', () => loadMoreRecordings());
+  // The footer button survives streamed appends, so bind its click handler
+  // once instead of stacking a new listener on every appended page.
+  if (button && !button.dataset.daygleBound) {
+    button.dataset.daygleBound = '1';
+    button.addEventListener('click', () => loadMoreRecordings());
+  }
   const sentinel = document.getElementById('recordings-more');
   setLoadMoreSentinel('recordings', (recordingsPager && !recordingsPager.done) ? sentinel : null, loadMoreRecordings);
 }

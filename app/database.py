@@ -85,6 +85,9 @@ class EventDatabase(
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._settings_cache_gen = 0
         self._settings_json_cache: dict[str, str | None] = {}
+        # Keys already warned about corrupt JSON, so a hot-path read does not
+        # repeat the warning on every camera cycle.
+        self._settings_corrupt_keys: set[str] = set()
         self._settings_cache_lock = threading.Lock()
         # SQLite serialises writers, but an unbounded number of camera threads
         # can still queue on that lock. Keep a small admission gate so bursts

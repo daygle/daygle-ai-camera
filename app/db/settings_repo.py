@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from app.utils import _normalize_iso_to_utc
+
+logger = logging.getLogger('daygle.ai.storage')
 
 _MISS = object()  # sentinel: distinguishes "not cached" from a cached ``None``
 
@@ -21,9 +24,9 @@ class SettingsRepoMixin:
     uncached path. The write helpers invalidate after commit, and a generation
     counter closes the read-then-populate race so a
     concurrent write can never leave a stale value cached. The cache lives on
-    the database instance, so a DB restore (which builds a fresh instance)
-    starts empty; a direct writer that bypasses ``set_setting`` must call
-    ``invalidate_setting_cache``.
+    the database instance; ``init()`` invalidates it, so a DB restore (which
+    re-runs ``init()`` on the live instance) starts empty. A direct writer that
+    bypasses ``set_setting`` must call ``invalidate_setting_cache``.
     """
 
     def invalidate_setting_cache(self, key: str | None = None) -> None:
@@ -37,8 +40,10 @@ class SettingsRepoMixin:
             self._settings_cache_gen += 1
             if key is None:
                 self._settings_json_cache.clear()
+                self._settings_corrupt_keys.clear()
             else:
                 self._settings_json_cache.pop(key, None)
+                self._settings_corrupt_keys.discard(key)
 
     def get_setting(self, key: str) -> Any | None:
         with self._settings_cache_lock:
@@ -51,7 +56,23 @@ class SettingsRepoMixin:
             with self._settings_cache_lock:
                 if gen_before == self._settings_cache_gen:
                     self._settings_json_cache[key] = raw
-        return json.loads(raw) if raw is not None else None
+        if raw is None:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            # A restored/hand-edited database can carry corrupt JSON. Treat it
+            # as "not set" so defaults apply instead of failing every config
+            # read (and the restore refresh path) with a 500.
+            with self._settings_cache_lock:
+                first_warning = key not in self._settings_corrupt_keys
+                self._settings_corrupt_keys.add(key)
+            if first_warning:
+                logger.warning('Ignoring corrupt JSON in app_settings key %r', key)
+            return None
+        with self._settings_cache_lock:
+            self._settings_corrupt_keys.discard(key)
+        return parsed
 
     def has_setting(self, key: str) -> bool:
         with self.connect() as db:

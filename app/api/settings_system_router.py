@@ -294,7 +294,10 @@ def update_cloudflare_tunnel_settings(request: Request, db=Depends(get_database)
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f'Could not securely store Cloudflare Tunnel token: {type(exc).__name__}.') from exc
         else:
-            token_store.clear()
+            try:
+                token_store.clear()
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f'Could not clear the stored Cloudflare Tunnel token: {type(exc).__name__}.') from exc
     saved_token = token_store.read() if not token_supplied else None
     stored_token = token if token_supplied else saved_token or current_persisted.get('token')
     # SQLite stores only non-secret metadata; the secret lives in a 0600 file.
@@ -440,7 +443,10 @@ def update_storage_settings(
     for key in ('data_dir', 'snapshots_dir', 'events_dir', 'recordings_dir'):
         path = settings.get(key)
         if path:
-            Path(path).mkdir(parents=True, exist_ok=True)
+            try:
+                Path(path).mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise HTTPException(status_code=400, detail=f'Could not create storage directory for {key}: {exc.strerror or type(exc).__name__}.') from exc
     db.set_setting('storage', settings, utc_now())
     write_audit_log(request, db, 'update', 'settings.storage')
     # Defer the expensive service restart to a background thread so the

@@ -123,7 +123,7 @@ class MotionObjectArbiter:
                 if item.first_ts <= seen.get(k, float('-inf')) <= item.first_ts + grace_seconds
             ]:
                 held.pop(key, None)
-            current: dict[str, dict[str, Any]] = {}
+            current: dict[str, tuple[dict[str, Any], Any, bool]] = {}
             for detection in motion_detections:
                 key = _zone_key(detection)
                 if not key:
@@ -133,15 +133,19 @@ class MotionObjectArbiter:
                 if _object_near(key):
                     result.attributed_zones.append(key)
                     continue
-                current[key] = detection
+                current[key] = (detection, image, image_is_numpy)
                 if key not in held:
                     held[key] = _Held(now, detection, image, image_is_numpy)
             released: list[_Held] = []
             for key, item in list(held.items()):
                 if now - item.first_ts >= grace_seconds:
                     # Prefer this cycle's reading of the zone when it is still
-                    # moving; otherwise the one captured when it began.
-                    released.append(_Held(item.first_ts, current.get(key, item.detection), item.image, item.image_is_numpy))
+                    # moving (with this cycle's image); otherwise the one
+                    # captured when it began.
+                    current_detection, current_image, current_is_numpy = current.get(
+                        key, (item.detection, item.image, item.image_is_numpy),
+                    )
+                    released.append(_Held(item.first_ts, current_detection, current_image, current_is_numpy))
                     held.pop(key, None)
                 else:
                     result.held_zones.append(key)

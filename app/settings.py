@@ -115,9 +115,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    """Return a recursive merge without mutating either input dictionary."""
+    """Return a recursive merge without mutating either input dictionary.
+
+    A YAML section written with no value (``server:``) loads as ``None``.
+    Treat that as "use the defaults for this section" instead of replacing
+    the default mapping with ``None`` and crashing later readers.
+    """
     merged = copy.deepcopy(base)
     for key, value in override.items():
+        if value is None and isinstance(merged.get(key), dict):
+            continue
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key] = deep_merge(merged[key], value)
         else:

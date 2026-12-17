@@ -73,7 +73,7 @@ PUBLIC_PREFIXES: tuple[str, ...] = ('/static/',)
 PUBLIC_PATHS: frozenset[str] = frozenset({'/favicon.ico', '/healthz', '/login', '/setup'})
 ADMIN_PATHS: frozenset[str] = frozenset({
     '/models', '/models/faces', '/models/cameras', '/models/sound', '/models/settings',
-    '/ai', '/cameras', '/settings',
+    '/ai', '/cameras', '/settings', '/alerts', '/system',
     '/users', '/zones', '/detection', '/detection/sounds', '/detection/faces',
     '/audit', '/camera-log', '/application-log', '/ai-log',
 })

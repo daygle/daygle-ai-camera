@@ -309,6 +309,89 @@ def test_stop_camera_workers_clears_no_audio_marker(tmp_path):
     assert not marker.exists()
 
 
+def test_stop_camera_workers_clears_all_per_camera_state(tmp_path, monkeypatch):
+    """Removing a camera must clear every per-camera worker/status map (and
+    leave other cameras alone), so a re-added camera cannot inherit stale
+    restart, decoder, disk-full, frame-clock or no-audio state."""
+    from app.recordings import RecordingService
+
+    service = RecordingService(
+        {
+            "storage": {"recordings_dir": str(tmp_path / "rec")},
+            "recording": {},
+        }
+    )
+    key = RecordingService._camera_key("cam")
+    other_key = RecordingService._camera_key("other")
+    stopped = []
+    monkeypatch.setattr(
+        RecordingService,
+        "_stop_worker",
+        staticmethod(lambda worker, join_timeout=None: stopped.append((worker, join_timeout))),
+    )
+
+    prebuffer_worker = {"camera_id": "cam", "buffer_seconds": 20, "thread": None}
+    continuous_worker = {"camera_id": "cam", "chunk_seconds": 60, "thread": None}
+    service._prebuffer_workers[key] = prebuffer_worker
+    service._prebuffer_workers[other_key] = {"camera_id": "other"}
+    service._prebuffer_last_restart[key] = 10.0
+    service._prebuffer_last_restart[other_key] = 20.0
+    service._ingest_started_at[key] = 30.0
+    service._ingest_started_at[other_key] = 40.0
+    service._continuous_workers[key] = continuous_worker
+    service._continuous_workers[other_key] = {"camera_id": "other"}
+    service._shared_continuous[key] = {"chunks_dir": tmp_path, "chunk_seconds": 60}
+    service._shared_continuous[other_key] = {"chunks_dir": tmp_path / "other", "chunk_seconds": 60}
+    service._ingest_decode[key] = {"camera_id": "cam", "decode": "cpu"}
+    service._ingest_decode[other_key] = {"camera_id": "other", "decode": "cpu"}
+    service._disk_full_warned_at[key] = 50.0
+    service._disk_full_warned_at[other_key] = 60.0
+    clock = service._frame_clock
+    clock._rings[key] = [1.0]
+    clock._rings[other_key] = [2.0]
+    clock._segment_lists[key] = tmp_path / "cam-segments"
+    clock._segment_lists[other_key] = tmp_path / "other-segments"
+    clock._offsets[key] = (("row", 1), 1.0)
+    clock._offsets[other_key] = (("row", 2), 2.0)
+    clock._lags[key] = [0.1]
+    clock._lags[other_key] = [0.2]
+    clock._last_stamp[key] = 70.0
+    clock._last_stamp[other_key] = 80.0
+    clock._last_learned[key] = 90.0
+    clock._last_learned[other_key] = 100.0
+    marker = service._audio_disabled_marker(key)
+    other_marker = service._audio_disabled_marker(other_key)
+    for item in (marker, other_marker):
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.touch()
+
+    service.stop_camera_workers("cam")
+
+    assert stopped == [
+        (prebuffer_worker, RecordingService.PREBUFFER_WORKER_JOIN_TIMEOUT_SECONDS),
+        (continuous_worker, RecordingService.CONTINUOUS_WORKER_JOIN_TIMEOUT_SECONDS),
+    ]
+    for mapping in (
+        service._prebuffer_workers,
+        service._prebuffer_last_restart,
+        service._ingest_started_at,
+        service._continuous_workers,
+        service._shared_continuous,
+        service._ingest_decode,
+        service._disk_full_warned_at,
+        clock._rings,
+        clock._segment_lists,
+        clock._offsets,
+        clock._lags,
+        clock._last_stamp,
+        clock._last_learned,
+    ):
+        assert key not in mapping
+        assert other_key in mapping
+    assert not marker.exists()
+    assert other_marker.exists()
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # _ensure_continuous_chunk_worker
 # ─────────────────────────────────────────────────────────────────────────────

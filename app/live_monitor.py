@@ -128,7 +128,6 @@ from app.second_look import (
 from app.low_light import low_light_detection_frame, normalize_low_light_mode
 from app.ptz_tracking import update_auto_tracking
 from app.camera_models import camera_detector
-from app.detector import DetectorUnavailableError
 from app.event_debounce import (
     clear_live_camera_backoff,
     schedule_live_camera_backoff,
@@ -520,6 +519,13 @@ def _prune_frame_motion_state() -> None:
         _state._periodic_scan_last_ts.pop(cid, None)
         with _state._motion_confirm_lock:
             _state._motion_confirm_streaks.pop(cid, None)
+        with _state._camera_motion_lock:
+            _state._camera_motion_state.pop(cid, None)
+        with _state.live_detection_worker_lock:
+            _state.face_detection_last_checked.pop(cid, None)
+        with _state.active_rtsp_recordings_lock:
+            _state.last_rtsp_capture_end.pop(cid, None)
+            _state.last_rtsp_capture_capped.pop(cid, None)
         forget_motion_levels(cid)
         forget_motion_follow(cid)
         _state.motion_object_arbiter.clear_camera(cid)
@@ -554,11 +560,19 @@ def live_alert_monitor_loop() -> None:
                 purge_camera_diagnostics_by_policy()
                 purge_ai_diagnostics_by_policy()
                 _last_prune = now
-            configured_intervals = [
-                float(effective_camera_live_settings(camera, live_settings).get('detection_interval_seconds', 0.5))
-                for camera in _state.cameras_config
-            ]
-            interval = max(0.1, min(configured_intervals or [float(live_settings.get('detection_interval_seconds', 0.5))]))
+            configured_intervals = []
+            for camera in _state.cameras_config:
+                try:
+                    configured_intervals.append(float(
+                        effective_camera_live_settings(camera, live_settings).get('detection_interval_seconds', 0.5)
+                    ))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            try:
+                default_interval = float(live_settings.get('detection_interval_seconds', 0.5))
+            except (TypeError, ValueError, OverflowError):
+                default_interval = 0.5
+            interval = max(0.1, min(configured_intervals or [default_interval]))
         except Exception as exc:  # noqa: BLE001 - the monitor thread must survive any transient failure
             # The monitor thread is the single background source for detection,
             # camera-health tracking, and offline/recovery alerts. A transient
@@ -638,7 +652,11 @@ def queue_live_stream_alerts(
     stream_url = build_stream_url(settings)
     if stream_url:
         _state.recording_service.prime_rtsp_prebuffer(stream_url=stream_url, camera_id=camera_id, recording_config=_state.camera_event_recording_config(settings))
-    detection_interval_seconds = float(camera_live_cfg.get('detection_interval_seconds', 0.5))
+    try:
+        detection_interval_seconds = float(camera_live_cfg.get('detection_interval_seconds', 0.5))
+    except (TypeError, ValueError, OverflowError):
+        detection_interval_seconds = 0.5
+    detection_interval_seconds = max(0.1, detection_interval_seconds)
     now = time.time()
     with _state.live_detection_worker_lock:
         if camera_id in _state.active_live_detection_cameras:
@@ -682,7 +700,11 @@ def _adaptive_detection_interval(
     an operator who wants a fixed interval for a camera can pin it, and a
     dropped frame on that camera is their call, not ours.
     """
-    configured = float(camera_live_settings.get('detection_interval_seconds', 0.5))
+    try:
+        configured = float(camera_live_settings.get('detection_interval_seconds', 0.5))
+    except (TypeError, ValueError, OverflowError):
+        configured = 0.5
+    configured = max(0.1, min(10.0, configured))
     if not normalize_bool_setting(camera_live_settings.get('adaptive_detection_enabled'), True):
         return configured
     scheduler = get_live_inference_scheduler()
@@ -820,7 +842,7 @@ def merge_secondary_face_detections(
             face_detections = face_detector.detect_image(image, confidence=confidence)
         else:
             face_detections = face_detector.detect_frame(image, confidence=confidence)
-    except (DetectorUnavailableError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - a failing secondary pass must not take down the detection cycle
         logger.warning('Secondary face detection pass skipped: %s', exc)
         return detections
     if not face_detections:
@@ -886,7 +908,11 @@ def faces_on_people(camera_id: str, faces: list, detections: list) -> list:
 def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict[str, Any], *, enforce_interval: bool = True) -> int | None:
     camera_id = str(settings.get('id') or 'camera')
     live_settings = effective_camera_live_settings(settings, effective_live_config())
-    detection_interval_seconds = float(live_settings.get('detection_interval_seconds', 0.5))
+    try:
+        detection_interval_seconds = float(live_settings.get('detection_interval_seconds', 0.5))
+    except (TypeError, ValueError, OverflowError):
+        detection_interval_seconds = 0.5
+    detection_interval_seconds = max(0.1, detection_interval_seconds)
     # Master AI toggle (ai.enabled): when disabled, skip inference and every
     # downstream effect (detections, alerts, AI-triggered recordings). This is
     # the single gate for both the background monitor thread and the
@@ -1537,8 +1563,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # drop it before it can be confirmed or alert. Every box this cycle is the
     # evidence, so an animal no zone watches still explains it.
     _before_overlap = object_detections
-    object_detections = drop_people_boxed_as_animals(object_detections, detections)
-    _note_dropped(_before_overlap, object_detections, lambda det: overlap_reason(det, detections))
+    object_detections = drop_people_boxed_as_animals(object_detections, _before_motion_mode)
+    _note_dropped(_before_overlap, object_detections, lambda det: overlap_reason(det, _before_motion_mode))
     _telemetry_candidates['after_camera_filter'] = len(object_detections)
     _telemetry_rejected[REJECT_CAMERA_SCOPE] = max(
         0, _camera_scope_input - len(object_detections),
@@ -1805,12 +1831,34 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         image_is_numpy=frame_is_numpy,
         has_objects=bool(_priority_objects),
     )
+    # An active clip continues on what follows its object: a still object it
+    # already follows, or motion (see continue_active_recording). Only on cycles
+    # with no recordable object - those extend through the normal path below -
+    # and never during camera motion, when pixel change is not scene activity.
+    if not object_alert_detections and not record_only_detections and not camera_motion['active']:
+        try:
+            continue_active_recording(
+                camera_id=camera_id,
+                frame_ts=frame_capture_ts,
+                motion_detections=motion_detections or shadow_motion_detections,
+                still_detections=[d for d in _annotated_detections if d.get('motion_state') == 'still'],
+                recording_config=_state.camera_event_recording_config(settings),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('Recording continuation failed on %s: %s', camera_id, exc)
+    motion_detections = _arbitration.motion_detections
+    if _arbitration.event_ts is not None:
+        frame_capture_ts = _arbitration.event_ts
+        image = _arbitration.image
+        frame_is_numpy = _arbitration.image_is_numpy
     # Keep every firing motion zone in the playback track. Retaining only the
     # strongest zone made multi-zone motion clips show a box for one region while
     # silently omitting movement elsewhere in the same frame. Motion attributed
     # to an object is left out, so playback shows the car rather than a
     # "Motion" box for its headlight spill; held motion stays in (it is real
-    # movement, and a released motion event needs its boxes).
+    # movement, and a released motion event needs its boxes). Recorded after
+    # arbitration so released held motion is stamped at the event time it
+    # actually began, not at the later cycle that released it.
     _attributed_zones = set(_arbitration.attributed_zones)
     motion_history_detections = [
         {**motion, 'label': 'motion', 'motion_event': True}
@@ -1836,26 +1884,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         ],
         ptz=_ptz_tracking_status,
     )
-    # An active clip continues on what follows its object: a still object it
-    # already follows, or motion (see continue_active_recording). Only on cycles
-    # with no recordable object - those extend through the normal path below -
-    # and never during camera motion, when pixel change is not scene activity.
-    if not object_alert_detections and not record_only_detections and not camera_motion['active']:
-        try:
-            continue_active_recording(
-                camera_id=camera_id,
-                frame_ts=frame_capture_ts,
-                motion_detections=motion_detections or shadow_motion_detections,
-                still_detections=[d for d in _annotated_detections if d.get('motion_state') == 'still'],
-                recording_config=_state.camera_event_recording_config(settings),
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning('Recording continuation failed on %s: %s', camera_id, exc)
-    motion_detections = _arbitration.motion_detections
-    if _arbitration.event_ts is not None:
-        frame_capture_ts = _arbitration.event_ts
-        image = _arbitration.image
-        frame_is_numpy = _arbitration.image_is_numpy
     if _arbitration.held_zones and not motion_detections:
         _motion_hold_reason = (
             f'Motion held up to {_motion_grace:.0f}s so an object in the same zone takes priority.'

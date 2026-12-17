@@ -287,9 +287,15 @@ def recordings_timeline(
 
 
 @router.post('/api/recordings/purge')
-def purge_recordings(request: Request):
+def purge_recordings(request: Request, db=Depends(get_database)):
     require_admin(request)
-    return purge_recordings_by_policy(force=True)
+    result = purge_recordings_by_policy(force=True)
+    write_audit_log(request, db, 'purge', 'recordings', details={
+        'purged': result.get('purged', 0),
+        'files_deleted': result.get('files_deleted', 0),
+        'bytes_deleted': result.get('bytes_deleted', 0),
+    })
+    return result
 
 
 @router.get('/api/recordings/{recording_id}')

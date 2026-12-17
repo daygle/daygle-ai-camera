@@ -223,11 +223,16 @@ class UnknownFacesMixin:
             }
 
     def dismiss_unknown_face(self, face_id: int) -> bool:
-        """Mark an unknown face as dismissed. Returns True if a row changed."""
+        """Mark a pending unknown face as dismissed. Returns True if a row changed.
+
+        The ``status = 'pending'`` guard makes the update a compare-and-set so
+        a dismiss racing an assign cannot overwrite the ``assigned`` state.
+        """
         ts = utc_now()
         with self.write_slot(), self.connect() as db:
             cursor = db.execute(
-                "UPDATE unknown_faces SET status = 'dismissed', reviewed_at = ? WHERE id = ?",
+                "UPDATE unknown_faces SET status = 'dismissed', reviewed_at = ? "
+                "WHERE id = ? AND status = 'pending'",
                 (ts, face_id),
             )
             return cursor.rowcount > 0

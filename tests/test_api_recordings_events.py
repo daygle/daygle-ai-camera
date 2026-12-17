@@ -692,6 +692,48 @@ def test_recording_retention_purge_deletes_metadata_and_files(tmp_path, monkeypa
         thread.join(timeout=5)
 
 
+def test_recording_purge_writes_audit_row(tmp_path, monkeypatch):
+    """A manual retention purge must leave an audit-log row with its counts."""
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    state = _m().state
+    server, thread, base_url = _server(app)
+    admin = LocalClient(base_url)
+    try:
+        _setup_admin(admin)
+        csrf = _login(admin)
+        old = '2000-01-01T00:00:00+00:00'
+        recording_id = state.database.add_recording(
+            event_id=None,
+            camera_id='front',
+            started_at=old,
+            ended_at=old,
+            duration_seconds=1.0,
+            file_path=str(tmp_path / 'data' / 'recordings' / 'old.mp4'),
+            thumbnail_path=None,
+            source='camera',
+            created_at=old,
+        )
+        status, _headers, result = admin.request(
+            '/api/recordings/purge', method='POST', headers={'X-CSRF-Token': csrf},
+        )
+        assert status == 200, result
+        assert result['purged'] == 1
+        assert [row['id'] for row in result['recordings']] == [recording_id]
+
+        rows = state.database.list_audit_logs(limit=10, action='purge', resource='recordings')
+        assert len(rows) == 1
+        row = rows[0]
+        assert row['username'] == 'admin'
+        assert row['details'] == {
+            'purged': result['purged'],
+            'files_deleted': result['files_deleted'],
+            'bytes_deleted': result['bytes_deleted'],
+        }
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_recordings_timeline_returns_camera_day_segments(tmp_path, monkeypatch):
     app, database_path = _load_app(tmp_path, monkeypatch)
     server, thread, base_url = _server(app)

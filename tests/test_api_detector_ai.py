@@ -924,6 +924,46 @@ def test_update_ai_model_routes_face_updates_to_face_slot(tmp_path, monkeypatch)
         thread.join(timeout=5)
 
 
+def test_update_ai_model_rejects_non_bool_is_face_model(tmp_path, monkeypatch):
+    """The face-routing flag must be a JSON boolean; coercing truthy strings
+    or numbers silently routed the update to the wrong model slot."""
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    import app.api.settings_ai_router as ai_router
+
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        csrf = _login(client)
+        model_name = next(iter(ai_router.YOLO_MODELS))
+        monkeypatch.setattr(ai_router, '_read_installed_models', lambda: {})
+        downloads = []
+        audits = []
+        monkeypatch.setattr(
+            ai_router, '_do_download_model',
+            lambda *args, **kwargs: downloads.append((args, kwargs)),
+        )
+        monkeypatch.setattr(
+            ai_router, 'write_audit_log',
+            lambda *args, **kwargs: audits.append((args, kwargs)),
+        )
+
+        for bad_value in ('true', 1, 0, None, [], {}):
+            status, _headers, body = client.request(
+                '/api/settings/ai/update-model',
+                method='POST',
+                json_body={'model': model_name, 'imgsz': 640, 'is_face_model': bad_value},
+                headers={'X-CSRF-Token': csrf},
+            )
+            assert status == 400, (bad_value, body)
+            assert body['detail'] == 'is_face_model must be true or false.'
+        assert downloads == []
+        assert audits == []
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_export_yolo_onnx_fetches_weights_url(tmp_path, monkeypatch):
     """A catalog entry with a ``weights_url`` (weights Ultralytics can't resolve
     by name) pre-fetches the ``.pt`` into ``models/`` before the export runs."""
