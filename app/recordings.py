@@ -2192,9 +2192,11 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
 
     @staticmethod
     def redact_stream_credentials(message: str) -> str:
-        # Case-insensitive; the username may be empty and the password may
-        # contain '@' (match greedily up to the last '@' before '/' or space).
-        return re.sub(r'(?i)(rtsps?://[^/\s@]*):[^/\s]*@', r'\1:***@', message)
+        # Case-insensitive; the username may be empty. The username stops at
+        # the first ':' (a colon in the password must never be kept as part of
+        # the username), and the password may contain ':' or '@' (match
+        # greedily up to the last '@' before '/' or whitespace).
+        return re.sub(r'(?i)(rtsps?://[^:/\s@]*):[^/\s]*@', r'\1:***@', message)
 
     @staticmethod
     def _url_diff_summary(old_url: str, new_url: str) -> str:

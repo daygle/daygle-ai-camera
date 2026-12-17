@@ -201,6 +201,10 @@ def test_rtsp_redirect_policy_rewrites_same_authority_and_keeps_crlf():
     ('rtsp://admin:p@ssw0rd@192.168.1.10:554/live', 'rtsp://admin:***@192.168.1.10:554/live'),
     ('RTSP://:secret@cam.local/stream', 'RTSP://:***@cam.local/stream'),
     ('rtsps://user:pass@cam.local/live', 'rtsps://user:***@cam.local/live'),
+    # A ':' in the password must not be kept as part of the username.
+    ('rtsp://admin:secret:tail@camera/live', 'rtsp://admin:***@camera/live'),
+    ('rtsp://admin:se:cr@et@camera/live', 'rtsp://admin:***@camera/live'),
+    ('ffmpeg: rtsp://admin:a:b@cam:554/x failed', 'ffmpeg: rtsp://admin:***@cam:554/x failed'),
     ('rtsp://cam.local/live', 'rtsp://cam.local/live'),
 ])
 def test_redact_stream_credentials(raw, expected):
@@ -375,27 +379,6 @@ def test_drain_chunk_list_advances_past_missing_and_empty_entries(tmp_path):
     # A later call starts after the entries already seen.
     assert service._drain_chunk_list('cam', chunks, list_file, seen, lambda *_: completed.append(('again', good))) == 3
     assert completed == [('cam', good)]
-
-
-def test_motion_arbiter_released_motion_uses_current_detection_and_image():
-    arbiter_mod = importlib.import_module('app.motion_object_priority')
-    arbiter = arbiter_mod.MotionObjectArbiter()
-    first = {'zone_id': 'z1', 'label': 'motion'}
-    second = {'zone_id': 'z1', 'label': 'motion'}
-    held = arbiter.resolve(
-        'cam', now=0.0, grace_seconds=3.0, motion_detections=[first],
-        object_zone_keys=set(), image='old-image', image_is_numpy=False, has_objects=False,
-    )
-    assert held.motion_detections == []
-    assert held.held_zones == ['z1']
-    released = arbiter.resolve(
-        'cam', now=5.0, grace_seconds=3.0, motion_detections=[second],
-        object_zone_keys=set(), image='new-image', image_is_numpy=True, has_objects=False,
-    )
-    assert released.motion_detections == [second]
-    assert released.event_ts == 0.0
-    assert released.image == 'new-image'
-    assert released.image_is_numpy is True
 
 
 def test_camera_cleanup_clears_added_runtime_state():

@@ -67,6 +67,9 @@ def _install_fake_popen(monkeypatch, recordings_module, counter: list[int]) -> N
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+_WORKER_THREAD_PREFIXES = ("prebuffer-", "continuous-recorder-")
+
+
 def _patch_event_recording(monkeypatch, recordings_module, target_cls):
     """Monkeypatch ``_stop_worker`` and ``threading.Thread.start`` so each
     call appends a small marker to a shared ``events`` list. Tests then
@@ -77,9 +80,12 @@ def _patch_event_recording(monkeypatch, recordings_module, target_cls):
     original_start = recordings_module.threading.Thread.start
 
     def tracking_start(self) -> None:
-        # The loopback RTSP broker (app.rtsp_broker) also starts threads;
-        # only worker-thread starts matter for the join-ordering assertions.
-        if not self.name.startswith("rtsp-broker"):
+        # ``Thread.start`` is patched process-wide, so any thread started while
+        # the test runs (the loopback RTSP broker, a background thread left
+        # running by an earlier test in the same xdist worker) would otherwise
+        # be counted. Only the recording worker threads matter for the
+        # join-ordering assertions.
+        if self.name.startswith(_WORKER_THREAD_PREFIXES):
             with events_lock:
                 events.append((time.monotonic(), "thread_start"))
         original_start(self)

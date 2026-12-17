@@ -1831,34 +1831,12 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         image_is_numpy=frame_is_numpy,
         has_objects=bool(_priority_objects),
     )
-    # An active clip continues on what follows its object: a still object it
-    # already follows, or motion (see continue_active_recording). Only on cycles
-    # with no recordable object - those extend through the normal path below -
-    # and never during camera motion, when pixel change is not scene activity.
-    if not object_alert_detections and not record_only_detections and not camera_motion['active']:
-        try:
-            continue_active_recording(
-                camera_id=camera_id,
-                frame_ts=frame_capture_ts,
-                motion_detections=motion_detections or shadow_motion_detections,
-                still_detections=[d for d in _annotated_detections if d.get('motion_state') == 'still'],
-                recording_config=_state.camera_event_recording_config(settings),
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning('Recording continuation failed on %s: %s', camera_id, exc)
-    motion_detections = _arbitration.motion_detections
-    if _arbitration.event_ts is not None:
-        frame_capture_ts = _arbitration.event_ts
-        image = _arbitration.image
-        frame_is_numpy = _arbitration.image_is_numpy
     # Keep every firing motion zone in the playback track. Retaining only the
     # strongest zone made multi-zone motion clips show a box for one region while
     # silently omitting movement elsewhere in the same frame. Motion attributed
     # to an object is left out, so playback shows the car rather than a
     # "Motion" box for its headlight spill; held motion stays in (it is real
-    # movement, and a released motion event needs its boxes). Recorded after
-    # arbitration so released held motion is stamped at the event time it
-    # actually began, not at the later cycle that released it.
+    # movement, and a released motion event needs its boxes).
     _attributed_zones = set(_arbitration.attributed_zones)
     motion_history_detections = [
         {**motion, 'label': 'motion', 'motion_event': True}
@@ -1884,6 +1862,26 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         ],
         ptz=_ptz_tracking_status,
     )
+    # An active clip continues on what follows its object: a still object it
+    # already follows, or motion (see continue_active_recording). Only on cycles
+    # with no recordable object - those extend through the normal path below -
+    # and never during camera motion, when pixel change is not scene activity.
+    if not object_alert_detections and not record_only_detections and not camera_motion['active']:
+        try:
+            continue_active_recording(
+                camera_id=camera_id,
+                frame_ts=frame_capture_ts,
+                motion_detections=motion_detections or shadow_motion_detections,
+                still_detections=[d for d in _annotated_detections if d.get('motion_state') == 'still'],
+                recording_config=_state.camera_event_recording_config(settings),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('Recording continuation failed on %s: %s', camera_id, exc)
+    motion_detections = _arbitration.motion_detections
+    if _arbitration.event_ts is not None:
+        frame_capture_ts = _arbitration.event_ts
+        image = _arbitration.image
+        frame_is_numpy = _arbitration.image_is_numpy
     if _arbitration.held_zones and not motion_detections:
         _motion_hold_reason = (
             f'Motion held up to {_motion_grace:.0f}s so an object in the same zone takes priority.'
