@@ -94,7 +94,7 @@ You configure it on the **Zones** page: each area has a **Motion** row with a si
 | Normal | 2% |
 | Relaxed | 4% |
 
-**Custom** (or the cog button) lets you type any percentage. Under the cog you also set **Must last: 1 / 2 / 3 checks**: how many motion checks in a row must see the area above its trigger before it counts. Two is the default. One reacts on the first check. Three ignores brief flickers such as headlights or a bug on the lens, at the cost of reacting a moment later. When the trigger has been passed for long enough, the alert fires without needing YOLO to identify anything, after a short hold that lets an object in the same zone take priority (see below). Recording, email/push and time windows are set on the Alerts page. Motion raises one event while it continues, and none while an object or face already on record is in view (that motion is the subject moving).
+**Custom** (or the cog button) lets you type any percentage. Under the cog you also set **Must last: 1 / 2 / 3 checks**: how many motion checks in a row must see the area above its trigger before it counts. Two is the default. One reacts on the first check. Three ignores brief flickers such as headlights or a bug on the lens, at the cost of reacting a moment later. When the trigger has been passed for long enough, the alert fires without needing YOLO to identify anything, after a short hold that lets an object in the same zone take priority (see below). Recording, email/push and time windows are set on the Alerts page. Continued motion in a zone is treated as one event. Motion in a different zone can raise its own event.
 
 **The live meter.** Under the Motion row, and for each motion area in the Live page's *AI Detection Status* card, a meter shows how much of the area is moving right now, in the same units as the trigger. For example, *Driveway: 0.4% Moving · Triggers at 2%*. The trigger tick sits in the middle of the bar, so a bar past the tick will fire. Each area reads **Quiet** (nothing moving), **Moving** (movement below the trigger, or above it but still waiting for its next check) or **Triggered** (passed the trigger for long enough to record or alert). The meter also shows *Highest in the Last 10 Minutes*. To pick a trigger, watch that peak while the scene is quiet and set the trigger just above it.
 
@@ -104,11 +104,13 @@ A motion rule without a stored trigger runs at **Normal (2%)**.
 
 Use this when you want to be notified any time *anything* moves in an area, regardless of what it is.
 
-**Objects take priority over motion.** Motion is the fallback signal: when an object explains it, you get the object's event, not a separate *Motion* one. Three rules enforce that:
+**Objects take priority over motion.** A detected object must qualify to alert or record before it can explain motion. A stationary object can still qualify under its own rule while unrelated motion remains eligible. Three rules apply:
 
 - **Same cycle:** a motion box that a detected object's box covers is dropped, so the event shows the object rather than a second *Motion* subject.
 - **Motion before an object** (headlights sweeping the zone before the car is recognisable): motion with no object in its zone is held for the **Object Priority Window** (Settings, default 3s). If an object appears in that zone meanwhile, the motion is absorbed into the object's event and never alerts on its own. If none does, the motion event fires when the window ends, stamped with the moment the motion began and showing that frame, so its recording's pre-roll starts where the motion did.
-- **Motion after or beside an object** (tail-light glow, beam spill on the road ahead of the car): motion in a zone where an object was seen within the window counts as that object's.
+- **Motion after or beside an object** (tail-light glow, beam spill on the road ahead of the car): motion in a zone where a qualifying object that was not marked still was seen within the window counts as that object's.
+
+When the camera moves, pending motion from the previous view is discarded.
 
 The cost is that a genuine motion-only alert arrives up to the window's length later. Set the window to 0 to restore immediate motion alerts. If an object at night is often recognised later than the window (a car only identified once it is close), raise it.
 

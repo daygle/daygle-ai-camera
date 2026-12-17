@@ -17,8 +17,17 @@ from tests.support import _load_app, _m
 
 ZONE = {'id': 'drive', 'name': 'Drive', 'x': 0, 'y': 0, 'width': 1, 'height': 1,
         'monitor_motion': True, 'monitor_objects': True}
+MOTION_RULE = {'label': 'motion', 'record_on_detect': True, 'alert_schedules': [{'push_enabled': True}]}
+CAR_RULE = {'label': 'car', 'record_on_detect': True}
+DRIVEWAY = {**ZONE, 'object_rules': [MOTION_RULE, CAR_RULE]}
+GARDEN = {**ZONE, 'id': 'garden', 'name': 'Garden', 'x': 0.6, 'width': 0.4,
+          'monitor_objects': False, 'object_rules': [MOTION_RULE]}
 MOTION = {'confidence': 0.9, 'zone_id': 'drive', 'zone_name': 'Drive',
           'box': {'x': 0.1, 'y': 0.1, 'width': 0.5, 'height': 0.3}}
+
+GARDEN_MOTION = {**MOTION, 'zone_id': 'garden', 'zone_name': 'Garden',
+                 'box': {'x': 0.7, 'y': 0.2, 'width': 0.2, 'height': 0.2}}
+SPILL = {**MOTION, 'box': {'x': 0.6, 'y': 0.5, 'width': 0.3, 'height': 0.2}}
 
 
 def _resolve(arbiter, now, motion=(), object_zones=(), image='frame', has_objects=None, grace=3.0):
@@ -105,11 +114,11 @@ def test_object_zone_keys_matches_objects_to_motion_zones():
 # Live pipeline
 # ---------------------------------------------------------------------------
 
-def _pipeline(tmp_path, monkeypatch, *, detector_available=True):
+def _pipeline(tmp_path, monkeypatch, *, detector_available=True, zones=None):
     _load_app(tmp_path, monkeypatch)
     mods = _m()
     state = mods.state
-    plan = {'motion': [], 'objects': []}
+    plan = {'motion': [], 'objects': [], 'car_state': 'moving'}
 
     class FakeDetector:
         backend = 'onnx'
@@ -120,6 +129,10 @@ def _pipeline(tmp_path, monkeypatch, *, detector_available=True):
             return [dict(obj) for obj in plan['objects']]
 
     monkeypatch.setattr(state, 'detector', FakeDetector())
+    monkeypatch.setattr(mods.live_monitor, 'annotate_motion_states', lambda detections, *_args, **_kwargs: [
+        {**det, 'motion_state': plan['car_state']} for det in detections
+    ])
+    monkeypatch.setattr(mods.live_monitor, 'submit_alert_notification_with_verification', lambda *_a, **_k: None)
     monkeypatch.setattr(mods.live_monitor, 'zone_motion_detections', lambda *_a, **_k: [dict(m) for m in plan['motion']])
     monkeypatch.setattr(mods.live_monitor, 'confirm_motion_detections', lambda _cam, detections, **_kw: detections)
     state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, _m().utils.utc_now())
@@ -127,7 +140,7 @@ def _pipeline(tmp_path, monkeypatch, *, detector_available=True):
     # The shared test config pins the hold off for plumbing tests; this is the
     # behaviour under test, at the shipped default.
     state.database.set_setting('live', {'motion_object_grace_seconds': 3.0}, _m().utils.utc_now())
-    settings = {'id': 'cam-night', 'name': 'Front Yard', 'detection': {'zones': [ZONE]},
+    settings = {'id': 'cam-night', 'name': 'Front Yard', 'detection': {'zones': zones if zones is not None else [DRIVEWAY]},
                 'recording': {'continuous': False}}
     base = time.time() - 30
     # The debounce windows read wall-clock time; keep it in step with the
@@ -135,9 +148,13 @@ def _pipeline(tmp_path, monkeypatch, *, detector_available=True):
     clock = {'now': base}
     monkeypatch.setattr(mods.event_debounce, 'time', SimpleNamespace(time=lambda: clock['now']))
 
-    def cycle(offset, *, motion=False, car=False):
+    def cycle(offset, *, motion=False, car=False, car_state='moving'):
         clock['now'] = base + offset
-        plan['motion'] = [motion if isinstance(motion, dict) else MOTION] if motion else []
+        plan['car_state'] = car_state
+        if isinstance(motion, list):
+            plan['motion'] = motion
+        else:
+            plan['motion'] = [motion if isinstance(motion, dict) else MOTION] if motion else []
         plan['objects'] = [{'label': 'car', 'confidence': 0.8,
                             'box': {'x': 200, 'y': 120, 'width': 300, 'height': 160}}] if car else []
         return mods.live_monitor.process_live_stream_alerts(
@@ -211,14 +228,73 @@ def test_motion_beside_a_lingering_car_makes_no_motion_event(tmp_path, monkeypat
     state, cycle, labels, _base = _pipeline(tmp_path, monkeypatch)
     # Beam spill on the road ahead of the car: same zone, outside the car's
     # box, so the same-cycle overlap filter does not explain it.
-    spill = {**MOTION, 'box': {'x': 0.6, 'y': 0.5, 'width': 0.3, 'height': 0.2}}
     event_id = cycle(0.0, car=True)
     assert labels(event_id) == ['car']
     for second in range(1, 9):
-        cycle(float(second), motion=spill, car=True)
-    cycle(9.0, motion=spill)      # tail-light glow as it leaves
+        cycle(float(second), motion=SPILL, car=True)
+    cycle(9.0, motion=SPILL)      # tail-light glow as it leaves
     cycle(13.0)
     assert [event['id'] for event in state.database.search_events(limit=10)] == [event_id]
+
+
+def test_a_parked_car_does_not_suppress_unrelated_motion_in_its_zone(tmp_path, monkeypatch):
+    state, cycle, labels, _ = _pipeline(tmp_path, monkeypatch)
+    assert labels(cycle(0.0, car=True, car_state='still')) == ['car']
+    assert cycle(1.0, car=True, car_state='still', motion=SPILL) is None
+    event_id = cycle(4.1, car=True, car_state='still')
+    assert labels(event_id) == ['car', 'motion']
+    assert [alert['label'] for alert in state.database.alerts()] == ['motion']
+
+
+def test_a_motion_only_zone_does_not_let_an_unmatched_car_claim_motion(tmp_path, monkeypatch):
+    zone = {**ZONE, 'monitor_objects': False, 'object_rules': [MOTION_RULE]}
+    state, cycle, labels, _ = _pipeline(tmp_path, monkeypatch, zones=[zone])
+    assert cycle(0.0, motion=True, car=True) is None
+    assert labels(cycle(3.1, motion=True, car=True)) == ['motion']
+    assert [alert['label'] for alert in state.database.alerts()] == ['motion']
+
+
+def test_an_object_in_one_zone_does_not_hide_motion_in_another(tmp_path, monkeypatch):
+    driveway = {**DRIVEWAY, 'width': 0.5}
+    state, cycle, labels, _ = _pipeline(tmp_path, monkeypatch, zones=[driveway, GARDEN])
+    assert labels(cycle(0.0, car=True)) == ['car']
+    assert cycle(1.0, car=True, motion=GARDEN_MOTION) is None
+    event_id = cycle(4.1, car=True)
+    assert labels(event_id) == ['car', 'motion']
+    assert [(alert['event_id'], alert['rule_name']) for alert in state.database.alerts()] == [
+        (event_id, 'Front Yard / Garden / motion'),
+    ]
+
+
+def test_motion_presence_and_alerts_are_independent_per_zone(tmp_path, monkeypatch):
+    driveway = {**DRIVEWAY, 'width': 0.5}
+    state, cycle, labels, _ = _pipeline(tmp_path, monkeypatch, zones=[driveway, GARDEN])
+    state.database.set_setting('live', {'motion_object_grace_seconds': 0}, _m().utils.utc_now())
+    first = cycle(0.0, motion=True)
+    assert labels(first) == ['motion']
+
+    second = cycle(1.0, motion=[MOTION, GARDEN_MOTION])
+    assert labels(second) == ['motion', 'motion']
+    assert cycle(2.0, motion=[MOTION, GARDEN_MOTION]) is None
+    assert [(alert['event_id'], alert['rule_name']) for alert in reversed(state.database.alerts())] == [
+        (first, 'Front Yard / Drive / motion'), (second, 'Front Yard / Garden / motion'),
+    ]
+
+
+def test_held_motion_is_discarded_by_a_camera_move(tmp_path, monkeypatch):
+    state, cycle, labels, _ = _pipeline(tmp_path, monkeypatch)
+    camera_moving = False
+    monkeypatch.setattr(_m().live_monitor, 'update_camera_motion', lambda *_a, **_k: {'active': camera_moving})
+    assert cycle(0.0, motion=True) is None
+    assert state.motion_object_arbiter.has_held('cam-night')
+
+    camera_moving = True
+    assert cycle(3.2, motion=True) is None
+    assert not state.motion_object_arbiter.has_held('cam-night')
+    camera_moving = False
+    assert cycle(4.0) is None
+    assert cycle(4.5, motion=True) is None
+    assert labels(cycle(7.6)) == ['motion']
 
 
 def _shadow_motion_only(mods, monkeypatch):

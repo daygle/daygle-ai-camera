@@ -322,16 +322,13 @@ Blank means no limit, and rules without limits behave exactly as before. Motion
 and face rules have no size limits. The limits are checked wherever a rule's
 confidence window is: the zone matcher, the alert engine and the record check.
 
-## Person boxes on animals
+## Overlapping person and animal boxes
 
-A small, low-contrast animal can come back from the detector twice in one
-frame, for example as `cat` at 85% and `person` at 68% on the same spot. A
-person box that overlaps a more confident animal box (bird, cat, dog, horse,
-sheep, cow, elephant, bear, zebra, giraffe) by at least 50% intersection
-over union is dropped as the same object, before confirmation and alert
-rules. The animal counts even when no zone watches it. The detection log
-lists the dropped box as "Same object as cat (85%)". A person holding or
-walking an animal is kept: the animal's box is a small part of theirs.
+Daygle evaluates a person and an animal against their own detection rules
+even when their boxes overlap. This keeps a person visible when they carry a
+large pet or pass closely behind an animal. If ONNX labels one animal as both
+an animal and a person, both detections can reach their rules. AI alert
+verification can check the Person detection when enabled.
 
 ## Low-light enhancement and second look
 

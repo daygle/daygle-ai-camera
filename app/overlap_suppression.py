@@ -1,24 +1,11 @@
-"""Drop a person box the detector drew on an animal it also boxed.
-
-A small, low-contrast animal (a grey cat on an IR-lit driveway) can come back
-from the detector twice in one frame: as ``cat`` at 85% and as ``person`` at
-68%, two boxes on the same spot. The person box then raises a person alert
-for a cat. When a person box overlaps an animal box of higher confidence by
-at least ``PERSON_ANIMAL_IOU`` (intersection over union), it is the same
-object and the person box is dropped.
-
-IoU rather than containment keeps a person holding or walking an animal: the
-animal's box is a small part of the person's, so their IoU is low.
-"""
+"""Drop small animal boxes drawn on a person’s head."""
 from __future__ import annotations
 
 from typing import Any
 
 from app.label_groups import DEFAULT_LABEL_GROUPS
-from app.object_tracking import _iou
 from app.zone_schema import canonical_label
 
-PERSON_ANIMAL_IOU = 0.5
 # The built-in animal labels, not the editable ``animal`` group: renaming or
 # reshaping that group on the Objects page must not change what counts as an
 # animal here.
@@ -38,48 +25,9 @@ def _box(detection: dict[str, Any]) -> dict[str, Any]:
     return box if isinstance(box, dict) else detection
 
 
-def covering_animal(person: dict[str, Any], evidence: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The strongest animal box that is the same object as ``person``, if any."""
-    if canonical_label(person.get('label')) != 'person':
-        return None
-    confidence = _confidence(person)
-    best = None
-    for other in evidence:
-        if canonical_label(other.get('label')) not in ANIMAL_LABELS or _confidence(other) <= confidence:
-            continue
-        try:
-            overlap = _iou(_box(person), _box(other))
-        except (TypeError, ValueError):
-            continue
-        if overlap >= PERSON_ANIMAL_IOU and (best is None or _confidence(other) > _confidence(best)):
-            best = other
-    return best
-
-
-def drop_people_boxed_as_animals(
-    detections: list[dict[str, Any]], evidence: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """``detections`` without the person boxes an animal in ``evidence`` explains.
-
-    ``evidence`` is every box the detector found this cycle, so an animal the
-    camera does not watch still explains a person box drawn on it.
-    """
-    return [detection for detection in detections if covering_animal(detection, evidence) is None]
-
-
-def overlap_reason(person: dict[str, Any], evidence: list[dict[str, Any]]) -> str:
-    animal = covering_animal(person, evidence)
-    if animal is None:
-        return 'Same object as an animal box'
-    return f"Same object as {canonical_label(animal.get('label'))} ({_confidence(animal):.0%})"
-
-
-# The reverse: an animal box drawn on a person's head. Seen from above (a
-# camera over a doorway), a head of hair reads as a cat or dog - the reported
-# frame boxed a woman's head "Cat 76%" inside her own person box. Such a box
-# sits almost wholly inside a confident person box, is a small share of it,
-# and its top is at the top of the person: the head. A cat carried in the
-# arms sits mid-body and keeps its box, as does any animal beside a person.
+# An overhead camera can mistake a person's hair for a cat or dog. The
+# animal box must sit mostly inside a confident person box, cover a small
+# share of it, and be near the top. An animal at chest level keeps its box.
 HEAD_CONTAINMENT = 0.8      # animal box area inside the person box
 HEAD_AREA_RATIO = 0.35      # animal area / person area, at most
 HEAD_TOP_SHARE = 0.15       # animal top within this share of the person's height from its top

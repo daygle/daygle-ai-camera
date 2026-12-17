@@ -197,7 +197,7 @@ class AlertEngine:
     def _append_motion_alerts(self, alerts: list[dict[str, Any]], detection: dict[str, Any], rules: list[dict[str, Any]] | None = None) -> None:
         # Same None-guard rationale as ``process``.
         confidence = float(detection.get('confidence') or 0)
-        detection_zone_id = str(detection.get('zone_id') or '').strip()
+        detection_zone_id = str(detection.get('zone_id') or detection.get('zone_name') or '').strip()
         for rule in (rules if rules is not None else self.rules):
             if not rule.get('enabled', True) or not self._is_motion_rule(rule):
                 continue
@@ -221,6 +221,7 @@ class AlertEngine:
             alerts.append({
                 'rule_name': rule_name,
                 'label': 'motion',
+                'zone_id': detection_zone_id,
                 'confidence': confidence,
                 'message': f'Alert triggered: motion detected ({confidence:.2%})',
             })

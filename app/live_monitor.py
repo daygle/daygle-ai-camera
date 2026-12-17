@@ -132,8 +132,8 @@ from app.event_debounce import (
     clear_live_camera_backoff,
     schedule_live_camera_backoff,
 )
-from app.event_presence import absence_seconds, bind_presence_recording, drop_covered_motion, observe_presence, presence_keys
-from app.overlap_suppression import drop_animals_on_heads, drop_people_boxed_as_animals, head_reason, overlap_reason
+from app.event_presence import absence_seconds, bind_presence_recording, motion_presence_key, observe_presence, presence_keys
+from app.overlap_suppression import drop_animals_on_heads, head_reason
 from app.recording_extension import (
     _make_continuous_chunk_callback,
     active_recording_id,
@@ -157,6 +157,7 @@ from app.motion_follow import (
     note_fired as note_motion_fired,
 )
 from app.motion_levels import QUIET_FRACTION as MOTION_QUIET_FRACTION
+from app.zone_schema import zone_motion_trigger_fraction
 from app.zone_detection import (
     ai_check_rule_label,
     detection_matches_zone,
@@ -1141,12 +1142,12 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # object-detection path remain immediate; only motion-zone actions wait for
     # confirmation, filtering one-frame stream/exposure artifacts.
     _confirm_cycles = motion_zone_confirm_cycles(settings)
-    motion_detections = confirm_motion_detections(camera_id, motion_detections, required_by_zone=_confirm_cycles)
-    # A moving camera invalidates both global motion-zone detections and the
-    # object movement verdict. Keep the raw pixel telemetry above, but do not
-    # allow camera motion to create a motion-only event or recording.
+    # A camera move changes what a zone covers. Drop pre-pan holds and reset
+    # motion confirmation so the next view starts with its own observations.
     if camera_motion['active']:
         motion_detections = []
+        _state.motion_object_arbiter.clear_camera(camera_id)
+    motion_detections = confirm_motion_detections(camera_id, motion_detections, required_by_zone=_confirm_cycles)
     # Keep a fired zone's box on its subject while it still moves under the
     # trigger (a truck panel the mask half sees), for the playback track only
     # (see app.motion_follow). Never an event, alert or recording.
@@ -1559,12 +1560,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # Unwatched labels are filtered out of the log below, so a drop here that
     # reaches the log is a watched object outside the zones watching it.
     _note_dropped(detections, object_detections, lambda det: f"Outside the zones watching {det.get('label')}")
-    # A person box drawn on an animal the detector also boxed is that animal:
-    # drop it before it can be confirmed or alert. Every box this cycle is the
-    # evidence, so an animal no zone watches still explains it.
-    _before_overlap = object_detections
-    object_detections = drop_people_boxed_as_animals(object_detections, _before_motion_mode)
-    _note_dropped(_before_overlap, object_detections, lambda det: overlap_reason(det, _before_motion_mode))
     _telemetry_candidates['after_camera_filter'] = len(object_detections)
     _telemetry_rejected[REJECT_CAMERA_SCOPE] = max(
         0, _camera_scope_input - len(object_detections),
@@ -1760,7 +1755,12 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # zone monitors OBJECTS: without it face detections skip zone matching and
     # the AlertEngine would fire zone-face rules for faces anywhere in frame.
     has_face_zone_rules = _camera_has_face_zone_rules(settings)
-    _zone_match_needed = has_object_zone_rules or has_face_zone_rules
+    _motion_zones = [
+        zone for zone in (settings.get('detection') or {}).get('zones', [])
+        if zone.get('enabled', True) and zone.get('monitor_motion', True)
+        and zone_motion_trigger_fraction(zone) is not None
+    ]
+    _zone_match_needed = has_object_zone_rules or has_face_zone_rules or bool(_motion_zones)
     # Detections remain visible while the camera moves. PTZ invalidates the
     # moving/still classification, so permit only labels configured for Any;
     # Moving Only and Still Only remain visible but cannot alert or record until
@@ -1805,16 +1805,15 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # the object's, and motion-only is held that long for an object to appear.
     # Released motion is stamped and pictured at the moment it began.
     _motion_hold_reason = None
-    _priority_objects = list(object_alert_detections) + record_only_detections
-    # Only objects that survived confirmation and can alert or record may
-    # suppress motion. A rejected object must not hide a valid motion event.
+    # Priority requires a matching object rule. A stationary subject can
+    # alert or record under its own rule without consuming other motion.
+    _priority_objects = [
+        item for item in list(object_alert_detections) + record_only_detections
+        if item.get('motion_state') != 'still'
+    ] if _zone_match_needed and not camera_motion['active'] else []
     motion_detections = filter_motion_detections_by_objects(motion_detections, _priority_objects)
     shadow_motion_detections = filter_motion_detections_by_objects(shadow_motion_detections, _priority_objects)
     follow_motion_detections = filter_motion_detections_by_objects(follow_motion_detections, _priority_objects)
-    _motion_zones = [
-        zone for zone in (settings.get('detection') or {}).get('zones', [])
-        if zone.get('enabled', True) and zone.get('monitor_motion', True)
-    ]
     try:
         _motion_grace = min(MOTION_OBJECT_MAX_GRACE_SECONDS, max(0.0, float(
             live_settings.get('motion_object_grace_seconds', MOTION_OBJECT_DEFAULT_GRACE_SECONDS)
@@ -1965,7 +1964,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     triggered_rule_names = {str(alert.get('rule_name') or '') for alert in triggered}
     triggered_labels = {str(alert.get('label') or '').lower() for alert in triggered}
     _confident_object_detections: list[dict[str, Any]] = []
-    if has_object_zone_rules:
+    if has_object_zone_rules or _motion_zones:
         for _det in alertable_object_detections:
             _zone_name = zone_name_for_detection(settings, _det)
             if _zone_name or zone_record_on_detect(_det, settings):
@@ -1973,8 +1972,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     else:
         # No object-monitoring zones with enabled rules: stamp the first
         # enabled zone whose geometry contains the detection so the playback
-        # cards / recordings list still show a zone name for cameras that
-        # monitor motion only (or have zones but no object rules yet).
+        # cards / recordings list still show a zone name for cameras with
+        # zones but no configured rules yet.
         _enabled_zones = [
             zone for zone in (settings.get('detection') or {}).get('zones', [])
             if zone.get('enabled', True)
@@ -2001,9 +2000,9 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         _motion_record = zone_motion_record_on_detect(settings, _motion_zone_key)
         # alert_triggered tracks ONLY the motion rule's own Record flag: an
         # enabled Email/Push alert on the motion rule must not silently force a
-        # recording when Record is off. The alert itself still fires via
-        # ``triggered_labels`` (visible as ``alert_matched``) and delivery.
-        recording_detections.append({**_mot, 'label': 'motion', 'motion_event': True, 'alert_matched': 'motion' in triggered_labels, 'alert_triggered': _motion_record})
+        # recording when Record is off. The zone's alert is marked separately
+        # after the presence check.
+        recording_detections.append({**_mot, 'label': 'motion', 'motion_event': True, 'alert_matched': False, 'alert_triggered': _motion_record})
     for _dwell in dwell_detections:
         # A dwell alert always records when the camera can: the whole point is
         # to capture the subject (a package, a pet) that has been left in view.
@@ -2036,13 +2035,12 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             _presence_counts[_key] = _presence_counts.get(_key, 0) + 1
             if isinstance(_det.get('box'), dict):
                 _presence_boxes.setdefault(_key, []).append(_det['box'])
-    if motion_detections:
-        _presence_counts['motion'] = 1
+    for motion in motion_detections:
+        _presence_counts[motion_presence_key(motion)] = 1
     _presence_new = observe_presence(
         camera_id, _presence_counts, absence=_presence_absence,
         recording_id=active_recording_id(camera_id), boxes=_presence_boxes,
     )
-    _presence_new = drop_covered_motion(camera_id, _presence_new)
     # Zone-rule alerts only for the objects that are new this cycle: a person
     # walking into the cat's footage alerts for the person, not the cat again.
     # A dwell's own zone-rule alert stays: it carries the dwell's email/push.
@@ -2055,13 +2053,20 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     _zone_alerts: dict[tuple[str, str], dict[str, Any]] = {}
     for _zone_alert in triggered[:_zone_alert_count]:
         _zone_label = str(_zone_alert.get('label') or '').strip().lower()
-        if _zone_label not in _alertable_labels and _presence_key_of.get(_zone_label) not in _alertable_labels:
+        if _zone_label == 'motion':
+            if motion_presence_key(_zone_alert) not in _presence_new:
+                continue
+        elif _zone_label not in _alertable_labels and _presence_key_of.get(_zone_label) not in _alertable_labels:
             continue
         _zone_key = (str(_zone_alert.get('rule_name') or ''), _zone_label)
         _kept_alert = _zone_alerts.get(_zone_key)
         if _kept_alert is None or float(_zone_alert.get('confidence') or 0) > float(_kept_alert.get('confidence') or 0):
             _zone_alerts[_zone_key] = _zone_alert
     triggered = list(_zone_alerts.values()) + triggered[_zone_alert_count:]
+    _alerted_motion = {motion_presence_key(alert) for alert in triggered if alert.get('label') == 'motion'}
+    for detection in recording_detections:
+        if detection.get('motion_event'):
+            detection['alert_matched'] = motion_presence_key(detection) in _alerted_motion
     # Dwell and face alerts are already new by construction (a dwell fires once
     # per still streak; faces went through the presence gate above), and face
     # recognition usually lands a cycle or two AFTER the event for the person
