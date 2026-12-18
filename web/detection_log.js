@@ -39,8 +39,8 @@ function detectionLogRows(track) {
   const rows = [];
   let gap = null;
   for (const sample of Array.isArray(track) ? track : []) {
-    // Display-only boxes are already listed under dropped, with their reason.
-    const kept = Array.isArray(sample?.detections) ? sample.detections.filter((d) => !d?.display_only) : [];
+    // Continued tracks get their own status. Other display-only boxes appear under dropped.
+    const kept = Array.isArray(sample?.detections) ? sample.detections.filter((d) => !d?.display_only || d?.track_continued) : [];
     const dropped = Array.isArray(sample?.dropped) ? sample.dropped : [];
     const ptz = sample?.ptz && typeof sample.ptz === 'object' ? sample.ptz : null;
     const t = Number(sample?.t) || 0;
@@ -197,7 +197,7 @@ function _ptzEntryHtml(ptz) {
 function _logEntryHtml(detection, droppedEntry) {
   const name = _logDetectionName(detection);
   const detail = droppedEntry ? describeDroppedDetection(detection) : describeKeptDetection(detection);
-  const status = droppedEntry ? 'Dropped' : 'Kept';
+  const status = droppedEntry ? 'Dropped' : detection?.track_continued ? 'Continued track' : 'Kept';
   return `<li class="detection-log-entry ${droppedEntry ? 'is-dropped' : 'is-kept'}">`
     + `<span class="detection-log-status">${status}</span>`
     + `<strong>${_logEscape(name)}</strong>`

@@ -165,6 +165,7 @@ from app.motion_follow import (
     note_fired as note_motion_fired,
 )
 from app.motion_levels import QUIET_FRACTION as MOTION_QUIET_FRACTION
+from app.track_continuation import continued_object_detections
 from app.zone_schema import zone_motion_trigger_fraction
 from app.zone_detection import (
     ai_check_rule_label,
@@ -1839,6 +1840,13 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             alertable_object_detections, list(object_alert_detections) + record_only_detections,
             lambda det: rule_rejection_reason(settings, det),
         )
+    _continued = continued_object_detections(
+        camera_id, settings, _before_confirmation, object_alert_detections + record_only_detections,
+        sample_ts=frame_capture_ts,
+    ) if _zone_match_needed and not camera_motion['active'] else []
+    _continued_by_id = {det['_diag_id']: det for det in _continued}
+    for diag_id in _continued_by_id:
+        _dropped.pop(diag_id, None)
     # Object priority over motion across cycles (see app.motion_object_priority):
     # motion in a zone an alertable object occupied within the grace window is
     # the object's, and motion-only is held that long for an object to appear.
@@ -1891,7 +1899,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     record_live_detection_history(
         camera_id,
         list(object_alert_detections) + record_only_detections + motion_history_detections + dwell_detections
-        + [{**det, 'display_only': True} for det in _still_in_view],
+        + [{**det, 'display_only': True} for det in _still_in_view] + _continued,
         sample_ts=frame_capture_ts,
         live_config=live_settings,
         dropped=[
@@ -1948,8 +1956,9 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             if det.get('reason') in (_confirm_reason, _camera_moving_reason)
             or det.get('_diag_id') in _still_ids
         ), None)
-        reason = _motion_hold_reason or _held_reason or _no_object_match_reason(detections, raw_labels, _monitored_zones)
-        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=list(detections) + _still_in_view, frame_timestamp=frame_capture_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+        _continued_reason = 'Displaying a recent confirmed track below its rule minimum.' if _continued else None
+        reason = _motion_hold_reason or _held_reason or _continued_reason or _no_object_match_reason(detections, raw_labels, _monitored_zones)
+        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=[_continued_by_id.get(det.get('_diag_id'), det) for det in detections] + _still_in_view, frame_timestamp=frame_capture_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
         _telemetry_finish(_telemetry_mode)
         return None
     _alerts_started = time.perf_counter()
@@ -2135,7 +2144,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
                 if extended_recording_id is not None
                 else 'Ongoing detection; nothing new in view.'
             )
-            update_live_detection_status(camera_id, state='checked', reason=_suppressed_reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view, recording_id=extended_recording_id, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+            update_live_detection_status(camera_id, state='checked', reason=_suppressed_reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, recording_id=extended_recording_id, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
             _telemetry_finish(_telemetry_mode)
             return None
     event_time = frame_capture_time
@@ -2231,6 +2240,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         and _rule_notify_active_now(rule.get('schedule') or rule)
     ]
     email_recipients = sorted(resolve_email_recipients([recipient for rule in email_rules for recipient in rule.get('email_recipients', [])])) if email_rules else []
-    update_live_detection_status(camera_id, state='alerted' if triggered else 'checked', reason='Alert matched.' if triggered else 'Event recorded without an alert: no alert rule notifies for what is new in view.', object_reason=object_reason, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view, triggered_alerts=triggered, event_id=event_id, recording_id=recording_id, recording_state='linked' if recording_id is not None else 'skipped', recording_reason='Recording linked.' if recording_id is not None else recording_skip_reason(recording_detections, _state.camera_event_recording_config(settings)), email_enabled_rules=len(email_rules), email_recipients=email_recipients, email_attempted=bool(triggered and email_recipients and effective_email_alert_settings().get('enabled')), motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+    update_live_detection_status(camera_id, state='alerted' if triggered else 'checked', reason='Alert matched.' if triggered else 'Event recorded without an alert: no alert rule notifies for what is new in view.', object_reason=object_reason, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, triggered_alerts=triggered, event_id=event_id, recording_id=recording_id, recording_state='linked' if recording_id is not None else 'skipped', recording_reason='Recording linked.' if recording_id is not None else recording_skip_reason(recording_detections, _state.camera_event_recording_config(settings)), email_enabled_rules=len(email_rules), email_recipients=email_recipients, email_attempted=bool(triggered and email_recipients and effective_email_alert_settings().get('enabled')), motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
     _telemetry_finish(_telemetry_mode, event_created=event_id is not None)
     return event_id

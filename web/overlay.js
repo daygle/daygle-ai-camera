@@ -90,6 +90,7 @@ function filterObjectPriorityDetections(detections, minMotionOverlap = 0.15) {
     .filter((detection) => {
       const label = String(detection?.label || '').trim().toLowerCase();
       return detection?.box
+        && !detection.track_continued
         && !OVERLAY_GENERIC_LABELS.has(label)
         && detection?.motion_event !== true;
     })

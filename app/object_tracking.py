@@ -516,6 +516,7 @@ def _revive(state: dict[str, Any], label: str, box: tuple[float, float, float, f
         return None
     track = retired.pop(best[1])
     track.pop("retired_ts", None)
+    track.pop("qualification", None)
     track["misses"] = 0
     track["anchor_breaks"] = 0
     track.pop("departure", None)
@@ -653,6 +654,7 @@ def update_object_tracks(
             box = detection.get("box")
             label = _label_key(detection)
             best_track = assignments.get(detection_index)
+            detection.pop("_track_qualification", None)
             if best_track is not None:
                 matched_track_ids.add(best_track["id"])
                 # Extend the bounded center history with THIS cycle's center;
@@ -697,6 +699,8 @@ def update_object_tracks(
                 detection["track_id"] = best_track["id"]
                 detection["track_age"] = best_track["hits"]
                 detection["track_new"] = False
+                if "qualification" in best_track:
+                    detection["_track_qualification"] = best_track["qualification"]
                 detection["track_displacement"] = _anchored_displacement(
                     best_track,
                     cycle_boxes[detection_index],
@@ -771,11 +775,22 @@ def rebase_object_tracks(camera_id: str) -> None:
         for track in state.get("tracks") or []:
             track["centers"] = []
             track["boxes"] = []
-            for key in ("velocity", "anchor", "departure"):
+            for key in ("velocity", "anchor", "departure", "qualification"):
                 track.pop(key, None)
             track["anchor_breaks"] = 0
             track["still_streak"] = 0
         state["retired"] = []
+
+
+def remember_track_qualifications(camera_id: str, qualifications: dict[int, Any]) -> None:
+    """Attach successful object-rule sightings to their live tracks."""
+    if not qualifications:
+        return
+    with _state._object_tracks_lock:
+        state = _state._object_tracks.get(camera_id) or {}
+        for track in state.get("tracks", ()):
+            if track["id"] in qualifications:
+                track["qualification"] = qualifications[track["id"]]
 
 
 def live_track_ids(camera_id: str, label: str) -> set[Any]:

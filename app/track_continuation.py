@@ -1,0 +1,83 @@
+"""Display weak sightings that still match a recently qualified object track."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from app.detection_status import GENERIC_TRIGGER_LABELS
+from app.object_tracking import remember_track_qualifications
+from app.zone_detection import zone_object_rule_matches
+from app.zone_schema import canonical_label
+
+CONTINUATION_SECONDS = 3.0
+RuleKey = tuple[str, str, str, float, float]
+
+
+@dataclass(frozen=True)
+class _Qualification:
+    timestamp: float
+    label: str
+    confidence: float
+    rules: frozenset[RuleKey]
+
+
+def _matches(settings: dict[str, Any], detection: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    return (zone_object_rule_matches(settings, detection, action='alert')
+            + zone_object_rule_matches(settings, detection, action='record'))
+
+
+def _rule_key(zone: dict[str, Any], rule: dict[str, Any]) -> RuleKey:
+    return (
+        str(zone.get('id') or zone.get('name') or ''), str(rule.get('id') or ''),
+        canonical_label(rule.get('label')), float(rule.get('min_confidence', 0.5)),
+        float(rule.get('max_confidence', 1.0)),
+    )
+
+
+def continued_object_detections(
+    camera_id: str,
+    settings: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    qualified: list[dict[str, Any]],
+    *,
+    sample_ts: float,
+) -> list[dict[str, Any]]:
+    """A short confidence grace period for the display of an existing track.
+
+    Start and refresh the period only when temporal confirmation and a regular
+    zone rule both passed. Weak boxes still pass camera scope and movement
+    mode, and can reuse recent confirmation for display. Recheck the
+    originally qualified rule at the current position with the last qualified
+    score to isolate the minimum confidence from the other rule conditions.
+    """
+    qualified_ids = {detection.get('track_id') for detection in qualified}
+    remembered = {}
+    continued = []
+    for detection in candidates:
+        track_id = detection.get('track_id')
+        label = canonical_label(detection.get('label'))
+        if (not isinstance(track_id, int) or track_id <= 0 or not detection.get('box')
+                or not label or label in GENERIC_TRIGGER_LABELS or label == 'face'
+                or detection.get('ai_required') or detection.get('ai_rejected')):
+            continue
+        confidence = float(detection.get('confidence') or 0)
+        if track_id in qualified_ids:
+            rules = frozenset(_rule_key(zone, rule) for zone, rule in _matches(settings, detection))
+            if rules:
+                remembered[track_id] = _Qualification(sample_ts, label, confidence, rules)
+            continue
+        previous = detection.get('_track_qualification')
+        if (not isinstance(previous, _Qualification) or previous.label != label
+                or not 0 <= sample_ts - previous.timestamp <= CONTINUATION_SECONDS):
+            continue
+        for zone, rule in _matches(settings, {**detection, 'confidence': previous.confidence}):
+            key = _rule_key(zone, rule)
+            minimum = key[3]
+            # Allow modest dips below the zone minimum, without admitting
+            # arbitrarily weak matches for high-confidence rules.
+            floor = max(minimum * 0.60, minimum - 0.20)
+            if key in previous.rules and floor <= confidence < minimum:
+                continued.append({**detection, 'display_only': True, 'track_continued': True})
+                break
+    remember_track_qualifications(camera_id, remembered)
+    return continued

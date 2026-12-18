@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -404,3 +405,59 @@ def test_cat_below_frame_motion_gate_restores_detection_rate_during_confirmation
     assert cadence.effective_interval('cam-garden', 0.5) == 0.5
     assert results[0]['event_id'] is None
     assert not routed
+
+
+def _use_detection_floor(_lm):
+    _m().state.database.set_setting(
+        'ai', {'backend': 'onnx', 'model_path': 'fake.onnx', 'confidence': 0.30},
+        _m().utils.utc_now(),
+    )
+
+
+@pytest.mark.parametrize('label', ['bird', 'cat', 'person', 'car'])
+def test_a_recent_qualified_track_keeps_weak_boxes_visible(tmp_path, monkeypatch, label):
+    rule = {**_rule(label, verify=False), 'min_confidence': 0.5}
+    scores = [0.55, 0.48, 0.79, 0.65, 0.39, 0.35, 0.32, 0.29, 0.40, 0.40, 0.40, 0.40]
+    frames = [
+        [{**_seen(label, 0.1 + i * 0.025), 'confidence': score}]
+        for i, score in enumerate(scores)
+    ]
+    frames[4].append({**_seen(label, 0.8), 'confidence': 0.46})
+    state, settings, results, routed = _drive(
+        tmp_path, monkeypatch, frames, rules=[rule], setup=_use_detection_floor,
+        live={'detection_confirm_frames': 2, 'detection_confirm_window': 3, 'detection_confirm_iou': 0.1},
+    )
+    assert [i for i, result in enumerate(results) if result['event_id']] == [2]
+    assert [[alert['label'] for alert in alerts] for _, alerts in routed] == [[label]]
+    history = list(state.live_detection_history[settings['id']])
+    assert history[1][1] == []
+    assert 'Below' in history[1][2][0]['reason']
+    original = history[3][1][0]
+    for index in [4, 5, 6, 8, 9]:
+        assert len(history[index][1]) == 1, (index, history[index])
+        continued, = history[index][1]
+        assert continued['track_id'] == original['track_id']
+        assert continued['confidence'] == scores[index]
+        assert continued['track_continued'] and continued['display_only']
+    assert history[4][2][0]['track_id'] != original['track_id']
+    assert history[7][1] == [] and 'Below the detection minimum' in history[7][2][0]['reason']
+    assert history[-1][1] == [] and 'Below' in history[-1][2][0]['reason']
+
+
+def test_same_track_can_continue_after_two_missing_checks(tmp_path, monkeypatch):
+    rule = {**_rule('bird', verify=False), 'min_confidence': 0.5}
+
+    state, settings, results, routed = _drive(
+        tmp_path, monkeypatch,
+        [[_seen('bird', 0.1)], [_seen('bird', 0.13)], [], [],
+         [{**_seen('bird', 0.22), 'confidence': 0.39}]],
+        rules=[rule], setup=_use_detection_floor,
+        live={'detection_confirm_frames': 2, 'detection_confirm_window': 3, 'detection_confirm_iou': 0.1},
+    )
+    assert [i for i, result in enumerate(results) if result['event_id']] == [1]
+    assert len(routed) == 1
+    history = list(state.live_detection_history[settings['id']])
+    continued, = history[4][1]
+    assert continued['track_id'] == history[1][1][0]['track_id']
+    assert continued['track_continued'] and continued['display_only']
+    assert len(history[4]) == 2

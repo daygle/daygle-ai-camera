@@ -77,6 +77,15 @@ test('overlay boxes and label backgrounds use readable transparency', () => {
 });
 
 
+test('a continued track stays visible alongside overlapping motion', () => {
+  const motion = { label: 'motion', box: box(0.1) };
+  const confirmed = detection(0.1);
+  const continued = { ...confirmed, confidence: 0.39, display_only: true, track_continued: true };
+
+  assert.deepEqual([...sandbox.filterObjectPriorityDetections([motion, confirmed])], [confirmed]);
+  assert.deepEqual([...sandbox.filterObjectPriorityDetections([motion, continued])], [motion, continued]);
+});
+
 test('motion and object detections use distinct overlay colors', () => {
   assert.equal(sandbox.overlayColorForDetection({ label: 'motion', motion_event: true }), '#49e6a3');
   assert.equal(sandbox.overlayColorForDetection({ label: 'person', confidence: 0.9 }), '#47d6ff');

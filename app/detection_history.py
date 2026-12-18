@@ -35,9 +35,9 @@ def _history_entry(detection: dict[str, Any]) -> dict[str, Any]:
         **({'confirmed_by': detection['confirmed_by']} if detection.get('confirmed_by') in ('confidence', 'group') else {}),
         **({'detector_pass': detection['detector_pass']}
            if detection.get('detector_pass') in ('full_frame', 'region_boost', 'tile') else {}),
-        **{key: True for key in ('second_look', 'ai_near_miss') if detection.get(key) is True},
-        # Drawn on playback only (a still object Moving Only dropped): never
-        # counted as a kept detection, a clip label or the event's span.
+        **{key: True for key in ('second_look', 'ai_near_miss', 'track_continued') if detection.get(key) is True},
+        # Visible on playback but excluded from kept totals, clip labels and
+        # the event span (for example, a still box or a continued weak track).
         **({'display_only': True} if detection.get('display_only') else {}),
     }
 
