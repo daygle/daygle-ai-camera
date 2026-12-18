@@ -433,14 +433,13 @@ def test_a_recent_qualified_track_keeps_weak_boxes_visible(tmp_path, monkeypatch
     assert history[1][1] == []
     assert 'Below' in history[1][2][0]['reason']
     original = history[3][1][0]
-    for index in [4, 5, 6, 8, 9]:
+    for index in [4, 5, 6, 7, 8, 9]:
         assert len(history[index][1]) == 1, (index, history[index])
         continued, = history[index][1]
         assert continued['track_id'] == original['track_id']
         assert continued['confidence'] == scores[index]
         assert continued['track_continued'] and continued['display_only']
     assert history[4][2][0]['track_id'] != original['track_id']
-    assert history[7][1] == [] and 'Below the detection minimum' in history[7][2][0]['reason']
     assert history[-1][1] == [] and 'Below' in history[-1][2][0]['reason']
 
 

@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.detection_status import GENERIC_TRIGGER_LABELS
-from app.object_tracking import remember_track_qualifications
+from app.object_tracking import apply_ai_labels, match_weak_track_boxes, remember_track_qualifications
 from app.zone_detection import zone_object_rule_matches
 from app.zone_schema import canonical_label
 
 CONTINUATION_SECONDS = 3.0
+WEAK_TRACK_MIN_CONFIDENCE = 0.15
 RuleKey = tuple[str, str, str, float, float]
 
 
@@ -32,6 +33,22 @@ def _rule_key(zone: dict[str, Any], rule: dict[str, Any]) -> RuleKey:
         canonical_label(rule.get('label')), float(rule.get('min_confidence', 0.5)),
         float(rule.get('max_confidence', 1.0)),
     )
+
+
+def weak_track_candidates(
+    camera_id: str, detections: list[dict[str, Any]], *, sample_ts: float,
+) -> list[dict[str, Any]]:
+    """Find display candidates among detections rejected by the detector checks."""
+    candidates = [
+        {**detection, '_weak_detection_index': index}
+        for index, detection in enumerate(detections)
+        if isinstance(detection.get('box'), dict)
+        and float(detection.get('confidence') or 0) >= WEAK_TRACK_MIN_CONFIDENCE
+    ]
+    matches = match_weak_track_boxes(
+        camera_id, candidates, now=sample_ts, max_age=CONTINUATION_SECONDS,
+    )
+    return apply_ai_labels(camera_id, matches)
 
 
 def continued_object_detections(
@@ -75,7 +92,8 @@ def continued_object_detections(
             minimum = key[3]
             # Allow modest dips below the zone minimum, without admitting
             # arbitrarily weak matches for high-confidence rules.
-            floor = max(minimum * 0.60, minimum - 0.20)
+            floor = (WEAK_TRACK_MIN_CONFIDENCE if '_weak_detection_index' in detection
+                     else max(minimum * 0.60, minimum - 0.20))
             if key in previous.rules and floor <= confidence < minimum:
                 continued.append({**detection, 'display_only': True, 'track_continued': True})
                 break

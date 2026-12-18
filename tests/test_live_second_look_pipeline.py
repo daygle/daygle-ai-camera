@@ -146,3 +146,65 @@ def test_faint_detections_are_split_off_and_capped_for_the_log():
     assert logged[0] is rejected  # Second Look rejections are never capped
     assert [d['confidence'] for d in logged[1:]] == [0.48, 0.44, 0.40, 0.33, 0.30]
     assert _lm._faint_log_floor(0.5) == 0.20 and _lm._faint_log_floor(0.1) == 0.1
+
+
+@pytest.mark.parametrize('second_look', [False, True])
+def test_recent_bird_track_can_display_an_18_percent_box(tmp_path, monkeypatch, second_look):
+    state = _load_app(tmp_path, monkeypatch)
+    import app.live_monitor as monitor
+
+    def bird(confidence, x=0.40):
+        return {'label': 'bird', 'confidence': confidence,
+                'box': {'x': x, 'y': 0.40, 'width': 0.10, 'height': 0.10}}
+
+    # A faint bird before confirmation, then the same bird after confirmation.
+    # A distant higher-scoring box and a nearby 10% box must stay out.
+    frames = [
+        [bird(0.18)], [bird(0.79, x=0.38)], [bird(0.65)], [bird(0.28, x=0.70), bird(0.18, x=0.42)],
+        [bird(0.10, x=0.44)], [bird(0.18, x=0.46)], [bird(0.65, x=0.48), bird(0.18, x=0.48)],
+        [bird(0.18, x=0.70)], [bird(0.18, x=0.52)],
+    ]
+    floors = []
+
+    class Detector(_NearMissDetector):
+        def detect_frame(self, image, confidence=None):
+            if image.shape[:2] != (720, 1280):
+                return []  # Second Look scored 0%.
+            floors.append(confidence)
+            return [box for box in frames.pop(0) if box['confidence'] >= confidence]
+
+    monkeypatch.setattr(state, 'detector', Detector())
+    state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'fake.onnx', 'confidence': 0.30},
+                               _m().utils.utc_now())
+    monkeypatch.setattr(monitor, 'detect_frame_motion', lambda *a, **k: (False, 0.0, None, 0.0))
+    monkeypatch.setattr(monitor, 'filter_detections_by_motion_mode', lambda detections, *a, **k: detections)
+    camera = _camera({'object_detection_second_look': second_look, 'detection_confirm_frames': 2,
+                      'detection_confirm_window': 3})
+    camera['detection']['zones'][0]['object_rules'][0]['label'] = 'bird'
+    frame = np.full((720, 1280, 3), 20, dtype=np.uint8)
+    start = time.time() - 10
+    timestamps = [start + index * 0.5 for index in range(len(frames) - 1)] + [start + 7]
+    events = [
+        monitor.process_live_stream_alerts(
+            frame, {'width': 1280, 'height': 720, 'timestamp': timestamp},
+            camera, enforce_interval=False,
+        )
+        for timestamp in timestamps
+    ]
+    assert [index for index, event in enumerate(events) if event is not None] == [2]
+    history = list(state.live_detection_history[camera['id']])
+    assert history[0][1] == []
+    assert floors[:3] == pytest.approx([0.18 if second_look else 0.20] * 3)
+    assert floors[3] == pytest.approx(0.15)
+    track_id = history[2][1][0]['track_id']
+    for index in (3, 5):
+        continued, = history[index][1]
+        assert continued['confidence'] == 0.18 and continued['track_id'] == track_id
+        assert continued['track_continued'] and continued['display_only']
+    assert [det['confidence'] for det in history[3][2]] == [0.28]
+    assert history[4][1] == []
+    assert history[6][1][0]['confidence'] == 0.65 and len(history[6][1]) == 1
+    assert history[6][1][0]['track_age'] == history[2][1][0]['track_age'] + 1
+    assert history[7][1] == []
+    assert history[8][1] == []
+    assert floors[8] == pytest.approx(0.18 if second_look else 0.20)

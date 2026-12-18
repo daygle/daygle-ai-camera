@@ -349,8 +349,10 @@ Once an object passes confirmation and an alert or recording rule, a weaker
 sighting can keep its box visible on live view and playback for up to three
 seconds after the most recent qualifying sighting. The detection must still
 match the same track, label, zone and rule. Its score can dip down to 60% of
-the rule minimum, with a maximum drop of 20 percentage points. The normal
-detector floor still applies.
+the rule minimum, with a maximum drop of 20 percentage points. Full-frame
+boxes rejected by the detector or Second Look can also continue an existing
+track down to 15% confidence if they closely match its expected box and fit
+only one track. The tracker gives precedence to regular detections.
 
 The Detection Log shows **Continued track** with the original confidence.
 Continued sightings do not start or extend recordings, create alerts, or
