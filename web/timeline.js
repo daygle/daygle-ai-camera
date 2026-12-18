@@ -1036,13 +1036,16 @@ function renderRecordingDetails(recording) {
   } else if (isSound) {
     detectionLabel = 'Sound';
     detectionBadges = detections.length
-      ? detections.map((d) => detectionPill(d.label, d.confidence, true)).join(' ')
+      ? detections.map((d) => detectionPill(d.label, d.confidence, true, d.count)).join(' ')
       : 'none';
   } else {
     detectionLabel = 'Detections';
-    detectionBadges = detections.length
-      ? detections.map((d) => detectionPill(d.label, d.confidence)).join(' ')
-      : 'none';
+    const motionBadge = recordingHasMotion(recording)
+      ? motionPill(motionConfidenceFor(recording), motionFractionFor(recording))
+      : '';
+    const objectBadges = detections
+      .map((d) => detectionPill(d.label, d.confidence, false, d.count)).join(' ');
+    detectionBadges = `${motionBadge}${objectBadges}` || 'none';
   }
   const zones = recordingZoneNames(recording);
   const zoneRow = zones.length ? `<div><span>Zone</span><strong>${zones.map(escapeHtml).join(', ')}</strong></div>` : '';

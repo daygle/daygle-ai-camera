@@ -79,6 +79,12 @@ fi
 rsync -a --delete \
   --exclude '.venv' \
   --exclude '__pycache__' \
+  --exclude 'node_modules' \
+  --exclude '.pytest_cache' \
+  --exclude '.ruff_cache' \
+  --exclude '.mypy_cache' \
+  --exclude 'htmlcov' \
+  --exclude 'coverage' \
   --exclude 'data' \
   --exclude 'models/*.onnx' \
   --exclude 'models/*.pt' \

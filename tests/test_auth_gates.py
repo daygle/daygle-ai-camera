@@ -225,3 +225,18 @@ def test_request_ip_falls_back_to_loopback_when_trusted_proxies_missing():
     finally:
         _state.auth_config.clear()
         _state.auth_config.update(saved_auth_config)
+
+
+def test_is_trusted_proxy_matches_ipv4_mapped_ipv6_peers():
+    """A dual-stack listener reports an IPv4 proxy peer as ``::ffff:127.0.0.1``;
+    it must match the IPv4 loopback trust entry."""
+    import app.auth_gates as auth_gates
+    import app.state as _state
+    saved_auth_config = dict(_state.auth_config)
+    _state.auth_config["trusted_proxies"] = ["127.0.0.1"]
+    try:
+        assert auth_gates.is_trusted_proxy("::ffff:127.0.0.1") is True
+        assert auth_gates.is_trusted_proxy("::ffff:198.51.100.7") is False
+    finally:
+        _state.auth_config.clear()
+        _state.auth_config.update(saved_auth_config)

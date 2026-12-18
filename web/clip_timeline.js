@@ -38,8 +38,11 @@ function clipEventBounds(track) {
 
 function fmtClipSeconds(seconds) {
   const s = Math.max(0, Number(seconds) || 0);
-  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)}s`;
-  return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  if (s < 10) return `${s.toFixed(1)}s`;
+  if (s < 59.5) return `${Math.round(s)}s`;
+  // Round the total first so 119.6s becomes 2:00, never 1:60.
+  const total = Math.round(s);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
 function resetClipTimeline() {

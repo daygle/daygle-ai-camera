@@ -15,6 +15,7 @@ Routes:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 import app.state as _state
 from app.ai_settings import models_dir_file
@@ -151,7 +152,8 @@ async def assign_camera_model(
         )
     if models_dir_file(labels_path) is None:
         raise HTTPException(status_code=404, detail=f'Labels file not found: {labels_path}.')
-    row = _persist_camera_model(
+    row = await run_in_threadpool(
+        _persist_camera_model,
         normalized, str(model_path), labels_path, request, db, apply_cameras_settings, 'assign',
     )
     return {'ok': True, 'camera': row}

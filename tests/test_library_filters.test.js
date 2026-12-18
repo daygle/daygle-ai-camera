@@ -336,6 +336,28 @@ test('the snapshot and recording rows wire the false-positive mark', async () =>
     }
   }
 });
+test('a snapshot row keeps its delete action after the false-positive toggle re-renders it', async () => {
+  const created = new Date().toISOString();
+  const item = { id: 9, camera_id: 'c1', label: 'person', detections: [{ label: 'person' }], created_at: created };
+  const page = await libraryPage('snapshots', '', {
+    'GET /api/snapshots': { items: [item] },
+    'POST /api/events/9/false-positive': { false_positive: true },
+    'DELETE /api/snapshots/9': { ok: true },
+  });
+  try {
+    page.click(page.$('[data-false-positive-kind]'));
+    await page.settle();
+    const deleteButton = page.$('[data-delete-snapshot="9"]');
+    assert.ok(deleteButton, 'the re-rendered row still carries a delete button');
+    page.route('GET /api/snapshots', { items: [] });
+    page.click(deleteButton);
+    await page.settle();
+    assert.equal(page.requestsTo('DELETE', '/api/snapshots/9').length, 1);
+  } finally {
+    page.close();
+  }
+});
+
 test('false-positive badge and button render for the right users and states', () => {
   const sandbox = createSandbox();
   assert.equal(run(sandbox, 'eventFalsePositive({ false_positive: 0 })'), null);

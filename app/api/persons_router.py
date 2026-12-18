@@ -120,7 +120,7 @@ async def enroll_face(
     it is only ever matched against the same model.
     """
     require_admin(request)
-    if db.get_person(person_id) is None:
+    if await run_in_threadpool(db.get_person, person_id) is None:
         raise HTTPException(status_code=404, detail='Person not found.')
     if not service.available:
         raise HTTPException(
@@ -154,16 +154,21 @@ async def enroll_face(
     # was enrolled. Encoding never raises (returns None on failure), so a
     # thumbnail hiccup never blocks storing the embedding.
     thumbnail = encode_face_thumbnail(crop)
-    face_id = db.add_person_face(
-        person_id,
-        embedding=embedding_to_bytes(vector),
-        dim=dim,
-        model=service.model_id,
-        thumbnail=thumbnail,
-    )
-    refresh_face_recognition_matcher()
-    write_audit_log(request, db, 'enroll', 'person.face', resource_id=str(person_id), details={'face_id': face_id})
-    return {'ok': True, 'face_id': face_id, 'faces': db.list_person_faces(person_id)}
+
+    def _store_face() -> tuple[int, list[dict]]:
+        face_id = db.add_person_face(
+            person_id,
+            embedding=embedding_to_bytes(vector),
+            dim=dim,
+            model=service.model_id,
+            thumbnail=thumbnail,
+        )
+        refresh_face_recognition_matcher()
+        write_audit_log(request, db, 'enroll', 'person.face', resource_id=str(person_id), details={'face_id': face_id})
+        return face_id, db.list_person_faces(person_id)
+
+    face_id, faces = await run_in_threadpool(_store_face)
+    return {'ok': True, 'face_id': face_id, 'faces': faces}
 
 
 @router.get('/api/persons/{person_id}/faces/{face_id}/thumbnail')

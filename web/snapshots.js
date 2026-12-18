@@ -407,7 +407,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!event) return;
     Object.assign(event, response || {});
     const row = els.gallery.querySelector(`[data-snapshot-row="${CSS.escape(String(id))}"]`);
-    if (row) row.outerHTML = snapshotRow(event);
+    if (row) {
+      // The replacement row carries fresh delete and lazy-media elements, so
+      // drop the old observers and re-arm both handlers afterwards.
+      releaseMediaLifecycle(row);
+      row.outerHTML = snapshotRow(event);
+      bindDeleteButtons();
+      observeMediaLifecycle(els.gallery);
+    }
   });
   loadSnapshots();
 });

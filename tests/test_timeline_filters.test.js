@@ -114,6 +114,38 @@ test('the Timeline mounts the shared bar without its range, camera or sort', asy
   }
 });
 
+test('timeline details keep detection counts and the motion badge', async () => {
+  const page = await loadPage('timeline.html', {
+    url: 'http://camera.test/timeline',
+    api: {
+      'GET /api/overlay/box_colors': {},
+      'GET /api/config': { cameras: [] },
+      'GET /api/recordings/timeline': { day: '2026-01-01', camera: { id: 'c1' }, cameras: [{ id: 'c1', name: 'Front' }], recordings: [] },
+    },
+  });
+  try {
+    page.window.renderRecordingDetails({
+      id: 5,
+      started_at: '2026-01-01T10:00:00Z',
+      duration_seconds: 12,
+      labels: ['person'],
+      detections: [
+        { label: 'person', confidence: 0.9 },
+        { label: 'motion', confidence: 0.5 },
+      ],
+      events: [
+        { detections: [{ label: 'person' }] },
+        { detections: [{ label: 'person' }] },
+      ],
+    });
+    const text = page.$('#recordingDetails').textContent;
+    assert.match(text, /×2/, 'the shared label shows its event count');
+    assert.match(text, /Motion/, 'the mixed clip keeps its motion pill');
+  } finally {
+    page.close();
+  }
+});
+
 test('type, label, face, alerted-only and keyword filters narrow the day', () => {
   const sandbox = createSandbox();
   assert.deepEqual(matching(sandbox, {}), [1, 2, 3]);

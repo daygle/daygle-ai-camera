@@ -243,6 +243,11 @@ def _maybe_capture_unknown(
         if _state.database is not None:
             count = _state.database.count_unknown_faces(status='pending')
             if count >= _MAX_PENDING_CAPTURES:
+                # Nothing was stored for this track: release the per-track
+                # marker so a later sighting offers it again once the queue
+                # has room (matching the DB-error and queue-full paths below).
+                with _lock:
+                    _captured_unknown.get(camera_id, set()).discard(track_id)
                 return
     except Exception as exc:  # noqa: BLE001 - skip this capture; a later sighting retries
         # The cap cannot be checked and the store would fail the same way:

@@ -63,7 +63,7 @@ function render(recording, { duration = 60 } = {}) {
     text: item.children.map((child) => child.text || '').join(''),
     title: item.title,
   }));
-  return { els, legend, bar: els.clipTimelineBar.children };
+  return { els, legend, bar: els.clipTimelineBar.children, sandbox };
 }
 
 const sample = (t) => ({ t, detections: [{ label: 'person', confidence: 0.9 }] });
@@ -80,6 +80,13 @@ test('a single detection is reported as such, never as an invented 1.0s span', (
   assert.ok(hairline, 'single detection hairline is drawn');
   assert.equal(hairline.style.left, '20%');
   assert.equal(hairline.title, 'Single Detection at 12s');
+});
+
+test('clip times round to valid m:ss values', () => {
+  const { sandbox } = render({ track: [sample(12)] });
+  assert.equal(sandbox.fmtClipSeconds(9.44), '9.4s');
+  assert.equal(sandbox.fmtClipSeconds(59.6), '1:00');
+  assert.equal(sandbox.fmtClipSeconds(119.6), '2:00');
 });
 
 test('a real span is reported with its measured duration', () => {

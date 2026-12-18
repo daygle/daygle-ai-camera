@@ -77,14 +77,6 @@ class RecordingAudioMixin:
                 skipped += 1
                 staged_path.unlink(missing_ok=True)
                 continue
-            except shutil.Error:
-                logger.debug(
-                    'Audio sidecar disappeared before mux; skipping %s',
-                    segment,
-                )
-                skipped += 1
-                staged_path.unlink(missing_ok=True)
-                continue
             staged.append((staged_path, segment_start, segment_end))
         if skipped:
             logger.info(

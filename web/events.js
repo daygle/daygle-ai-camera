@@ -526,6 +526,7 @@ async function runEventSearch(query) {
   filters?.setNote('Searching event descriptions…');
   setLoadMoreSentinel('events', null, loadMoreEvents);
   eventsPager = null;
+  let searchFailed = false;
   try {
     const result = await api(`/api/event-search?q=${encodeURIComponent(query)}`);
     if (session !== eventsLoadSession) return;
@@ -534,9 +535,16 @@ async function runEventSearch(query) {
   } catch (error) {
     if (session !== eventsLoadSession) return;
     allEvents = [];
+    searchFailed = true;
     filters?.setNote(`AI search failed: ${error.message}`);
   }
   renderStats();
+  if (searchFailed) {
+    releaseMediaLifecycle(els.eventFeed);
+    els.eventFeed.innerHTML = '<p class="muted empty-state">Could not search event descriptions. Check the AI settings or try again.</p>';
+    updateEventListStatus();
+    return;
+  }
   if (!allEvents.length) {
     releaseMediaLifecycle(els.eventFeed);
     els.eventFeed.innerHTML = '<p class="muted empty-state">No described events matched. Only events described by the AI model are searchable this way; turn on Alert Events or Other Events descriptions under Intelligence → AI, or describe past events there. The Search button matches labels, cameras, zones and faces on every event.</p>';

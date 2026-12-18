@@ -52,17 +52,19 @@ async def update_ai_settings(
     require_admin(request)
     payload = await read_json_object(request)
     new_settings = validate_ai_settings(payload)
-    db.set_setting('ai', new_settings, utc_now())
+    await run_in_threadpool(db.set_setting, 'ai', new_settings, utc_now())
     # Building a detector loads an ONNX session (and may INT8-quantize it and
     # run a warm-up inference); keep that off the event loop.
     reloaded, error = await run_in_threadpool(reload_detector, new_settings)
     response = detector_status(new_settings)
     response['reload_succeeded'] = reloaded
     response['reload_error'] = error
-    write_audit_log(request, db, 'update', 'settings.ai', details={
-        'model_path': new_settings.get('model_path'),
-        'backend': new_settings.get('backend'),
-    })
+    await run_in_threadpool(
+        write_audit_log, request, db, 'update', 'settings.ai', details={
+            'model_path': new_settings.get('model_path'),
+            'backend': new_settings.get('backend'),
+        },
+    )
     return response
 
 

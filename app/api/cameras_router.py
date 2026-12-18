@@ -407,6 +407,9 @@ async def test_camera_connection(request: Request, recording_service=Depends(get
             reason = recording_service.redact_stream_credentials(broker.last_error)
             return {'online': False, 'message': f'Stream unreachable: {reason[:300]}'}
         return {'online': False, 'message': 'Connection timed out (8 s). Check host, port, and credentials.'}
+    except OSError as exc:
+        reason = recording_service.redact_stream_credentials(str(exc)) or type(exc).__name__
+        return {'online': False, 'message': f'Stream test failed: {reason[:300]}'}
 
 
 def _ptz_connection_or_400(cam: dict):
@@ -444,11 +447,14 @@ async def camera_ptz(camera_id: str, request: Request):
         raise HTTPException(status_code=400, detail=f'Invalid PTZ command. Valid: {sorted(PTZ_VALID_COMMANDS)}')
 
     cam = get_camera_config(camera_id)
+    # PTZ tracking and motion state are keyed by the stored (normalized)
+    # camera id, not by the raw path parameter.
+    resolved_id = str(cam.get('id') or normalize_camera_id(camera_id))
     conn = _ptz_connection_or_400(cam)
 
     # A person driving the camera always wins over auto-tracking: pause it
     # before the command goes out so a tracking pulse cannot fight the press.
-    note_manual_ptz(camera_id)
+    note_manual_ptz(resolved_id)
     try:
         await run_in_threadpool(
             send_ptz_command, conn.host, command, conn.speed, conn.protocol,
@@ -465,7 +471,7 @@ async def camera_ptz(camera_id: str, request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if command == 'stop':
-        clear_camera_motion(camera_id)
+        clear_camera_motion(resolved_id)
     else:
-        mark_camera_motion(camera_id, conn.step_duration)
+        mark_camera_motion(resolved_id, conn.step_duration)
     return {'ok': True, 'command': command}

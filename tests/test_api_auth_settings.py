@@ -360,6 +360,30 @@ def test_profile_update_and_password_change(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
+def test_profile_password_rejects_non_string_fields(tmp_path, monkeypatch):
+    """Non-string JSON values must not be coerced with str() into a password."""
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        csrf = _login(client)
+        status, _headers, body = client.request(
+            "/api/profile/password",
+            method="POST",
+            json_body={"current_password": "Admin123!", "new_password": ["Admin456!"]},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 400
+        assert "strings" in body["detail"]
+        # The original password still works after the rejected request.
+        client.request("/logout", method="POST", headers={"X-CSRF-Token": csrf})
+        _login(LocalClient(base_url), "admin", "Admin123!")
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_profile_temperature_unit_preference(tmp_path, monkeypatch):
     """The Celsius/Fahrenheit display choice is stored per account and returned
     by both the profile update and /api/auth/me, so every page can render

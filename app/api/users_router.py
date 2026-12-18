@@ -76,13 +76,17 @@ async def change_profile_password(request: Request, auth=Depends(get_auth)):
     user = require_user(request)
     user_id = _account_id(user)
     payload = await read_json_object(request)
+    current_password = payload.get('current_password', '')
+    new_password = payload.get('new_password', '')
+    if not isinstance(current_password, str) or not isinstance(new_password, str):
+        raise HTTPException(status_code=400, detail='Password fields must be strings.')
     session = getattr(request.state, 'session', None) or {}
     try:
         await run_in_threadpool(
             auth.change_password,
             user_id,
-            str(payload.get('current_password') or ''),
-            str(payload.get('new_password') or ''),
+            current_password,
+            new_password,
             keep_session_token=session.get('session_token'),
         )
     except AuthError as exc:

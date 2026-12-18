@@ -121,6 +121,10 @@ def test_cleanup_camera_runtime_state_removes_all_dicts(state):
         state.active_live_detection_cameras.add('cam-old')
     with state._sound_statuses_lock:
         state._sound_statuses['cam-old'] = {'state': 'listening'}
+    with state._camera_profile_status_lock:
+        state._camera_profile_status['cam-old'] = {'active': 'day'}
+    from app import profile_automation
+    profile_automation._onvif_probe_cache[('cam-old', 'cleanup-test-host', 80)] = (0.0, 'day', None)
     state._periodic_scan_last_ts['cam-old'] = 1.0
     state.motion_object_arbiter.resolve(
         'cam-old', now=1.0, grace_seconds=3.0,
@@ -153,6 +157,8 @@ def test_cleanup_camera_runtime_state_removes_all_dicts(state):
     assert 'cam-old' not in state.live_detection_last_checked
     assert 'cam-old' not in state.active_live_detection_cameras
     assert 'cam-old' not in state._sound_statuses
+    assert 'cam-old' not in state._camera_profile_status
+    assert all(key[0] != 'cam-old' for key in profile_automation._onvif_probe_cache)
     assert 'cam-old' not in state._periodic_scan_last_ts
     assert 'cam-old' not in detection_state._motion_log_last_at
 

@@ -238,6 +238,14 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
     with _state._sound_statuses_lock:
         for cam_id in removed_ids:
             _state._sound_statuses.pop(cam_id, None)
+    with _state._camera_profile_status_lock:
+        for cam_id in removed_ids:
+            _state._camera_profile_status.pop(cam_id, None)
+    # The ONVIF day/night probe cache is keyed by camera id; a deleted id must
+    # not leave an old probe verdict behind for a later camera with that id.
+    from app.profile_automation import forget_onvif_probe
+    for cam_id in removed_ids:
+        forget_onvif_probe(cam_id)
     for cam_id in removed_ids:
         _state._periodic_scan_last_ts.pop(cam_id, None)
         try:
