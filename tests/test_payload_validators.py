@@ -271,6 +271,15 @@ def test_int_field_accepts_in_range_value(pv):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize('validator', ['validate_alert_email_settings', 'validate_push_notification_settings'])
+@pytest.mark.parametrize('password', [' leading', 'trailing ', '  both  ', ''])
+def test_alert_credentials_preserve_password_whitespace(monkeypatch, pv, validator, password):
+    _install_validator_dependencies(monkeypatch)
+    out = getattr(pv, validator)({'username': ' user ', 'password': password})
+    assert out['username'] == 'user'
+    assert out['password'] == password
+
+
 def test_validate_alert_email_settings_keeps_default_port_when_missing(monkeypatch, pv):
     _install_validator_dependencies(monkeypatch)
     out = pv.validate_alert_email_settings({})

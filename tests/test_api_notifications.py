@@ -143,6 +143,30 @@ def test_push_notification_title_lists_all_triggered_labels(monkeypatch):
         assert 'Detected at:' not in entry['body']
 
 
+def test_push_notification_basic_auth_preserves_password_whitespace(monkeypatch):
+    import base64
+    import urllib.request
+    from app.push_notifications import PushNotificationService
+
+    captured = []
+
+    class FakeResponse:
+        def __enter__(self): return self
+        def __exit__(self, *_a): return False
+
+    def fake_urlopen(request, timeout=10):
+        captured.append(request.get_header('Authorization'))
+        return FakeResponse()
+
+    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+    service = PushNotificationService({
+        'enabled': True, 'server_url': 'https://ntfy.sh', 'topic': 'daygle-test',
+        'username': 'user', 'password': '  pass word  ',
+    })
+    service.send_test()
+    assert captured == ['Basic ' + base64.b64encode(b'user:  pass word  ').decode()]
+
+
 def test_deliver_push_notifications_passes_all_triggered_labels(tmp_path, monkeypatch):
     _app, _ = _load_app(tmp_path, monkeypatch)
     app_state = sys.modules["app.state"]

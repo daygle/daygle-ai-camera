@@ -126,8 +126,10 @@ def validate_alert_email_settings(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail='SMTP port must be an integer.') from exc
     if not 1 <= updated['port'] <= 65535:
         raise HTTPException(status_code=400, detail='SMTP port must be between 1 and 65535.')
-    for key in ('host', 'username', 'password', 'from_address'):
+    for key in ('host', 'username', 'from_address'):
         updated[key] = str(updated.get(key) or '').strip()
+    # Passwords are opaque; leading and trailing spaces may be significant.
+    updated['password'] = str(updated.get('password') or '')
     if updated['enabled'] and (not updated['host']):
         raise HTTPException(status_code=400, detail='SMTP host is required when email alerts are enabled.')
     if updated['enabled'] and (not updated['from_address']):
@@ -149,8 +151,9 @@ def validate_push_notification_settings(payload: dict[str, Any]) -> dict[str, An
         if key in allowed:
             updated[key] = value
     updated['enabled'] = normalize_bool_setting(updated.get('enabled', False))
-    for key in ('server_url', 'topic', 'priority', 'username', 'password'):
+    for key in ('server_url', 'topic', 'priority', 'username'):
         updated[key] = str(updated.get(key) or '').strip()
+    updated['password'] = str(updated.get('password') or '')
     if not updated['server_url']:
         updated['server_url'] = 'https://ntfy.sh'
     if not updated['priority']:
