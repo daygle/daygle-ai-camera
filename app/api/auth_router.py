@@ -153,7 +153,7 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
 
 
 @router.post('/setup')
-async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(get_auth_enabled)):
+async def setup(request: Request, auth=Depends(get_auth)):
     # Once an administrator exists, setup is permanently closed. Answer that
     # before touching the rate limiter so ordinary POSTs from an already-set-up
     # install (stale links, scanners, browsers retrying a cached form) never

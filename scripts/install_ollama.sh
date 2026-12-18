@@ -232,9 +232,27 @@ fi
 WORK_DIR="$(mktemp -d "${DOWNLOAD_DIR}/daygle-ollama.XXXXXX")"
 STAGE_DIR="$(mktemp -d "${PREFIX}/lib/.ollama-stage.XXXXXX")"
 BACKUP_DIR=""
+SERVICE_WAS_ACTIVE=0
+# Put the previous library back (and restart the service it was serving) when
+# an install step fails. BACKUP_DIR is only set while the old library is moved
+# aside, so this is a no-op before that point and after a successful install.
+restore_previous_lib() {
+  if [[ -z "${BACKUP_DIR}" ]]; then return 0; fi
+  if [[ -d "${BACKUP_DIR}/ollama" ]]; then
+    rm -rf "${PREFIX}/lib/ollama"
+    mv "${BACKUP_DIR}/ollama" "${PREFIX}/lib/ollama"
+  fi
+  rm -rf "${BACKUP_DIR}"
+  BACKUP_DIR=""
+  if [[ "${SERVICE_WAS_ACTIVE}" == "1" ]]; then
+    systemctl start ollama || true
+  fi
+}
 cleanup() {
+  # An interrupted install (signal, unexpected error) must restore the old
+  # library, never delete the only copy of it.
+  restore_previous_lib || true
   rm -rf "${WORK_DIR}" "${STAGE_DIR}"
-  if [[ -n "${BACKUP_DIR}" ]]; then rm -rf "${BACKUP_DIR}"; fi
 }
 trap cleanup EXIT
 
@@ -262,6 +280,7 @@ ensure_user
 if systemctl is-active --quiet ollama; then
   log "Stopping the running ollama service..."
   systemctl stop ollama
+  SERVICE_WAS_ACTIVE=1
 fi
 
 log "Installing to ${PREFIX}..."
@@ -271,15 +290,6 @@ if [[ -d "${PREFIX}/lib/ollama" ]]; then
   BACKUP_DIR="$(mktemp -d "${PREFIX}/lib/.ollama-backup.XXXXXX")"
   mv "${PREFIX}/lib/ollama" "${BACKUP_DIR}/ollama"
 fi
-restore_previous_lib() {
-  if [[ -z "${BACKUP_DIR}" ]]; then return 0; fi
-  if [[ -d "${BACKUP_DIR}/ollama" ]]; then
-    rm -rf "${PREFIX}/lib/ollama"
-    mv "${BACKUP_DIR}/ollama" "${PREFIX}/lib/ollama"
-  fi
-  rm -rf "${BACKUP_DIR}"
-  BACKUP_DIR=""
-}
 if [[ -d "${STAGE_DIR}/lib/ollama" ]]; then
   mv "${STAGE_DIR}/lib/ollama" "${PREFIX}/lib/ollama" \
     || { restore_previous_lib; fail "could not install the Ollama libraries; previous install restored."; }

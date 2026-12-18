@@ -99,7 +99,7 @@ def test_setup_rate_limited_raises_http_429(monkeypatch, tmp_path):
     request = Request(scope)
 
     with pytest.raises(HTTPException) as excinfo:
-        asyncio.run(auth_router.setup(request, auth=auth, auth_enabled=True))
+        asyncio.run(auth_router.setup(request, auth=auth))
     assert excinfo.value.status_code == 429
 
 
@@ -140,7 +140,7 @@ def test_setup_rate_limited_writes_audit_row_without_spurious_warning(
 
     with caplog.at_level(logging.WARNING):
         with pytest.raises(HTTPException):
-            asyncio.run(auth_router.setup(request, auth=auth, auth_enabled=True))
+            asyncio.run(auth_router.setup(request, auth=auth))
 
     assert "Setup audit-log write failed" not in caplog.text
     rows = EventDatabase(db_path).list_audit_logs(limit=10)
@@ -185,7 +185,7 @@ def test_setup_post_after_admin_exists_does_not_spend_rate_limit_budget(
         "query_string": b"",
     }
     response = asyncio.run(
-        auth_router.setup(Request(scope), auth=auth, auth_enabled=True)
+        auth_router.setup(Request(scope), auth=auth)
     )
 
     assert response.status_code == 303
