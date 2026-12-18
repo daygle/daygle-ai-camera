@@ -155,7 +155,7 @@ class PushNotificationService:
         topic = str(topic if topic else self.settings.get("topic", "")).strip()
         priority = str(self.settings.get("priority", "default")).strip() or "default"
         username = str(self.settings.get("username") or "").strip()
-        password = str(self.settings.get("password") or "").strip()
+        password = str(self.settings.get("password") or "")
 
         # Percent-encode the topic: a space or reserved character would otherwise
         # produce an invalid request line that http.client rejects.
