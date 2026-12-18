@@ -240,3 +240,18 @@ def test_is_trusted_proxy_matches_ipv4_mapped_ipv6_peers():
     finally:
         _state.auth_config.clear()
         _state.auth_config.update(saved_auth_config)
+
+
+def test_is_trusted_proxy_keeps_ipv4_mapped_ipv6_entries():
+    """A proxy configured in its mapped IPv6 form still matches that peer."""
+    import app.auth_gates as auth_gates
+    import app.state as _state
+    saved_auth_config = dict(_state.auth_config)
+    _state.auth_config["trusted_proxies"] = ["::ffff:10.0.0.5", "::ffff:192.168.0.0/120"]
+    try:
+        assert auth_gates.is_trusted_proxy("::ffff:10.0.0.5") is True
+        assert auth_gates.is_trusted_proxy("::ffff:192.168.0.9") is True
+        assert auth_gates.is_trusted_proxy("::ffff:10.0.0.6") is False
+    finally:
+        _state.auth_config.clear()
+        _state.auth_config.update(saved_auth_config)
