@@ -301,7 +301,7 @@ def _box_area(box: dict[str, Any]) -> float:
         return 0.0
 
 
-def _predicted_box(track: dict[str, Any]) -> dict[str, Any]:
+def _predicted_box(track: dict[str, Any], *, steps: int | None = None) -> dict[str, Any]:
     """Where a MOVING track's box should be this cycle; a stationary one's last box.
 
     Two same-label subjects crossing (two cats passing each other) overlap
@@ -321,7 +321,8 @@ def _predicted_box(track: dict[str, Any]) -> dict[str, Any]:
         vx, vy = float(velocity[0]), float(velocity[1])
         if (vx * vx + vy * vy) ** 0.5 < MOTION_MATCH_STATIONARY_SPEED:
             return box
-        steps = int(track.get("misses") or 0) + 1
+        if steps is None:
+            steps = int(track.get("misses") or 0) + 1
         return {**box, "x": float(box.get("x") or 0.0) + vx * steps, "y": float(box.get("y") or 0.0) + vy * steps}
     except (TypeError, ValueError):
         return box
@@ -791,6 +792,55 @@ def remember_track_qualifications(camera_id: str, qualifications: dict[int, Any]
         for track in state.get("tracks", ()):
             if track["id"] in qualifications:
                 track["qualification"] = qualifications[track["id"]]
+
+
+def _recent_qualification(track: dict[str, Any], now: float, max_age: float) -> bool:
+    qualification = track.get("qualification")
+    return qualification is not None and 0 <= now - qualification.timestamp <= max_age
+
+
+def has_recent_track_qualification(camera_id: str, *, now: float, max_age: float) -> bool:
+    with _state._object_tracks_lock:
+        state = _state._object_tracks.get(camera_id) or {}
+        return any(_recent_qualification(track, now, max_age) for track in state.get("tracks", ()))
+
+
+def match_weak_track_boxes(
+    camera_id: str, detections: list[dict[str, Any]], *, now: float, max_age: float,
+) -> list[dict[str, Any]]:
+    """Read-only association against tracks the normal detector missed this cycle."""
+    best: dict[int, tuple[float, dict[str, Any], dict[str, Any]]] = {}
+    with _state._object_tracks_lock:
+        state = _state._object_tracks.get(camera_id) or {}
+        tracks = state.get("tracks", ())
+        predictions = [
+            (track, _predicted_box(track, steps=track["misses"])) for track in tracks
+        ]
+        for detection in detections:
+            label = _label_key(detection)
+            matches = []
+            for track, box in predictions:
+                if track["label"] != label:
+                    continue
+                overlap = _iou(detection["box"], box)
+                if overlap >= 0.60:
+                    matches.append((overlap, track))
+            # A weak box may neither compete with a regular observation nor
+            # choose between two plausible subjects.
+            if len(matches) != 1:
+                continue
+            overlap, track = matches[0]
+            track_id = track["id"]
+            if not track["misses"] or not _recent_qualification(track, now, max_age):
+                continue
+            if track_id not in best or overlap > best[track_id][0]:
+                best[track_id] = overlap, detection, track
+        return [
+            {**detection, "track_id": track["id"], "track_age": track["hits"],
+             "track_displacement": _recent_displacement(track),
+             "_track_qualification": track["qualification"]}
+            for _, detection, track in best.values()
+        ]
 
 
 def live_track_ids(camera_id: str, label: str) -> set[Any]:

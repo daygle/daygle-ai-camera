@@ -29,7 +29,7 @@ from app.camera_instance import read_ingest_frame
 from app.config_facades import effective_ai_config, effective_email_alert_settings, effective_face_recognition_config, effective_live_config
 from app.live_snapshot import build_event_thumbnail
 from app.live_detection_reasons import (
-    FAINT_LOG_FLOOR,  # noqa: F401 -- re-exported: tests read live_monitor.FAINT_LOG_FLOOR
+    FAINT_LOG_FLOOR,
     _no_object_match_reason,
     _below_threshold_object_reason,
     _faint_log_floor,
@@ -95,7 +95,10 @@ from app.object_settings import (
     still_dwell_candidates,
     update_still_dwell_alerts,
 )
-from app.object_tracking import apply_ai_labels, rebase_object_tracks, recent_track_boxes, update_object_tracks
+from app.object_tracking import (
+    apply_ai_labels, has_recent_track_qualification, rebase_object_tracks,
+    recent_track_boxes, update_object_tracks,
+)
 from app.behaviour_monitor import (
     clear_behavioural_state,
     emit_activity_spike_anomalies,
@@ -165,7 +168,10 @@ from app.motion_follow import (
     note_fired as note_motion_fired,
 )
 from app.motion_levels import QUIET_FRACTION as MOTION_QUIET_FRACTION
-from app.track_continuation import continued_object_detections
+from app.track_continuation import (
+    CONTINUATION_SECONDS, WEAK_TRACK_MIN_CONFIDENCE, continued_object_detections,
+    weak_track_candidates,
+)
 from app.zone_schema import zone_motion_trigger_fraction
 from app.zone_detection import (
     ai_check_rule_label,
@@ -1308,6 +1314,10 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # the history's ``dropped`` list for the recording's detection log, never
     # downstream.
     _early_dropped: list[dict[str, Any]] = []
+    _weak_tracking = not camera_motion['active'] and has_recent_track_qualification(
+        camera_id, now=frame_capture_ts, max_age=CONTINUATION_SECONDS,
+    )
+    _diagnostic_floor = WEAK_TRACK_MIN_CONFIDENCE if _weak_tracking else FAINT_LOG_FLOOR
     try:
         if detector_ready and frame_is_numpy and hasattr(detector, 'detect_frame'):
             # Low-light / IR enhancement (opt-in): the detector, and the crop
@@ -1325,10 +1335,10 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             _second_look = second_look_enabled(live_settings)
             _inference_started = time.perf_counter()
             _detect_floor = second_look_floor(min_conf) if _second_look else min_conf
-            # Ask down to the detection-log floor, then split anything under the
-            # real floor straight off: only the log ever sees it.
+            # The normal floor still gates confirmation and events. The lower
+            # query collects boxes for diagnostics and read-only track matching.
             detections = detector.detect_frame(
-                detector_frame, confidence=_faint_log_floor(_detect_floor),
+                detector_frame, confidence=min(_diagnostic_floor, _faint_log_floor(_detect_floor)),
             )
             detections, _faint = _split_faint_detections(detections, _detect_floor)
             _early_dropped.extend(_faint)
@@ -1380,7 +1390,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
                 )
                 _cycle_timer.add(STAGE_TILING, (time.perf_counter() - _tiling_started) * 1000.0)
         elif detector_ready:
-            detections = detector.detect_image(image, confidence=_faint_log_floor(min_conf))
+            detections = detector.detect_image(image, confidence=min(_diagnostic_floor, _faint_log_floor(min_conf)))
             detections, _faint = _split_faint_detections(detections, min_conf)
             _early_dropped.extend(_faint)
             _base_inference_timing = getattr(detector, 'last_timing', None)
@@ -1421,9 +1431,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     _face_pass_ran = _state.face_detection_last_checked.get(camera_id) != _face_pass_stamp
     _cycle_timer.add(STAGE_FACE_PASS, (time.perf_counter() - _face_started) * 1000.0)
     detections = normalize_detection_boxes_for_frame(detections, frame)
-    _early_dropped = _faint_log_entries(
-        normalize_detection_boxes_for_frame(_early_dropped, frame), settings,
-    )
+    _early_dropped = normalize_detection_boxes_for_frame(_early_dropped, frame)
     stamp_frame_aspect(detections, frame)
     _telemetry_candidates['detected'] = len(detections)
     # Stamp stable track ids on EVERY detection BEFORE the moving/still filter so
@@ -1840,11 +1848,26 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             alertable_object_detections, list(object_alert_detections) + record_only_detections,
             lambda det: rule_rejection_reason(settings, det),
         )
+    _weak_candidates = weak_track_candidates(camera_id, _early_dropped, sample_ts=frame_capture_ts) if _weak_tracking else []
+    if _weak_candidates:
+        stamp_frame_aspect(_weak_candidates, frame)
+        _weak_candidates = filter_detections_for_camera(filter_detections_by_motion_mode(
+            annotate_motion_states(_weak_candidates, diff_mask), diff_mask, object_settings,
+        ), settings)
+        _weak_candidates = drop_animals_on_heads(_weak_candidates, _before_heads)
+        _weak_candidates = drop_people_boxed_as_animals(_weak_candidates, _before_motion_mode, frame_aspect=_frame_aspect)
     _continued = continued_object_detections(
-        camera_id, settings, _before_confirmation, object_alert_detections + record_only_detections,
+        camera_id, settings, _before_confirmation + _weak_candidates, object_alert_detections + record_only_detections,
         sample_ts=frame_capture_ts,
     ) if _zone_match_needed and not camera_motion['active'] else []
-    _continued_by_id = {det['_diag_id']: det for det in _continued}
+    _continued_by_id = {det['_diag_id']: det for det in _continued if '_diag_id' in det}
+    _continued_weak_indices = {det['_weak_detection_index'] for det in _continued if '_weak_detection_index' in det}
+    _early_dropped = _faint_log_entries([
+        det for index, det in enumerate(_early_dropped)
+        if index not in _continued_weak_indices
+        and (not _weak_tracking or float(det.get('confidence') or 0) >= FAINT_LOG_FLOOR
+             or not str(det.get('reason') or '').startswith('Below the detection minimum'))
+    ], settings)
     for diag_id in _continued_by_id:
         _dropped.pop(diag_id, None)
     # Object priority over motion across cycles (see app.motion_object_priority):
@@ -1958,7 +1981,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         ), None)
         _continued_reason = 'Displaying a recent confirmed track below its rule minimum.' if _continued else None
         reason = _motion_hold_reason or _held_reason or _continued_reason or _no_object_match_reason(detections, raw_labels, _monitored_zones)
-        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=[_continued_by_id.get(det.get('_diag_id'), det) for det in detections] + _still_in_view, frame_timestamp=frame_capture_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=[det for det in detections if det.get('_diag_id') not in _continued_by_id] + _still_in_view + _continued, frame_timestamp=frame_capture_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
         _telemetry_finish(_telemetry_mode)
         return None
     _alerts_started = time.perf_counter()
