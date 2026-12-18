@@ -97,6 +97,24 @@ def test_deleting_recording_nulls_event_link(tmp_path):
     assert ev['recording_id'] is None
 
 
+def test_event_with_dangling_recording_link_still_hydrates(tmp_path):
+    """A restored/legacy row can name a recording that no longer exists;
+    listing events must skip that link instead of raising KeyError."""
+    from app.database import EventDatabase
+
+    db = EventDatabase(str(tmp_path / 'ev.sqlite3'))
+    e1 = add_event(db, created_at='2026-06-06T00:00:00+00:00', source='rtsp', snapshot_path=None,
+                      detections=[_det('person')])
+    with db.connect() as conn:
+        conn.execute('UPDATE events SET recording_id = ? WHERE id = ?', (999999, e1))
+
+    ev = db.get_event(e1)
+    assert ev is not None
+    assert ev['recording_id'] == 999999
+    assert ev['recordings'] == []
+    assert ev['recording_status'] == 'none'
+
+
 def test_backfill_links_events_via_primary_alert_and_time_window(tmp_path):
     from app.database import EventDatabase
 

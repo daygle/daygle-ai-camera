@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Any
 
 from app.diagnostics import log_ai_diagnostic
@@ -221,6 +222,12 @@ def _apply(detection: dict[str, Any], result: Any) -> None:
 # embeddings/thumbnails cannot grow without bound. Global rather than
 # per-camera because ``count_unknown_faces`` counts the whole pending queue.
 _MAX_PENDING_CAPTURES = 200
+# Once the queue is seen full, skip the pending-count query for this long. A
+# full queue releases the per-track marker (so the track is retried later),
+# which would otherwise run a database COUNT for every unknown face on every
+# annotation cycle until someone reviews the queue.
+_PENDING_CAP_RECHECK_SECONDS = 10.0
+_pending_cap_full_until = 0.0
 
 
 def _maybe_capture_unknown(
@@ -231,8 +238,13 @@ def _maybe_capture_unknown(
     service: Any,
 ) -> None:
     """Capture an unknown face for the Review workflow (first time per track)."""
+    global _pending_cap_full_until
     # Only capture the first unknown appearance per track.
     with _lock:
+        if time.monotonic() < _pending_cap_full_until:
+            # The review queue was full moments ago; leave the track unmarked
+            # so a sighting after the cool-down offers it again.
+            return
         captured = _captured_unknown.setdefault(camera_id, set())
         if track_id in captured:
             return
@@ -243,6 +255,12 @@ def _maybe_capture_unknown(
         if _state.database is not None:
             count = _state.database.count_unknown_faces(status='pending')
             if count >= _MAX_PENDING_CAPTURES:
+                # Nothing was stored for this track: release the per-track
+                # marker so a later sighting offers it again once the queue
+                # has room (matching the DB-error and queue-full paths below).
+                with _lock:
+                    _captured_unknown.get(camera_id, set()).discard(track_id)
+                    _pending_cap_full_until = time.monotonic() + _PENDING_CAP_RECHECK_SECONDS
                 return
     except Exception as exc:  # noqa: BLE001 - skip this capture; a later sighting retries
         # The cap cannot be checked and the store would fail the same way:

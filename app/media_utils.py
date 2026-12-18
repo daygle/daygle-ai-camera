@@ -212,8 +212,25 @@ def _conversion_lock(file_path: Path) -> threading.Lock:
 
 
 def _fresh_sidecar(file_path: Path, playback_path: Path) -> bool:
-    return (not playback_path.is_symlink() and playback_path.exists() and file_path.exists()
-            and playback_path.stat().st_mtime >= file_path.stat().st_mtime)
+    try:
+        return (not playback_path.is_symlink() and playback_path.exists() and file_path.exists()
+                and playback_path.stat().st_mtime >= file_path.stat().st_mtime)
+    except OSError:
+        # Retention can remove a sidecar between exists() and stat().
+        return False
+
+
+def _recent_playback_failure(file_path: Path, failed_marker: Path) -> bool:
+    try:
+        if failed_marker.is_symlink() or not failed_marker.exists() or not file_path.exists():
+            return False
+        marker_mtime = failed_marker.stat().st_mtime
+        return (
+            marker_mtime >= file_path.stat().st_mtime
+            and time.time() - marker_mtime < PLAYBACK_FAILURE_RETRY_SECONDS
+        )
+    except OSError:
+        return False
 
 
 def recording_stream_path(file_path: Path, *, low_priority: bool = False) -> Path:
@@ -228,11 +245,7 @@ def recording_stream_path(file_path: Path, *, low_priority: bool = False) -> Pat
         # this one waited.
         if _fresh_sidecar(file_path, playback_path):
             return playback_path
-        if (
-            not failed_marker.is_symlink() and failed_marker.exists() and file_path.exists()
-            and failed_marker.stat().st_mtime >= file_path.stat().st_mtime
-            and time.time() - failed_marker.stat().st_mtime < PLAYBACK_FAILURE_RETRY_SECONDS
-        ):
+        if _recent_playback_failure(file_path, failed_marker):
             return file_path
         return _convert_for_playback(file_path, playback_path, failed_marker, low_priority)
 
@@ -252,7 +265,8 @@ def _convert_for_playback(file_path: Path, playback_path: Path, failed_marker: P
             finally:
                 Path(name).unlink(missing_ok=True)
         return file_path
-    failed_marker.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        failed_marker.unlink(missing_ok=True)
     return playback_path if playback_path.exists() else file_path
 
 

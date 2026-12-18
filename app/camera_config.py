@@ -30,6 +30,7 @@ from app.recording_settings import (
 from app.utils import (
     camera_default_name,
     default_camera_detection_settings,
+    normalize_bool_setting,
     normalize_ptz_motion_detection,
 )
 from app.zone_schema import normalize_label_list, normalize_monitoring_zones
@@ -103,8 +104,8 @@ def normalize_camera_settings(
     detection = default_camera_detection_settings()
     if isinstance(camera_settings.get('detection'), dict):
         detection.update(camera_settings['detection'])
-    detection['object_detection_enabled'] = bool(
-        detection.get('object_detection_enabled', True)
+    detection['object_detection_enabled'] = normalize_bool_setting(
+        detection.get('object_detection_enabled'), True,
     )
     detection['ptz_motion_detection'] = normalize_ptz_motion_detection(
         detection.get('ptz_motion_detection'),

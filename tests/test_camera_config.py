@@ -349,6 +349,21 @@ def test_camera_id_renames_delete_yields_no_pairs(cc):
     assert cc.camera_id_renames(_cams('a', 'b', 'c'), _cams('a', 'c')) == []
 
 
+def test_normalize_camera_settings_coerces_object_detection_enabled(cc):
+    """String/None stored values must not be read as truthy/falsy silently:
+    'false' disables detection and None keeps the default (enabled)."""
+    def enabled(value):
+        return cc.normalize_camera_settings(
+            {'detection': {'object_detection_enabled': value}}, index=1,
+        )['detection']['object_detection_enabled']
+
+    assert enabled('false') is False
+    assert enabled('0') is False
+    assert enabled('true') is True
+    assert enabled(None) is True
+    assert enabled(False) is False
+
+
 def test_camera_id_renames_add_yields_no_pairs(cc):
     """An add lengthens the list and must not trigger a rename."""
     assert cc.camera_id_renames(_cams('a', 'b'), _cams('a', 'b', 'z')) == []

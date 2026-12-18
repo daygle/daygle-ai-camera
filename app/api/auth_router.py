@@ -153,7 +153,7 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
 
 
 @router.post('/setup')
-async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(get_auth_enabled)):
+async def setup(request: Request, auth=Depends(get_auth)):
     # Once an administrator exists, setup is permanently closed. Answer that
     # before touching the rate limiter so ordinary POSTs from an already-set-up
     # install (stale links, scanners, browsers retrying a cached form) never
@@ -202,14 +202,14 @@ async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(g
     if not _csrf_double_submit_ok(data, request):
         return await run_in_threadpool(
             setup_page, request, 'Security token expired. Try again.',
-            auth=auth, auth_enabled=auth_enabled,
+            auth=auth,
         )
     if setup_ip:
         setup_limiter.record(setup_ip)
     if data.get('password') != data.get('confirm_password'):
         return await run_in_threadpool(
             setup_page, request, 'Passwords do not match.',
-            auth=auth, auth_enabled=auth_enabled,
+            auth=auth,
         )
     try:
         await run_in_threadpool(
@@ -226,7 +226,6 @@ async def setup(request: Request, auth=Depends(get_auth), auth_enabled=Depends(g
             request,
             'Unable to create the administrator account. Check the submitted values.',
             auth=auth,
-            auth_enabled=auth_enabled,
         )
     return RedirectResponse('/login', status_code=303)
 

@@ -120,19 +120,22 @@ async def update_label_groups(
 
     renames = _validated_renames(payload.get('renames'), normalized)
 
-    db.set_setting('label_groups', normalized, utc_now())
-    refresh_label_groups()
-    if renames:
-        # Zone rules store the group name as text, so a rename must follow it
-        # into every camera or those rules would stop matching anything.
-        # Applying camera settings restarts workers (blocking), so run it in
-        # the threadpool like the cameras router does.
-        await run_in_threadpool(_rename_in_cameras, renames, db, apply_cameras_settings)
-        _rename_group_modes(renames, db)
-    write_audit_log(request, db, 'update', 'settings.label_groups', details={
-        'groups': sorted(normalized),
-        **({'renames': renames} if renames else {}),
-    })
+    def _persist_groups() -> None:
+        db.set_setting('label_groups', normalized, utc_now())
+        refresh_label_groups()
+        if renames:
+            # Zone rules store the group name as text, so a rename must follow
+            # it into every camera or those rules would stop matching anything.
+            # Applying camera settings restarts workers (blocking), so keep the
+            # whole persist path off the event loop.
+            _rename_in_cameras(renames, db, apply_cameras_settings)
+            _rename_group_modes(renames, db)
+        write_audit_log(request, db, 'update', 'settings.label_groups', details={
+            'groups': sorted(normalized),
+            **({'renames': renames} if renames else {}),
+        })
+
+    await run_in_threadpool(_persist_groups)
     return {
         'groups': {name: sorted(members) for name, members in normalized.items()},
         'available_labels': _available_labels(),

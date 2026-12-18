@@ -89,7 +89,14 @@ def is_trusted_proxy(peer: str | None) -> bool:
         address = ipaddress.ip_address(str(peer).split('%', 1)[0])
     except ValueError:
         return peer in _trusted_proxies()
-    return any(address in network for network in _trusted_networks(_trusted_proxies()))
+    candidates = [address]
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        # Dual-stack listeners report an IPv4 peer as ::ffff:a.b.c.d. Match it
+        # against IPv4 trusted-proxy networks too, while still honouring
+        # entries configured in the mapped IPv6 form itself.
+        candidates.append(address.ipv4_mapped)
+    networks = _trusted_networks(_trusted_proxies())
+    return any(candidate in network for candidate in candidates for network in networks)
 
 
 def _auth_enabled() -> bool:

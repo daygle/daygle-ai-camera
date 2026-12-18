@@ -164,14 +164,14 @@ def setup_page(
     error: str | None = None,
     *,
     auth,
-    auth_enabled: bool,
 ):
     """Render the setup page.
 
-    ``auth`` and ``auth_enabled`` must be resolved by the caller. Route
-    handler at :func:`_setup_page_route` injects them via ``Depends()``.
+    ``auth`` must be resolved by the caller. The route handler at
+    :func:`_setup_page_route` injects it via ``Depends()``. Setup is closed
+    once any user exists, even when authentication is disabled.
     """
-    if auth_enabled and auth.users_exist():
+    if auth.users_exist():
         return RedirectResponse('/login', status_code=303)
     error_html = f'<p class="error" role="alert" tabindex="-1" autofocus>{escape(error)}</p>' if error else ''
     return csrf_token_response(
@@ -207,10 +207,9 @@ def _login_page_route(
 def _setup_page_route(
     request: Request,
     auth=Depends(get_auth),
-    auth_enabled: bool = Depends(get_auth_enabled),
 ):
     """Route handler - injects deps and delegates to :func:`setup_page`."""
-    return setup_page(request, auth=auth, auth_enabled=auth_enabled)
+    return setup_page(request, auth=auth)
 
 
 @router.get('/system')

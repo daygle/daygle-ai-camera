@@ -594,6 +594,12 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             chunks_dir.mkdir(parents=True, exist_ok=True)
             if self._attach_continuous_to_ingest(camera_key, stream_url, chunks_dir, chunk_seconds, on_chunk_complete):
                 return True
+            # Falling back to the dedicated recorder: drop any old shared-ingest
+            # request for this camera. A later ingest would otherwise read that
+            # stale entry and record continuous chunks alongside the dedicated
+            # worker, writing two recorders into the same directory.
+            with self._continuous_lock:
+                self._shared_continuous.pop(camera_key, None)
             self._ensure_continuous_chunk_worker(camera_key, stream_url, chunks_dir, chunk_seconds, on_chunk_complete)
             return True
 

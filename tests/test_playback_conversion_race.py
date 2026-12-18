@@ -262,3 +262,33 @@ def test_background_conversion_runs_once_per_clip(tmp_path, monkeypatch):
     mu._preconvert_queue.join()
     assert converted == [('event_4.mp4', True)]
     assert mu.schedule_playback_conversion(None) is False
+
+
+def test_stream_path_tolerates_sidecar_vanishing_during_lookup(tmp_path, monkeypatch):
+    """Retention can delete a playback sidecar between exists() and stat();
+    stream lookup must convert again instead of raising FileNotFoundError."""
+    source = tmp_path / 'event_6.mp4'
+    source.write_bytes(b'video')
+
+    class _VanishingSidecar:
+        def is_symlink(self):
+            return False
+
+        def exists(self):
+            return True
+
+        def stat(self):
+            raise FileNotFoundError('sidecar removed by retention')
+
+    monkeypatch.setattr(mu, 'recording_playback_sidecar_path', lambda _path: _VanishingSidecar())
+    converted = []
+
+    def fake_convert(file_path, *_args, **_kwargs):
+        converted.append(file_path)
+        return file_path
+
+    monkeypatch.setattr(mu, '_convert_for_playback', fake_convert)
+
+    assert mu.recording_stream_path(source) == source
+    assert converted == [source]
+

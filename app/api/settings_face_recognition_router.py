@@ -47,18 +47,20 @@ async def update_face_recognition_settings(
     require_admin(request)
     payload = await read_json_object(request)
     new_settings = validate_face_recognition_settings(payload)
-    db.set_setting('face_recognition', new_settings, utc_now())
+    await run_in_threadpool(db.set_setting, 'face_recognition', new_settings, utc_now())
     available, reason = await run_in_threadpool(reload_service, new_settings)
     from app.face_recognition_service import get_face_recognition_service as _get_service
 
-    response = face_recognition_status(new_settings, _get_service(), db)
+    response = await run_in_threadpool(face_recognition_status, new_settings, _get_service(), db)
     response['reload_succeeded'] = available
     response['reload_error'] = reason
-    write_audit_log(request, db, 'update', 'settings.face_recognition', details={
-        'enabled': new_settings.get('enabled'),
-        'model_path': new_settings.get('model_path'),
-        'model_id': new_settings.get('model_id'),
-    })
+    await run_in_threadpool(
+        write_audit_log, request, db, 'update', 'settings.face_recognition', details={
+            'enabled': new_settings.get('enabled'),
+            'model_path': new_settings.get('model_path'),
+            'model_id': new_settings.get('model_id'),
+        },
+    )
     return response
 
 

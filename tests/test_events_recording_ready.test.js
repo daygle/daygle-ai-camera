@@ -133,6 +133,21 @@ test('the feed schedules no re-check timer for a preparing clip', async () => {
   }
 });
 
+test('a failed AI search shows a failure state, not the empty-results copy', async () => {
+  const page = await eventsPage([], {
+    'GET /api/event-search': { status: 500, body: { detail: 'boom' } },
+  });
+  try {
+    await page.window.runEventSearch('cat');
+    await page.settle();
+    const text = page.$('#eventFeed').textContent;
+    assert.match(text, /Could not search event descriptions/);
+    assert.doesNotMatch(text, /No described events matched/);
+  } finally {
+    page.close();
+  }
+});
+
 test('a user-driven load repaints the rows with the loading placeholder', async () => {
   let release;
   let calls = 0;

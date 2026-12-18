@@ -271,6 +271,27 @@ def test_start_continuous_attaches_to_a_live_ingest(tmp_path, monkeypatch):
         thread.join(timeout=2)
 
 
+def test_fallback_to_dedicated_recorder_clears_stale_shared_request(tmp_path, monkeypatch):
+    """When no live ingest exists, the dedicated recorder must own the camera.
+    A leftover shared-ingest request would make a later ingest record chunks
+    alongside it in the same directory."""
+    service = RecordingService({'storage': {'recordings_dir': str(tmp_path / 'rec')}, 'recording': {}})
+    monkeypatch.setattr(recordings_module.shutil, 'which', lambda _name: '/usr/bin/ffmpeg')
+    started: list[str] = []
+    monkeypatch.setattr(service, '_ensure_continuous_chunk_worker', lambda key, *_a: started.append(key))
+    service._shared_continuous['cam'] = {
+        'chunks_dir': tmp_path / 'chunks', 'chunk_seconds': 3600, 'on_chunk_complete': None,
+    }
+
+    assert service.start_continuous_chunk_recording(
+        stream_url='rtsp://example/stream', camera_id='cam',
+        recording_config={'chunk_duration_seconds': 600},
+    )
+
+    assert started == ['cam']
+    assert 'cam' not in service._shared_continuous
+
+
 def test_video_decode_status_tolerates_sentinel_recording_service(monkeypatch):
     """During a storage/recording settings swap the recording service is a
     ``_SentinelRecordingService``; System > Health must not 500 on it."""

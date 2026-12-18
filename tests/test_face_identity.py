@@ -156,6 +156,53 @@ def test_captured_unknown_pruned_to_present_tracks(monkeypatch):
     assert fi._captured_unknown.get('camCap') is None
 
 
+def test_capture_retries_after_pending_cap_clears(monkeypatch):
+    """A track skipped because the pending-review queue was full must not be
+    marked captured: once room exists, its next sighting can be captured."""
+    from types import SimpleNamespace
+    import app.postprocess_pool as pool
+    import app.state as state
+
+    camera = 'camCapRetry'
+    fi.reset_camera_identities(camera)
+    accepted = []
+
+    def submit(_fn, *args, **_kw):
+        accepted.append(args[1])
+        return True
+
+    class _Database:
+        def __init__(self):
+            self.pending = fi._MAX_PENDING_CAPTURES
+
+        def count_unknown_faces(self, **_kw):
+            return self.pending
+
+    database = _Database()
+    monkeypatch.setattr(state, 'database', database, raising=False)
+    monkeypatch.setattr(pool, 'enrichment_pool', lambda: SimpleNamespace(submit=submit))
+    # Restored at teardown, so the cool-down this test arms never leaks.
+    monkeypatch.setattr(fi, '_pending_cap_full_until', 0.0)
+    crop = np.zeros((20, 20, 3), dtype=np.uint8)
+
+    fi._maybe_capture_unknown(camera, 9, {}, crop, None)
+    assert accepted == []
+    assert 9 not in (fi._captured_unknown.get(camera) or set())
+
+    database.pending = 0
+    # A full queue is not re-counted on every sighting: during the cool-down
+    # the track is skipped without a database query.
+    database.count_unknown_faces = lambda **_kw: pytest.fail('cap re-checked during cool-down')
+    fi._maybe_capture_unknown(camera, 9, {}, crop, None)
+    assert accepted == []
+    del database.count_unknown_faces
+
+    fi._pending_cap_full_until = 0.0  # the cool-down has elapsed
+    fi._maybe_capture_unknown(camera, 9, {}, crop, None)
+    assert accepted == [9]
+    fi.reset_camera_identities(camera)
+
+
 def test_auto_enrich_off_by_default(monkeypatch):
     # With auto-enrichment disabled (the default), even a near-perfect match does
     # NOT enrol a new embedding -- unsupervised enrolment stays opt-in.

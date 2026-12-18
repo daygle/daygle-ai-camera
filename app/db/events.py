@@ -892,14 +892,21 @@ class EventsMixin:
 
         for event_id in event_ids:
             event = events[event_id]
+            # Filter dangling links before sorting: a row from a restored backup
+            # (where SQLite foreign keys are not enforced) can name a missing
+            # recording, and looking it up in the sort key would raise KeyError.
+            linked_recording_ids = [
+                recording_id
+                for recording_id in recording_ids_by_event.get(event_id, set())
+                if recording_id in recordings_by_id
+            ]
             event['recordings'] = [
                 recordings_by_id[recording_id]
                 for recording_id in sorted(
-                    recording_ids_by_event.get(event_id, set()),
+                    linked_recording_ids,
                     key=lambda rid: (str(recordings_by_id[rid].get('started_at') or ''), rid),
                     reverse=True,
                 )
-                if recording_id in recordings_by_id
             ]
             event['recording_status'] = 'linked' if event['recordings'] else 'none'
         return [events[event_id] for event_id in event_ids]

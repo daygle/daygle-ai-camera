@@ -231,7 +231,29 @@ fi
 
 WORK_DIR="$(mktemp -d "${DOWNLOAD_DIR}/daygle-ollama.XXXXXX")"
 STAGE_DIR="$(mktemp -d "${PREFIX}/lib/.ollama-stage.XXXXXX")"
-cleanup() { rm -rf "${WORK_DIR}" "${STAGE_DIR}"; }
+BACKUP_DIR=""
+SERVICE_WAS_ACTIVE=0
+# Put the previous library back (and restart the service it was serving) when
+# an install step fails. BACKUP_DIR is only set while the old library is moved
+# aside, so this is a no-op before that point and after a successful install.
+restore_previous_lib() {
+  if [[ -z "${BACKUP_DIR}" ]]; then return 0; fi
+  if [[ -d "${BACKUP_DIR}/ollama" ]]; then
+    rm -rf "${PREFIX}/lib/ollama"
+    mv "${BACKUP_DIR}/ollama" "${PREFIX}/lib/ollama"
+  fi
+  rm -rf "${BACKUP_DIR}"
+  BACKUP_DIR=""
+  if [[ "${SERVICE_WAS_ACTIVE}" == "1" ]]; then
+    systemctl start ollama || true
+  fi
+}
+cleanup() {
+  # An interrupted install (signal, unexpected error) must restore the old
+  # library, never delete the only copy of it.
+  restore_previous_lib || true
+  rm -rf "${WORK_DIR}" "${STAGE_DIR}"
+}
 trap cleanup EXIT
 
 ARCHIVE="${WORK_DIR}/${ASSET}"
@@ -258,15 +280,28 @@ ensure_user
 if systemctl is-active --quiet ollama; then
   log "Stopping the running ollama service..."
   systemctl stop ollama
+  SERVICE_WAS_ACTIVE=1
 fi
 
 log "Installing to ${PREFIX}..."
-rm -rf "${PREFIX}/lib/ollama"
-if [[ -d "${STAGE_DIR}/lib/ollama" ]]; then
-  mv "${STAGE_DIR}/lib/ollama" "${PREFIX}/lib/ollama"
-  chown -R root:root "${PREFIX}/lib/ollama"
+# Keep the working library until the replacement is in place; restore it if
+# any install step fails so a failed upgrade never leaves Ollama broken.
+if [[ -d "${PREFIX}/lib/ollama" ]]; then
+  BACKUP_DIR="$(mktemp -d "${PREFIX}/lib/.ollama-backup.XXXXXX")"
+  mv "${PREFIX}/lib/ollama" "${BACKUP_DIR}/ollama"
 fi
-install -o root -g root -m 0755 "${STAGE_DIR}/bin/ollama" "${BINARY}"
+if [[ -d "${STAGE_DIR}/lib/ollama" ]]; then
+  mv "${STAGE_DIR}/lib/ollama" "${PREFIX}/lib/ollama" \
+    || { restore_previous_lib; fail "could not install the Ollama libraries; previous install restored."; }
+  chown -R root:root "${PREFIX}/lib/ollama" \
+    || { restore_previous_lib; fail "could not set ownership on the Ollama libraries; previous install restored."; }
+fi
+install -o root -g root -m 0755 "${STAGE_DIR}/bin/ollama" "${BINARY}" \
+  || { restore_previous_lib; fail "could not install the Ollama binary; previous install restored."; }
+if [[ -n "${BACKUP_DIR}" ]]; then
+  rm -rf "${BACKUP_DIR}"
+  BACKUP_DIR=""
+fi
 
 write_unit
 start_service
