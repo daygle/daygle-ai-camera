@@ -164,3 +164,15 @@ test('motion log entries prefer the changed-pixel share over the capped score', 
   assert.match(render({ ...motion, motion_fraction: 0.0005 }), /Motion · &lt;0.1% of zone pixels changed/);
   assert.match(render(motion), /Motion · 100% score/);
 });
+
+test('continued tracks show the actual score and stay out of kept detection totals', () => {
+  const log = load();
+  const track = [{ t: 1, detections: [{
+    label: 'bird', confidence: 0.39, track_id: 1214, motion_state: 'moving',
+    display_only: true, track_continued: true,
+  }] }];
+  const html = log.detectionLogHtml(track);
+  assert.match(html, /Continued track<\/span><strong>Bird 39%<\/strong>/);
+  assert.match(html, /#1214/);
+  assert.deepEqual({ ...log.detectionLogSummary(track) }, { checks: 1, kept: 0, dropped: 0 });
+});

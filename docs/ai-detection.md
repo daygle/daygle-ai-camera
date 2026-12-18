@@ -343,6 +343,19 @@ The animal counts even when no zone watches it. The detection log lists the
 dropped box as "Same object as cat (85%)". AI alert verification can also
 check a Person detection when enabled.
 
+## Continuing confirmed object tracks
+
+Once an object passes confirmation and an alert or recording rule, a weaker
+sighting can keep its box visible on live view and playback for up to three
+seconds after the most recent qualifying sighting. The detection must still
+match the same track, label, zone and rule. Its score can dip down to 60% of
+the rule minimum, with a maximum drop of 20 percentage points. The normal
+detector floor still applies.
+
+The Detection Log shows **Continued track** with the original confidence.
+Continued sightings do not start or extend recordings, create alerts, or
+renew the three-second window. A new track needs its own confirmation.
+
 ## Low-light enhancement and second look
 
 Two opt-in Live Performance settings help the detector on hard frames; see
