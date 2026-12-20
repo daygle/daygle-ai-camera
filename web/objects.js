@@ -105,6 +105,10 @@ const MOTION_BOX_COLOR_KEY = 'motion';
 const DEFAULT_MOTION_BOX_COLOR = '#49e6a3';
 const motionBoxColorInput = document.getElementById('motionBoxColorInput');
 const motionBoxColorReset = document.getElementById('motionBoxColorReset');
+// Sound types use their sound id ('dog_bark') as the key in the same
+// box_colors map; the default mirrors the sound pill colour in styles.css.
+const soundColorsBody = document.getElementById('soundColorsBody');
+const DEFAULT_SOUND_BOX_COLOR = '#a855f7';
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 let groups = {}; // group name -> [member labels]
 let groupModes = {}; // group name -> 'any' | 'moving' | 'still'
@@ -306,6 +310,7 @@ function render(settings) {
     }
   }
   renderMotionBoxColor();
+  renderSoundColors();
   renderTable();
   renderGroupModes();
 }
@@ -327,6 +332,43 @@ motionBoxColorReset?.addEventListener('click', () => {
   renderMotionBoxColor();
   markUnsaved();
 });
+
+function renderSoundColors() {
+  if (!soundColorsBody) return;
+  soundColorsBody.innerHTML = [...SOUND_CLASS_IDS].map((id) => {
+    const name = escapeHtml(titleCase(id.replace(/_/g, ' ')));
+    const color = boxColors[id];
+    return `
+      <tr data-sound-label="${escapeHtml(id)}">
+        <td class="cell-label">${name}</td>
+        <td data-label="Pill Colour">
+          <span class="box-color-cell">
+            <input type="color" class="box-color-input" value="${escapeHtml(color || DEFAULT_SOUND_BOX_COLOR)}" data-sound-box-color="${escapeHtml(id)}" aria-label="Pill colour for ${name}" title="Colour of the ${name} sound pill on Live, playback and snapshots">
+            <button type="button" class="secondary activity-item-action activity-item-action-icon box-color-reset" data-sound-box-color-reset="${escapeHtml(id)}" ${color ? '' : 'hidden'} title="Reset: return ${name} to the default sound pill colour" aria-label="Reset box colour for ${name}">${OBJECT_ICON_RESET}</button>
+          </span>
+        </td>
+      </tr>`;
+  }).join('');
+  soundColorsBody.querySelectorAll('input[data-sound-box-color]').forEach((input) => {
+    input.addEventListener('input', () => {
+      const id = input.dataset.soundBoxColor;
+      boxColors[id] = input.value.toLowerCase();
+      const reset = soundColorsBody.querySelector(`button[data-sound-box-color-reset="${CSS.escape(id)}"]`);
+      if (reset) reset.hidden = false;
+      markUnsaved();
+    });
+  });
+  soundColorsBody.querySelectorAll('button[data-sound-box-color-reset]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.soundBoxColorReset;
+      delete boxColors[id];
+      const input = soundColorsBody.querySelector(`input[data-sound-box-color="${CSS.escape(id)}"]`);
+      if (input) input.value = DEFAULT_SOUND_BOX_COLOR;
+      button.hidden = true;
+      markUnsaved();
+    });
+  });
+}
 
 // ─── Object Groups ────────────────────────────────────────────────────────
 

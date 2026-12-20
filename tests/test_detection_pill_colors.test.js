@@ -20,7 +20,7 @@ const event = (extra = {}) => ({
   trigger_type: 'object',
   trigger_label: 'person',
   metadata: { camera_name: 'Front Door' },
-  detections,
+  detections: [...detections, { label: 'motion', confidence: 0.8, motion_fraction: 0.05 }],
   has_snapshot: true,
   recordings: [{ id: 21425, media_ready: true }],
   ...extra,
@@ -34,8 +34,8 @@ const recording = {
   is_saved: true,
   trigger_type: 'object',
   trigger_label: 'person',
-  labels: ['person', 'car'],
-  detections,
+  labels: ['person', 'car', 'motion'],
+  detections: [...detections, { label: 'motion', confidence: 0.8, motion_fraction: 0.05 }],
   event: { id: 576, metadata: { camera_name: 'Front Door' } },
 };
 const boxColors = { box_colors: { motion: '#49e6a3', person: '#ff0055', car: '#47d6ff', dog_bark: '#ff0055' } };
@@ -69,13 +69,17 @@ test('Snapshot pills use the box colour set on the Objects page', async () => {
     const car = page.$('.detection-object[data-detection-label="car"]');
     assertColored(page, person, '#ff0055');
     assertColored(page, car, '#47d6ff');
+    // The motion pill takes the 'motion' box colour from the same map.
+    const motion = page.$('.detection-motion[data-detection-label="motion"]');
+    assert.ok(motion, 'the motion pill renders');
+    assertColored(page, motion, '#49e6a3');
     assert.equal(page.requestsTo('GET', '/api/overlay/box_colors').length, 1, 'colour map fetched once');
   } finally {
     page.close();
   }
 });
 
-test('Saved Videos pills use the box colour, and sound pills stay uncoloured', async () => {
+test('Saved Videos object, motion and sound pills use the set colours', async () => {
   const savedSound = {
     ...recording,
     id: 21426,
@@ -99,12 +103,13 @@ test('Saved Videos pills use the box colour, and sound pills stay uncoloured', a
     const row = page.$('[data-recording-row="21425"]');
     assertColored(page, row.querySelector('.detection-object[data-detection-label="person"]'), '#ff0055');
     assertColored(page, row.querySelector('.detection-object[data-detection-label="car"]'), '#47d6ff');
-    // The Objects page colour map may carry a sound class key; sound pills
-    // must never take it.
+    const rowMotion = row.querySelector('.detection-motion[data-detection-label="motion"]');
+    assert.ok(rowMotion, 'the motion pill renders beside the object pills');
+    assertColored(page, rowMotion, '#49e6a3');
+    // Each sound type takes its own colour from the sound id key.
     const soundPill = page.$('[data-recording-row="21426"] .detection-sound');
     assert.ok(soundPill, 'the sound event renders a sound pill');
-    assert.equal(soundPill.classList.contains('has-detection-color'), false);
-    assert.equal(soundPill.style.getPropertyValue('--detection-color'), '');
+    assertColored(page, soundPill, '#ff0055');
   } finally {
     page.close();
   }
@@ -142,6 +147,9 @@ test('Timeline clip details pills use the box colour', async () => {
     const details = page.$('#recordingDetails');
     assertColored(page, details.querySelector('.detection-object[data-detection-label="person"]'), '#ff0055');
     assertColored(page, details.querySelector('.detection-object[data-detection-label="car"]'), '#47d6ff');
+    const detailsMotion = details.querySelector('.detection-motion[data-detection-label="motion"]');
+    assert.ok(detailsMotion, 'the motion pill renders in the clip details');
+    assertColored(page, detailsMotion, '#49e6a3');
     assert.equal(page.requestsTo('GET', '/api/overlay/box_colors').length, 1, 'colour map fetched once');
   } finally {
     page.close();
@@ -163,6 +171,37 @@ test('pills keep the default tint when the colour request fails', async () => {
     assert.ok(person, 'the object pill still renders');
     assert.equal(person.classList.contains('has-detection-color'), false);
     assert.equal(person.style.getPropertyValue('--detection-color'), '');
+    const motion = page.$('.detection-motion[data-detection-label="motion"]');
+    assert.ok(motion, 'the motion pill still renders');
+    assert.equal(motion.classList.contains('has-detection-color'), false);
+    assert.equal(motion.style.getPropertyValue('--detection-color'), '');
+  } finally {
+    page.close();
+  }
+});
+
+test('Objects page lists a colour picker for each sound type and saves it', async () => {
+  const page = await loadPage('objects.html', {
+    url: 'http://camera.test/objects',
+    api: {
+      'GET /api/settings/objects': { default_mode: 'moving', labels: {}, box_colors: {}, group_box_colors: {} },
+      'GET /api/settings/ai': { available_labels: ['person'] },
+      'GET /api/settings/label_groups': { groups: {} },
+      'PUT /api/settings/objects': (request) => request.body,
+    },
+  });
+  try {
+    const pickers = page.$$('#soundColorsBody input[data-sound-box-color]');
+    assert.equal(pickers.length, 8, 'one colour picker for each sound type');
+    const dogBark = page.$('#soundColorsBody input[data-sound-box-color="dog_bark"]');
+    assert.ok(dogBark, 'the Dog Bark picker exists');
+    assert.equal(dogBark.value, '#a855f7', 'default sound colour');
+    page.input(dogBark, '#12ab34');
+    page.click('#saveObjectsBtn');
+    await page.settle();
+    const [save] = page.requestsTo('PUT', '/api/settings/objects');
+    assert.ok(save, 'Save sends the object settings');
+    assert.equal(save.body.box_colors.dog_bark, '#12ab34');
   } finally {
     page.close();
   }

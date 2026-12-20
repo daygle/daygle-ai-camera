@@ -222,7 +222,9 @@
 :root.light .detection.detection-object { background: color-mix(in srgb, var(--accent) 12%, transparent); color: #0369a1; border-color: color-mix(in srgb, var(--accent) 35%, transparent); font-weight: 800; }
 :root.light .detection.detection-object.has-detection-color { background: color-mix(in srgb, var(--detection-color) 14%, transparent); color: color-mix(in srgb, var(--detection-color) 45%, #0b1220); border-color: color-mix(in srgb, var(--detection-color) 45%, transparent); }
 :root.light .detection.detection-sound { background: rgba(124,58,237,.16); color: #6d28d9; border-color: rgba(124,58,237,.35); font-weight: 800; }
+:root.light .detection.detection-sound.has-detection-color { background: color-mix(in srgb, var(--detection-color) 14%, transparent); color: color-mix(in srgb, var(--detection-color) 45%, #0b1220); border-color: color-mix(in srgb, var(--detection-color) 45%, transparent); }
 :root.light .detection.detection-motion { background: rgba(5,150,105,.14); color: #047857; border-color: rgba(5,150,105,.35); font-weight: 800; }
+:root.light .detection.detection-motion.has-detection-color { background: color-mix(in srgb, var(--detection-color) 14%, transparent); color: color-mix(in srgb, var(--detection-color) 45%, #0b1220); border-color: color-mix(in srgb, var(--detection-color) 45%, transparent); }
 :root.light .detection.detection-continuous { background: rgba(71,85,105,.12); color: #475569; border-color: rgba(71,85,105,.3); font-weight: 800; }
 :root.light .detection.detection-alert { background: rgba(220,38,38,.12); color: #b91c1c; border-color: rgba(220,38,38,.35); font-weight: 800; }
 :root.light .detection.detection-ai-filtered { background: rgba(71,85,105,.10); color: #334155; border-color: rgba(71,85,105,.35); }
@@ -535,7 +537,9 @@ textarea {
 .detection.detection-object { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
 .detection.detection-object.has-detection-color { background: color-mix(in srgb, var(--detection-color) 14%, transparent); color: var(--detection-color); border-color: color-mix(in srgb, var(--detection-color) 45%, transparent); }
 .detection.detection-sound { background: rgba(168,85,247,.2); color: #a855f7; border: 1px solid rgba(168,85,247,.4); }
+.detection.detection-sound.has-detection-color { background: color-mix(in srgb, var(--detection-color) 14%, transparent); color: var(--detection-color); border-color: color-mix(in srgb, var(--detection-color) 45%, transparent); }
 .detection.detection-motion { background: rgba(45, 212, 191, 0.12); color: #2dd4bf; border: 1px solid rgba(45, 212, 191, 0.4); }
+.detection.detection-motion.has-detection-color { background: color-mix(in srgb, var(--detection-color) 14%, transparent); color: var(--detection-color); border-color: color-mix(in srgb, var(--detection-color) 45%, transparent); }
 .detection.detection-continuous { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
 .detection.detection-alert { background: rgba(239, 68, 68, 0.14); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
 .detection.detection-ai-filtered { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.4); }

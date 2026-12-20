@@ -1043,10 +1043,12 @@ function bindFalsePositiveButtons(root, onChanged) {
 }
 
 // Operator-chosen per-label colours (Objects page), label -> '#rrggbb'.
-// Object pills take their tint from this map so a pill matches the box
-// colour set on the Objects page. The map comes from /api/overlay/box_colors
-// (the same effective map the canvas boxes use, group colours and defaults
-// included). Until it loads - or when it fails - pills keep the accent tint.
+// Object, motion and sound pills take their tint from this map so a pill
+// matches the colour set on the Objects page ('motion' is the reserved key
+// for the Motion Box Colour; sound classes use their sound id, e.g.
+// 'dog_bark'). The map comes from /api/overlay/box_colors (the same effective
+// map the canvas boxes use, group colours and defaults included). Until it
+// loads - or when it fails - pills keep their default tint.
 const DETECTION_PILL_HEX_RE = /^#[0-9a-f]{6}$/i;
 let detectionPillColors = Object.create(null);
 
@@ -1064,14 +1066,16 @@ function applyDetectionPillColor(pill) {
   }
 }
 
-// Re-colour every rendered object pill under ``root`` (default: the page).
+const DETECTION_PILL_SELECTOR = '.detection-object[data-detection-label], .detection-motion[data-detection-label], .detection-sound[data-detection-label]';
+
+// Re-colour every rendered object, motion or sound pill under ``root`` (default: the page).
 function applyDetectionPillColors(root) {
   const scope = root && typeof root.querySelectorAll === 'function' ? root : (typeof document !== 'undefined' ? document : null);
   if (!scope) return;
-  if (typeof scope.matches === 'function' && scope.matches('.detection-object[data-detection-label]')) {
+  if (typeof scope.matches === 'function' && scope.matches(DETECTION_PILL_SELECTOR)) {
     applyDetectionPillColor(scope);
   }
-  scope.querySelectorAll('.detection-object[data-detection-label]').forEach(applyDetectionPillColor);
+  scope.querySelectorAll(DETECTION_PILL_SELECTOR).forEach(applyDetectionPillColor);
 }
 
 // Share the box colour map with the object pills. Called by the loader below
@@ -1125,14 +1129,18 @@ function detectionPill(label, confidence, isSound = false, count = 1) {
   const countText = Number.isFinite(numericCount) && numericCount > 1
     ? ` <span class="detection-count">×${numericCount}</span>`
     : '';
-  if (labelIsSound) {
-    return `<span class="detection detection-sound">🔊 ${escapeHtml(display)}${confidenceText}${countText}</span>`;
-  }
   ensureDetectionPillColors();
-  const colorKey = String(label || '').trim().toLowerCase();
+  // Sound labels use their sound id ('dog_bark') as the colour key, matching
+  // the Sound Colours pickers on the Objects page.
+  const colorKey = labelIsSound
+    ? String(label || '').trim().toLowerCase().replace(/\s+/g, '_')
+    : String(label || '').trim().toLowerCase();
   const color = detectionPillColors[colorKey];
   const colorClass = color ? ' has-detection-color' : '';
   const colorStyle = color ? ` style="--detection-color:${color}"` : '';
+  if (labelIsSound) {
+    return `<span class="detection detection-sound${colorClass}" data-detection-label="${escapeHtml(colorKey)}"${colorStyle}>🔊 ${escapeHtml(display)}${confidenceText}${countText}</span>`;
+  }
   return `<span class="detection detection-object${colorClass}" data-detection-label="${escapeHtml(colorKey)}"${colorStyle}>${DETECTION_EYE_ICON} ${escapeHtml(display)}${confidenceText}${countText}</span>`;
 }
 
@@ -1170,16 +1178,22 @@ function stillAlertBadge(minutes) {
 // reads 100% for most movement and is only the fallback for older clips.
 function motionPill(confidence = null, fraction = null) {
   const numericFraction = fraction == null ? NaN : Number(fraction);
+  // The Objects page stores the motion box colour under the reserved 'motion'
+  // key, so the motion pill takes its tint from the same map as object pills.
+  ensureDetectionPillColors();
+  const color = detectionPillColors.motion;
+  const colorClass = color ? ' has-detection-color' : '';
+  const colorStyle = color ? ` style="--detection-color:${color}"` : '';
   if (Number.isFinite(numericFraction)) {
     const text = formatMotionFraction(numericFraction);
     const title = `${text} of the zone's pixels changed`;
-    return `<span class="detection detection-motion" title="${escapeHtml(title)}">${DETECTION_MOTION_ICON} Motion · ${text}</span>`;
+    return `<span class="detection detection-motion${colorClass}" data-detection-label="motion"${colorStyle} title="${escapeHtml(title)}">${DETECTION_MOTION_ICON} Motion · ${text}</span>`;
   }
   const numericConfidence = confidence == null ? NaN : Number(confidence);
   const confidenceText = Number.isFinite(numericConfidence)
     ? ` · ${Math.round(numericConfidence * 100)}%`
     : '';
-  return `<span class="detection detection-motion">${DETECTION_MOTION_ICON} Motion${confidenceText}</span>`;
+  return `<span class="detection detection-motion${colorClass}" data-detection-label="motion"${colorStyle}>${DETECTION_MOTION_ICON} Motion${confidenceText}</span>`;
 }
 
 // Changed-pixel share as a percentage: one decimal below 10% (small moves

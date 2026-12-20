@@ -75,6 +75,8 @@ const WEB_SHARED_GLOBALS = {
   detectionPill: 'readonly',
   // Shared with overlay.js so object pills match the configured box colours.
   setDetectionPillColors: 'readonly',
+  // web/utils.js - sound class ids, listed on the Objects page colour pickers.
+  SOUND_CLASS_IDS: 'readonly',
   aiTagPills: 'readonly',
   aiDescriptionTip: 'readonly',
   // web/utils.js - false-positive badge and admin toggle (events, snapshots,
