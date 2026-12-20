@@ -50,6 +50,7 @@ const BASE_REPLIES = {
   '/api/config': { cameras: [], camera: null },
   '/api/sound/classes': { classes: [] },
   '/api/sound/status': { running: false, backend: 'none', last_confidences: {} },
+  '/api/settings/objects': { box_colors: {} },
 };
 
 function createSandbox(overrides = {}) {
@@ -113,8 +114,8 @@ test('an empty cameras list becomes the No cameras configured empty state', asyn
   const { els, calls, getElement } = createSandbox();
   await settle();
 
-  assert.deepEqual([...calls].sort(), ['/api/config', '/api/sound/classes'],
-    'loadSounds() asks for the runtime config and the sound classes');
+  assert.deepEqual([...calls].sort(), ['/api/config', '/api/settings/objects', '/api/sound/classes'],
+    'loadSounds() asks for the runtime config, sound classes and sound colours');
   assert.equal(els.get('soundCameraStatusList').innerHTML, NO_CAMERAS_HTML,
     'camera table tells the user to add a camera');
   assert.equal(els.get('soundClassSelect').innerHTML, NO_CLASSES_HTML,

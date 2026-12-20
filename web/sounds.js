@@ -3,6 +3,12 @@ let soundClasses = [];
 let selectedCameraId = '';
 let selectedStatus = null;
 let soundDirty = false;
+let soundColorDirty = false;
+let soundBoxColors = {}; // sound id -> '#rrggbb' (stored in box_colors)
+let loadedObjectSettings = null; // full /api/settings/objects payload, kept for save
+const DEFAULT_SOUND_BOX_COLOR = '#a855f7';
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const SOUND_COLOR_RESET_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v6h6"/></svg>';
 
 requireElements(['soundEnabled', 'soundStatusPanel']);
 
@@ -16,6 +22,8 @@ const soundClassSelect = document.getElementById('soundClassSelect');
 const addSoundClassBtn = document.getElementById('addSoundClassBtn');
 const soundClassEditor = document.getElementById('soundClassEditor');
 const soundEditorTitle = document.getElementById('soundEditorTitle');
+const soundColorsBody = document.getElementById('soundColorsBody');
+const saveSoundColorsBtn = document.getElementById('saveSoundColorsBtn');
 
 // Detection-scope defaults for a newly assigned class. Alert delivery fields
 // (email/push/record/schedule) start off and are configured on the Alerts page.
@@ -408,6 +416,102 @@ function setMessage(text, isError = false) {
   if (text) window.showToast?.(text, isError);
 }
 
+function renderSoundColors() {
+  if (!soundColorsBody) return;
+  const html = [...SOUND_CLASS_IDS].map((id) => {
+    const name = escapeHtml(titleCase(id.replace(/_/g, ' ')));
+    const color = soundBoxColors[id];
+    return `
+      <tr data-sound-label="${escapeHtml(id)}">
+        <td class="cell-label">${name}</td>
+        <td data-label="Pill Colour">
+          <span class="box-color-cell">
+            <input type="color" class="box-color-input" value="${escapeHtml(color || DEFAULT_SOUND_BOX_COLOR)}" data-sound-box-color="${escapeHtml(id)}" aria-label="Pill colour for ${name}" title="Colour of the ${name} sound pill on Live, playback and snapshots">
+            <button type="button" class="secondary activity-item-action activity-item-action-icon box-color-reset" data-sound-box-color-reset="${escapeHtml(id)}" ${color ? '' : 'hidden'} title="Reset: return ${name} to the default sound pill colour" aria-label="Reset box colour for ${name}">${SOUND_COLOR_RESET_ICON}</button>
+          </span>
+        </td>
+      </tr>`;
+  }).join('');
+  soundColorsBody.innerHTML = html;
+  soundColorsBody.querySelectorAll('input[data-sound-box-color]').forEach((input) => {
+    input.addEventListener('input', () => {
+      const id = input.dataset.soundBoxColor;
+      soundBoxColors[id] = input.value.toLowerCase();
+      const reset = soundColorsBody.querySelector(`button[data-sound-box-color-reset="${CSS.escape(id)}"]`);
+      if (reset) reset.hidden = false;
+      markSoundColorDirty();
+    });
+  });
+  soundColorsBody.querySelectorAll('button[data-sound-box-color-reset]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.soundBoxColorReset;
+      delete soundBoxColors[id];
+      const input = soundColorsBody.querySelector(`input[data-sound-box-color="${CSS.escape(id)}"]`);
+      if (input) input.value = DEFAULT_SOUND_BOX_COLOR;
+      button.hidden = true;
+      markSoundColorDirty();
+    });
+  });
+}
+
+function setSoundColorsMessage(text, isError = false) {
+  const message = document.getElementById('soundColorsMessage');
+  if (!message) return;
+  message.textContent = text || '';
+  message.className = isError ? 'error' : 'muted';
+}
+
+function markSoundColorDirty() {
+  soundColorDirty = true;
+  setSoundColorsMessage('Unsaved changes - click Save Sound Colours to apply.');
+}
+
+async function loadSoundColors() {
+  loadedObjectSettings = await api('/api/settings/objects').catch(() => null);
+  soundBoxColors = {};
+  const raw = loadedObjectSettings?.box_colors;
+  if (raw && typeof raw === 'object') {
+    for (const [label, color] of Object.entries(raw)) {
+      if (HEX_COLOR_RE.test(String(color || ''))) soundBoxColors[label] = String(color).toLowerCase();
+    }
+  }
+  soundColorDirty = false;
+  setSoundColorsMessage('');
+  renderSoundColors();
+}
+
+async function saveSoundColors() {
+  if (!loadedObjectSettings) {
+    setSoundColorsMessage('Could not load sound colours. Refresh the page and try again.', true);
+    return;
+  }
+  const boxColors = { ...(loadedObjectSettings.box_colors || {}) };
+  for (const id of SOUND_CLASS_IDS) {
+    if (soundBoxColors[id]) boxColors[id] = soundBoxColors[id];
+    else delete boxColors[id];
+  }
+  const payload = { ...loadedObjectSettings, box_colors: boxColors };
+  delete payload.available_labels;
+  if (saveSoundColorsBtn) saveSoundColorsBtn.disabled = true;
+  try {
+    const result = await api('/api/settings/objects', { method: 'PUT', body: JSON.stringify(payload) });
+    loadedObjectSettings = result;
+    soundBoxColors = {};
+    for (const [label, color] of Object.entries(result?.box_colors || {})) {
+      if (HEX_COLOR_RE.test(String(color || ''))) soundBoxColors[label] = String(color).toLowerCase();
+    }
+    soundColorDirty = false;
+    renderSoundColors();
+    setSoundColorsMessage('Sound colours saved.');
+    window.showToast?.('Sound colours saved.');
+  } catch (err) {
+    if (window.daygleAuth?.redirecting) return;
+    setSoundColorsMessage(err.message, true);
+  } finally {
+    if (saveSoundColorsBtn) saveSoundColorsBtn.disabled = false;
+  }
+}
+
 async function loadSounds() {
   await window.daygleAuthReady;
   soundDirty = false;
@@ -416,6 +520,7 @@ async function loadSounds() {
   const [settings, classPayload] = await Promise.all([
     api('/api/config'),
     api('/api/sound/classes').catch(() => ({ classes: [] })),
+    loadSoundColors(),
   ]);
   soundClasses = classPayload.classes || [];
   cameras = settings.cameras || (settings.camera ? [settings.camera] : []);
@@ -434,13 +539,14 @@ soundCameraStatusList?.addEventListener('click', (event) => {
 soundEnabled.addEventListener('change', () => { markSoundDirty(); renderStatus(); });
 addSoundClassBtn?.addEventListener('click', addSoundClass);
 saveBtn.addEventListener('click', saveSoundDetection);
+saveSoundColorsBtn?.addEventListener('click', saveSoundColors);
 reloadBtn.addEventListener('click', () => loadSounds().catch((err) => {
   if (!window.daygleAuth?.redirecting) setMessage(err.message, true);
 }));
 
 // Warn before leaving with unsaved class/enablement changes.
 window.addEventListener('beforeunload', (event) => {
-  if (!soundDirty) return;
+  if (!soundDirty && !soundColorDirty) return;
   event.preventDefault();
   event.returnValue = '';
 });

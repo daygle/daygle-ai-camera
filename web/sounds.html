@@ -137,6 +137,31 @@
       </div>
     </section>
 
+    <section class="card" id="soundColorsCard">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" aria-hidden="true">🎨</div>
+        <div>
+          <h2>Sound Colours</h2>
+          <p class="settings-section-subtitle">Set the colour of each sound type's detection pill on Live, playback, snapshots, Events, Saved Videos and Timeline. The reset button (↺) returns it to the default purple.</p>
+        </div>
+      </div>
+      <div id="soundColorsMessage" class="muted" style="margin-bottom:8px" aria-live="polite"></div>
+      <div class="cameras-table-wrap">
+        <table class="rule-table">
+          <thead>
+            <tr>
+              <th>Sound</th>
+              <th>Pill Colour</th>
+            </tr>
+          </thead>
+          <tbody id="soundColorsBody"></tbody>
+        </table>
+      </div>
+      <div class="button-row" style="margin-top:16px">
+        <button type="button" id="saveSoundColorsBtn" class="primary">Save Sound Colours</button>
+      </div>
+    </section>
+
   </main>
 
   <script src="/static/nav.js"></script>

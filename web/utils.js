@@ -1131,7 +1131,7 @@ function detectionPill(label, confidence, isSound = false, count = 1) {
     : '';
   ensureDetectionPillColors();
   // Sound labels use their sound id ('dog_bark') as the colour key, matching
-  // the Sound Colours pickers on the Objects page.
+  // the Sound Colours pickers on the Sounds page.
   const colorKey = labelIsSound
     ? String(label || '').trim().toLowerCase().replace(/\s+/g, '_')
     : String(label || '').trim().toLowerCase();

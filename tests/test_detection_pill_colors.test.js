@@ -180,28 +180,37 @@ test('pills keep the default tint when the colour request fails', async () => {
   }
 });
 
-test('Objects page lists a colour picker for each sound type and saves it', async () => {
-  const page = await loadPage('objects.html', {
-    url: 'http://camera.test/objects',
+test('Sounds page lists a colour picker for each sound type and saves it', async () => {
+  const page = await loadPage('sounds.html', {
+    url: 'http://camera.test/sounds',
     api: {
-      'GET /api/settings/objects': { default_mode: 'moving', labels: {}, box_colors: {}, group_box_colors: {} },
-      'GET /api/settings/ai': { available_labels: ['person'] },
-      'GET /api/settings/label_groups': { groups: {} },
+      'GET /api/config': { cameras: [{ id: 'front', name: 'Front Door' }] },
+      'GET /api/sound/classes': { classes: [{ id: 'dog_bark', label: 'Dog Bark' }] },
+      'GET /api/sound/status': {},
+      'GET /api/settings/objects': {
+        default_mode: 'moving',
+        labels: { car: 'still' },
+        box_colors: { person: '#ff0055' },
+        group_box_colors: {},
+      },
       'PUT /api/settings/objects': (request) => request.body,
     },
   });
   try {
+    assert.ok(page.$('#soundColorsCard'), 'the Sound Colours card is on the Sounds page');
     const pickers = page.$$('#soundColorsBody input[data-sound-box-color]');
     assert.equal(pickers.length, 8, 'one colour picker for each sound type');
     const dogBark = page.$('#soundColorsBody input[data-sound-box-color="dog_bark"]');
     assert.ok(dogBark, 'the Dog Bark picker exists');
     assert.equal(dogBark.value, '#a855f7', 'default sound colour');
     page.input(dogBark, '#12ab34');
-    page.click('#saveObjectsBtn');
+    page.click('#saveSoundColorsBtn');
     await page.settle();
     const [save] = page.requestsTo('PUT', '/api/settings/objects');
     assert.ok(save, 'Save sends the object settings');
     assert.equal(save.body.box_colors.dog_bark, '#12ab34');
+    assert.equal(save.body.box_colors.person, '#ff0055', 'object colours are kept');
+    assert.equal(save.body.labels.car, 'still', 'object labels are kept');
   } finally {
     page.close();
   }
