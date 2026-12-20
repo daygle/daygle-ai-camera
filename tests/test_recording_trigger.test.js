@@ -49,12 +49,14 @@ test('the recording list can save and unsave a clip', async () => {
     },
   });
   try {
-    assert.equal(page.text('[data-save-recording="7"]'), 'Save');
+    assert.equal(page.$('[data-save-recording="7"]').dataset.saved, 'false');
+    assert.equal(page.$('[data-save-recording="7"]').getAttribute('aria-label'), 'Save recording #7');
     assert.ok(page.$('[data-delete-recording="7"]'));
     page.click('[data-save-recording="7"]');
     await page.settle();
     assert.deepEqual(page.requestsTo('PUT', '/api/recordings/7/saved')[0].body, { saved: true });
-    assert.equal(page.text('[data-save-recording="7"]'), 'Unsave');
+    assert.equal(page.$('[data-save-recording="7"]').dataset.saved, 'true');
+    assert.equal(page.$('[data-save-recording="7"]').getAttribute('aria-label'), 'Unsave recording #7');
     assert.equal(page.$('[data-delete-recording="7"]'), null);
     page.click('[data-save-recording="7"]');
     await page.settle();
@@ -82,7 +84,8 @@ test('Saved Videos lists protected clips from all dates and refreshes after unsa
   try {
     assert.equal(page.text('h1'), 'Saved Videos');
     assert.equal(page.$('#deleteAllRecordingsBtn').hidden, true);
-    assert.equal(page.text('[data-save-recording="7"]'), 'Unsave');
+    assert.equal(page.$('[data-save-recording="7"]').dataset.saved, 'true');
+    assert.equal(page.$('[data-save-recording="7"]').getAttribute('aria-label'), 'Unsave recording #7');
     assert.ok(page.$('[data-play-recording="7"]'));
     assert.ok(page.$('a[href="/recordings/saved"][aria-current="page"]'));
     const [request] = page.requestsTo('GET', '/api/recordings');

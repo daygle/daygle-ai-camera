@@ -2819,10 +2819,6 @@ input[type="file"] { padding: 10px; }
     padding: 0;
     gap: 0;
   }
-  .cameras-table-wrap .rule-table.activity-table .activity-cell-actions .cell-actions button[data-save-recording] {
-    width: auto;
-    padding-inline: 8px;
-  }
   .cameras-table-wrap .rule-table.activity-table .activity-cell-actions .activity-action-label {
     display: none;
   }
@@ -3522,16 +3518,27 @@ button.activity-item-action.activity-item-action-snapshot:hover {
   border-color: var(--success);
 }
 
-/* Play (cyan/accent): opens the inline clip player. Shared by the dashboard
+/* Play (green): opens the inline clip player. Shared by the dashboard
    feed and the recordings library so the same action reads the same colour. */
 a.activity-item-action.activity-item-action-play,
 button.activity-item-action.activity-item-action-play {
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  color: var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+}
+a.activity-item-action.activity-item-action-play:hover,
+button.activity-item-action.activity-item-action-play:hover {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  border-color: var(--success);
+}
+/* Save (blue): protects a recording from cleanup. Shares the accent blue
+   the Play action used to read. */
+button.activity-item-action.activity-item-action-save {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
 }
-a.activity-item-action.activity-item-action-play:hover,
-button.activity-item-action.activity-item-action-play:hover {
+button.activity-item-action.activity-item-action-save:hover {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   border-color: var(--accent);
 }
@@ -3544,6 +3551,11 @@ button.activity-item-action.activity-item-action-play:hover {
 
 :root.light a.activity-item-action.activity-item-action-play,
 :root.light button.activity-item-action.activity-item-action-play {
+  background: rgba(5, 150, 105, 0.10);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.35);
+}
+:root.light button.activity-item-action.activity-item-action-save {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: #0369a1;
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);

@@ -502,9 +502,14 @@ function recordingRowHtml(recording) {
   const canManage = window.daygleAuth?.user?.role === 'admin';
   const saveLabel = recording.is_saved ? 'Unsave' : 'Save';
   const savedBadge = recording.is_saved ? '<span class="activity-item-type">Saved</span>' : '';
+  // Save / Unsave is icon-only like Delete and Play (name in title and
+  // aria-label). A filled bookmark marks a saved clip.
+  const saveIcon = recording.is_saved
+    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>'
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
   const actions = [
     canManage && (mediaReady || recording.is_saved)
-      ? `<button class="secondary activity-item-action" data-save-recording="${safeId}" data-saved="${Boolean(recording.is_saved)}" type="button" aria-label="${saveLabel} recording #${safeId}">${saveLabel}</button>`
+      ? `<button class="secondary activity-item-action activity-item-action-icon activity-item-action-save" data-save-recording="${safeId}" data-saved="${Boolean(recording.is_saved)}" type="button" title="${saveLabel}" aria-label="${saveLabel} recording #${safeId}">${saveIcon}</button>`
       : '',
     markable ? falsePositiveButton('recording', recording.id, Boolean(falsePositive), { iconOnly: true }) : '',
     // Delete and Play are icon-only (their names are in the title and
