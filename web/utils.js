@@ -1042,6 +1042,61 @@ function bindFalsePositiveButtons(root, onChanged) {
   });
 }
 
+// Operator-chosen per-label colours (Objects page), label -> '#rrggbb'.
+// Object pills take their tint from this map so a pill matches the box
+// colour set on the Objects page. The map comes from /api/overlay/box_colors
+// (the same effective map the canvas boxes use, group colours and defaults
+// included). Until it loads - or when it fails - pills keep the accent tint.
+const DETECTION_PILL_HEX_RE = /^#[0-9a-f]{6}$/i;
+let detectionPillColors = Object.create(null);
+
+// Tint one object pill from the colour map, or clear it back to the default
+// accent when the label has no configured colour.
+function applyDetectionPillColor(pill) {
+  if (!pill || typeof pill.dataset === 'undefined') return;
+  const color = detectionPillColors[String(pill.dataset.detectionLabel || '').trim().toLowerCase()];
+  if (color) {
+    pill.classList.add('has-detection-color');
+    pill.style.setProperty('--detection-color', color);
+  } else {
+    pill.classList.remove('has-detection-color');
+    pill.style.removeProperty('--detection-color');
+  }
+}
+
+// Re-colour every rendered object pill under ``root`` (default: the page).
+function applyDetectionPillColors(root) {
+  const scope = root && typeof root.querySelectorAll === 'function' ? root : (typeof document !== 'undefined' ? document : null);
+  if (!scope) return;
+  if (typeof scope.matches === 'function' && scope.matches('.detection-object[data-detection-label]')) {
+    applyDetectionPillColor(scope);
+  }
+  scope.querySelectorAll('.detection-object[data-detection-label]').forEach(applyDetectionPillColor);
+}
+
+// Share the box colour map with the object pills. Called by the loader below
+// and by overlay.js (setOverlayBoxColors) so playback pages fetch it once.
+function setDetectionPillColors(colors) {
+  const next = Object.create(null);
+  if (colors && typeof colors === 'object') {
+    for (const [label, color] of Object.entries(colors)) {
+      const key = String(label || '').trim().toLowerCase();
+      if (key && DETECTION_PILL_HEX_RE.test(String(color || ''))) next[key] = String(color).toLowerCase();
+    }
+  }
+  detectionPillColors = next;
+  applyDetectionPillColors();
+}
+
+function loadDetectionPillColors() {
+  if (typeof api !== 'function') return Promise.resolve();
+  const ready = window.daygleAuthReady || Promise.resolve();
+  return Promise.resolve(ready)
+    .then(() => api('/api/overlay/box_colors'))
+    .then((payload) => setDetectionPillColors(payload?.box_colors))
+    .catch(() => { /* keep the default accent tint */ });
+}
+
 function detectionPill(label, confidence, isSound = false, count = 1) {
   const labelIsSound = isSound || isSoundLabel(label);
   const display = labelIsSound
@@ -1062,7 +1117,34 @@ function detectionPill(label, confidence, isSound = false, count = 1) {
   if (labelIsSound) {
     return `<span class="detection detection-sound">🔊 ${escapeHtml(display)}${confidenceText}${countText}</span>`;
   }
-  return `<span class="detection detection-object">${DETECTION_EYE_ICON} ${escapeHtml(display)}${confidenceText}${countText}</span>`;
+  const colorKey = String(label || '').trim().toLowerCase();
+  const color = detectionPillColors[colorKey];
+  const colorClass = color ? ' has-detection-color' : '';
+  const colorStyle = color ? ` style="--detection-color:${color}"` : '';
+  return `<span class="detection detection-object${colorClass}" data-detection-label="${escapeHtml(colorKey)}"${colorStyle}>${DETECTION_EYE_ICON} ${escapeHtml(display)}${confidenceText}${countText}</span>`;
+}
+
+// Colour pills rendered after the map arrives (lists stream in, rows are
+// replaced) and re-colour any pills already on the page when it arrives.
+if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+  new MutationObserver((mutations) => {
+    if (!Object.keys(detectionPillColors).length) return;
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (node.nodeType === 1) applyDetectionPillColors(node);
+      }
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+}
+
+// Pages that also load overlay.js get the map from its loader, which passes it
+// here through setDetectionPillColors(). Other pages fetch it once themselves.
+if (typeof document !== 'undefined' && document.addEventListener) {
+  const loadPillColors = () => {
+    if (typeof setOverlayBoxColors !== 'function') loadDetectionPillColors();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadPillColors, { once: true });
+  else loadPillColors();
 }
 
 // Amber "Still N Min" badge for a detection that fired a still-dwell alert

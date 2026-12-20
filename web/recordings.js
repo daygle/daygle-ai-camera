@@ -504,9 +504,7 @@ function recordingRowHtml(recording) {
   const savedBadge = recording.is_saved ? '<span class="activity-item-type">Saved</span>' : '';
   // Save / Unsave is icon-only like Delete and Play (name in title and
   // aria-label). A filled bookmark marks a saved clip.
-  const saveIcon = recording.is_saved
-    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>'
-    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
+  const saveIcon = recordingSaveIcon(Boolean(recording.is_saved));
   const actions = [
     canManage && (mediaReady || recording.is_saved)
       ? `<button class="secondary activity-item-action activity-item-action-icon activity-item-action-save" data-save-recording="${safeId}" data-saved="${Boolean(recording.is_saved)}" type="button" title="${saveLabel}" aria-label="${saveLabel} recording #${safeId}">${saveIcon}</button>`
@@ -839,12 +837,23 @@ async function playRecording(id) {
   }
 }
 
+// Bookmark icon shared by the row Save button and the clip player Save button.
+// Filled when the clip is saved, outline when it is not.
+function recordingSaveIcon(saved) {
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="${saved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`;
+}
+
 function syncPlayerSaveButton() {
   const button = els.clipPlayerSave;
   if (!button) return;
   button.hidden = !activeRecording || window.daygleAuth?.user?.role !== 'admin'
     || (activeRecording.media_ready === false && !activeRecording.is_saved);
-  button.textContent = activeRecording?.is_saved ? 'Unsave' : 'Save';
+  const saved = Boolean(activeRecording?.is_saved);
+  const label = saved ? 'Unsave' : 'Save';
+  button.title = label;
+  button.setAttribute('aria-label', activeRecording ? `${label} recording #${activeRecording.id}` : label);
+  const icon = button.querySelector('svg');
+  if (icon) icon.setAttribute('fill', saved ? 'currentColor' : 'none');
 }
 
 async function setRecordingSaved(button, id, saved) {

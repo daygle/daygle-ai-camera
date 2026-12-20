@@ -41,6 +41,9 @@ function setOverlayBoxColors(colors) {
     }
   }
   _overlayBoxColors = next;
+  // Keep the object pills (detectionPill, utils.js) on the same colour map,
+  // so a pill matches the box colour set on the Objects page.
+  if (typeof setDetectionPillColors === 'function') setDetectionPillColors(next);
 }
 
 function loadOverlayBoxColors() {

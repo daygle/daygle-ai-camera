@@ -73,6 +73,8 @@ const WEB_SHARED_GLOBALS = {
   DETECTION_EYE_ICON: 'readonly',
   DETECTION_MOTION_ICON: 'readonly',
   detectionPill: 'readonly',
+  // Shared with overlay.js so object pills match the configured box colours.
+  setDetectionPillColors: 'readonly',
   aiTagPills: 'readonly',
   aiDescriptionTip: 'readonly',
   // web/utils.js - false-positive badge and admin toggle (events, snapshots,
@@ -215,6 +217,7 @@ const WEB_SHARED_GLOBALS = {
 
   // web/overlay.js - canvas overlay helpers (recordings/timeline playback).
   overlayBoxColorsReady: 'readonly',
+  setOverlayBoxColors: 'readonly',
   overlayColorForDetection: 'readonly',
   drawDetectionBoxesOnCanvas: 'readonly',
   filterObjectPriorityDetections: 'readonly',
