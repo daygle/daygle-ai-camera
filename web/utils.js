@@ -1088,6 +1088,17 @@ function setDetectionPillColors(colors) {
   applyDetectionPillColors();
 }
 
+let detectionPillColorsRequested = false;
+
+// Fetch the map the first time an object pill is actually rendered. Pages with
+// no object pills (Alerts, Sounds, ...) must not make this request.
+function ensureDetectionPillColors() {
+  if (detectionPillColorsRequested) return;
+  if (typeof setOverlayBoxColors === 'function') return; // overlay.js loads it
+  detectionPillColorsRequested = true;
+  loadDetectionPillColors();
+}
+
 function loadDetectionPillColors() {
   if (typeof api !== 'function') return Promise.resolve();
   const ready = window.daygleAuthReady || Promise.resolve();
@@ -1117,6 +1128,7 @@ function detectionPill(label, confidence, isSound = false, count = 1) {
   if (labelIsSound) {
     return `<span class="detection detection-sound">🔊 ${escapeHtml(display)}${confidenceText}${countText}</span>`;
   }
+  ensureDetectionPillColors();
   const colorKey = String(label || '').trim().toLowerCase();
   const color = detectionPillColors[colorKey];
   const colorClass = color ? ' has-detection-color' : '';
@@ -1135,16 +1147,6 @@ if (typeof MutationObserver === 'function' && typeof document !== 'undefined' &&
       }
     }
   }).observe(document.documentElement, { childList: true, subtree: true });
-}
-
-// Pages that also load overlay.js get the map from its loader, which passes it
-// here through setDetectionPillColors(). Other pages fetch it once themselves.
-if (typeof document !== 'undefined' && document.addEventListener) {
-  const loadPillColors = () => {
-    if (typeof setOverlayBoxColors !== 'function') loadDetectionPillColors();
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadPillColors, { once: true });
-  else loadPillColors();
 }
 
 // Amber "Still N Min" badge for a detection that fired a still-dwell alert
