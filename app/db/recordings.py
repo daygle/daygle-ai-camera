@@ -26,6 +26,21 @@ def _recording_false_positive(recording: dict[str, Any]) -> dict[str, Any] | Non
     return recording_false_positive_status(events)
 
 
+class SavedRecordingError(ValueError):
+    """A saved recording must be unsaved before deletion."""
+
+
+def _recording_media_size(file_path: str) -> int:
+    path = safe_storage_path(file_path, roots=('recordings_dir',))
+    if path is None:
+        raise OSError('recording path is outside configured storage')
+    size = path.stat().st_size
+    if size > 0:
+        with contextlib.suppress(OSError):
+            size += recording_playback_sidecar_path(path).stat().st_size
+    return size
+
+
 class RecordingsMixin:
     """CRUD + query helpers for the ``recordings`` and ``recording_labels`` tables.
 
@@ -283,6 +298,7 @@ class RecordingsMixin:
         query: str | None = None,
         face: str | None = None,
         false_positive: str | None = None,
+        saved_only: bool = False,
     ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:
         """Return ``(recordings, next_raw_cursor)`` with stable keyset ordering.
 
@@ -303,6 +319,8 @@ class RecordingsMixin:
         with self.connect() as db:
             conditions: list[str] = []
             params: list[Any] = []
+            if saved_only:
+                conditions.append('r.is_saved = 1')
             resolved_labels = [str(label).strip().lower()] if label else [
                 str(item).strip().lower() for item in (labels or []) if str(item).strip()
             ]
@@ -492,12 +510,12 @@ class RecordingsMixin:
             with self.connect() as db:
                 if last_id is None:
                     rows = db.execute(
-                        "SELECT * FROM recordings ORDER BY id ASC LIMIT ?",
+                        "SELECT * FROM recordings WHERE is_saved = 0 ORDER BY id ASC LIMIT ?",
                         (_SQLITE_BATCH_SIZE,),
                     ).fetchall()
                 else:
                     rows = db.execute(
-                        "SELECT * FROM recordings WHERE id > ? ORDER BY id ASC LIMIT ?",
+                        "SELECT * FROM recordings WHERE id > ? AND is_saved = 0 ORDER BY id ASC LIMIT ?",
                         (last_id, _SQLITE_BATCH_SIZE),
                     ).fetchall()
             if not rows:
@@ -520,29 +538,42 @@ class RecordingsMixin:
             if page_incomplete:
                 ids = [int(r["id"]) for r in page_incomplete]
                 with self.write_slot(), self.connect() as db:
-                    self._purge_recording_children(db, ids)
-                    for batch in _batched(ids):
-                        placeholders = ','.join('?' * len(batch))
-                        db.execute(f"DELETE FROM recordings WHERE id IN ({placeholders})", batch)
-                incomplete.extend(page_incomplete)
+                    incomplete.extend(self._purge_recording_batch(db, ids, None))
         return incomplete
 
-    def delete_all_recordings(self) -> list[dict[str, Any]]:
+    def set_recording_saved(self, recording_id: int, saved: bool) -> bool:
         with self.write_slot(), self.connect() as db:
-            rows = db.execute("SELECT * FROM recordings").fetchall()
-            # Mirror the declared CASCADE / SET NULL (foreign_keys is off): clear
-            # the label join table and detach any alert_history rows first.
-            db.execute("DELETE FROM recording_labels")
-            db.execute("UPDATE alert_history SET recording_id = NULL")
-            db.execute("UPDATE events SET recording_id = NULL")
-            db.execute("DELETE FROM recordings")
+            cursor = db.execute(
+                'UPDATE recordings SET is_saved = ? WHERE id = ?', (int(saved), recording_id),
+            )
+            return cursor.rowcount > 0
+
+    def delete_all_recordings(self, *, include_saved: bool = False) -> list[dict[str, Any]]:
+        with self.write_slot(), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if include_saved:
+                rows = db.execute('SELECT * FROM recordings').fetchall()
+                db.execute('DELETE FROM recording_labels')
+                db.execute('UPDATE alert_history SET recording_id = NULL')
+                db.execute('UPDATE events SET recording_id = NULL')
+                db.execute('DELETE FROM recordings')
+                return [dict(row) for row in rows]
+            rows = db.execute('SELECT * FROM recordings WHERE is_saved = 0').fetchall()
+            unsaved_ids = 'SELECT id FROM recordings WHERE is_saved = 0'
+            db.execute(f'DELETE FROM recording_labels WHERE recording_id IN ({unsaved_ids})')
+            db.execute(f'UPDATE alert_history SET recording_id = NULL WHERE recording_id IN ({unsaved_ids})')
+            db.execute(f'UPDATE events SET recording_id = NULL WHERE recording_id IN ({unsaved_ids})')
+            db.execute('DELETE FROM recordings WHERE is_saved = 0')
             return [dict(row) for row in rows]
 
     def delete_recording(self, recording_id: int) -> dict[str, Any] | None:
         with self.write_slot(), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             row = db.execute("SELECT * FROM recordings WHERE id = ?", (recording_id,)).fetchone()
             if row is None:
                 return None
+            if row['is_saved']:
+                raise SavedRecordingError('Unsave this recording before deleting it.')
             self._purge_recording_children(db, [int(recording_id)])
             db.execute("DELETE FROM recordings WHERE id = ?", (recording_id,))
             return dict(row)
@@ -588,7 +619,7 @@ class RecordingsMixin:
                     candidate_ids = [
                         int(row["id"])
                         for row in db.execute(
-                            "SELECT id FROM recordings WHERE started_at < ? "
+                            "SELECT id FROM recordings WHERE started_at < ? AND is_saved = 0 "
                             "ORDER BY started_at ASC, id ASC LIMIT ?",
                             (bound_older_than, batch_size),
                         ).fetchall()
@@ -606,8 +637,14 @@ class RecordingsMixin:
             # purge commits in its own transaction so slow storage checks do
             # not hold the SQLite write lock. Keyset paging keeps the scan valid
             # while each page's purge candidates are deleted.
+            # Reserve disk space for saved clips before considering evictions.
+            with self.connect() as db:
+                saved_files = db.execute('SELECT file_path FROM recordings WHERE is_saved = 1').fetchall()
             retained_bytes = 0
-            storage_limit_crossed = False
+            for row in saved_files:
+                with contextlib.suppress(OSError):
+                    retained_bytes += _recording_media_size(row['file_path'])
+            storage_limit_crossed = retained_bytes > max_storage_bytes
             last_started_at: str | None = None
             last_id: int | None = None
             while True:
@@ -615,14 +652,14 @@ class RecordingsMixin:
                     if last_id is None:
                         candidates = db.execute(
                             "SELECT id, started_at, created_at, file_path "
-                            "FROM recordings ORDER BY started_at DESC, id DESC LIMIT ?",
+                            "FROM recordings WHERE is_saved = 0 ORDER BY started_at DESC, id DESC LIMIT ?",
                             (batch_size,),
                         ).fetchall()
                     else:
                         candidates = db.execute(
                             "SELECT id, started_at, created_at, file_path "
                             "FROM recordings "
-                            "WHERE (started_at, id) < (?, ?) "
+                            "WHERE (started_at, id) < (?, ?) AND is_saved = 0 "
                             "ORDER BY started_at DESC, id DESC LIMIT ?",
                             (last_started_at, last_id, batch_size),
                         ).fetchall()
@@ -653,10 +690,7 @@ class RecordingsMixin:
                         continue
                     # Grace period: don't treat a recent missing file as an orphan.
                     try:
-                        path = safe_storage_path(row["file_path"], roots=('recordings_dir',))
-                        if path is None:
-                            raise OSError('recording path is outside configured storage')
-                        size = path.stat().st_size
+                        size = _recording_media_size(row["file_path"])
                     except OSError:
                         if not is_within_grace:
                             page_purge_ids.append(recording_id)
@@ -671,11 +705,6 @@ class RecordingsMixin:
                         if not is_within_grace:
                             page_purge_ids.append(recording_id)
                         continue
-                    # A browser-playback transcode (HEVC/incompatible-audio
-                    # cameras) is a second full copy of the clip; leaving
-                    # it out let real disk use reach ~2x the configured cap.
-                    with contextlib.suppress(OSError):
-                        size += recording_playback_sidecar_path(path).stat().st_size
                     retained_bytes += size
                     if retained_bytes > max_storage_bytes:
                         # Same grace rule as above: never evict the media
@@ -715,11 +744,17 @@ class RecordingsMixin:
         """Delete one bounded batch of recordings and return the deleted rows."""
         if not recording_ids:
             return []
+        if not db.in_transaction:
+            db.execute('BEGIN IMMEDIATE')
         placeholders = ','.join('?' * len(recording_ids))
         rows = [dict(row) for row in db.execute(
-            f"SELECT * FROM recordings WHERE id IN ({placeholders})",
+            f"SELECT * FROM recordings WHERE id IN ({placeholders}) AND is_saved = 0",
             recording_ids,
         )]
+        if not rows:
+            return []
+        recording_ids = [int(row['id']) for row in rows]
+        placeholders = ','.join('?' * len(recording_ids))
         if linked_event_ids is not None:
             linked_ids: set[int] = set()
             # Each query uses at most one batch of placeholders, keeping the
@@ -754,6 +789,7 @@ class RecordingsMixin:
 
     def _recording_row(self, row: sqlite3.Row) -> dict[str, Any]:
         recording = dict(row)
+        recording['is_saved'] = bool(recording.get('is_saved'))
         # Parsed for the API; a missing or corrupt value reads as no extensions.
         try:
             parsed = json.loads(recording.get("extensions") or "null")

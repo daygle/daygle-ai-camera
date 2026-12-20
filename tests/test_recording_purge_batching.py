@@ -333,7 +333,7 @@ def test_cleanup_incomplete_recordings_scans_and_deletes_in_bounded_pages(
         ).fetchone()[0] == 0
     cleanup_queries = [
         sql for sql in traced_sql
-        if 'SELECT * FROM recordings' in sql
+        if 'SELECT * FROM recordings' in sql and 'ORDER BY id ASC' in sql
     ]
     assert len(cleanup_queries) >= 4
     assert any(
@@ -450,7 +450,7 @@ def test_size_purge_continuation_seeks_and_keeps_tied_order(
     continuation = [
         sql for sql in traced_sql
         if 'FROM recordings' in sql
-        and 'WHERE' in sql
+        and 'WHERE (started_at, id) <' in sql
         and 'ORDER BY started_at DESC, id DESC' in sql
     ]
     assert len(continuation) == 1
@@ -463,3 +463,43 @@ def test_size_purge_continuation_seeks_and_keeps_tied_order(
         ]
     assert any('SEARCH' in detail and 'idx_recordings_started_at' in detail for detail in plan)
     assert not any(detail.startswith('SCAN') for detail in plan)
+
+
+def test_saved_recordings_survive_age_size_and_stale_cleanup_candidates(tmp_path, monkeypatch):
+    recordings_repo = importlib.import_module('app.db.recordings')
+    monkeypatch.setattr(recordings_repo, 'safe_storage_path', lambda raw, **_kwargs: Path(raw))
+    database = _new_database(tmp_path, 'saved.sqlite3')
+    saved_path, expired_path, recent_path = [
+        tmp_path / name for name in ('saved.mp4', 'expired.mp4', 'recent.mp4')
+    ]
+    for path in (saved_path, expired_path, recent_path):
+        path.write_bytes(b'x' * 100)
+    saved, expired, recent = _bulk_add_recordings(database, [
+        ('2026-01-01T00:00:00+00:00', str(saved_path), None),
+        ('2026-01-01T00:00:00+00:00', str(expired_path), None),
+        ('2026-02-01T00:00:00+00:00', str(recent_path), None),
+    ])
+    assert database.set_recording_saved(saved, True)
+    assert [r['id'] for r in database.purge_recordings(older_than='2026-02-01T00:00:00+00:00')] == [expired]
+    # Saved media uses the same capacity, so both 100-byte clips cannot fit.
+    assert [r['id'] for r in database.purge_recordings(max_storage_bytes=150)] == [recent]
+    # A cleanup pass can have selected the row before the user saved it.
+    with database.connect() as connection:
+        assert database._purge_recording_batch(connection, [saved], None) == []
+    assert database.get_recording(saved)['is_saved'] is True
+
+
+def test_saved_column_migrates_existing_recordings(tmp_path):
+    database = _new_database(tmp_path, 'legacy.sqlite3')
+    existing, = _bulk_add_recordings(database, [
+        ('2026-01-01T00:00:00+00:00', str(tmp_path / 'existing.mp4'), None),
+    ])
+    with database.connect() as connection:
+        connection.execute('DROP INDEX idx_recordings_saved')
+        connection.execute('ALTER TABLE recordings DROP COLUMN is_saved')
+
+    migrated = _new_database(tmp_path, 'legacy.sqlite3')
+    assert migrated.get_recording(existing)['is_saved'] is False
+    assert migrated.set_recording_saved(existing, True)
+    reopened = _new_database(tmp_path, 'legacy.sqlite3')
+    assert reopened.get_recording(existing)['is_saved'] is True

@@ -299,7 +299,7 @@ def delete_runtime_data(
     err = _state.consume_runtime_delete_token(user_id, presented_token)
     if err is not None:
         raise HTTPException(status_code=400, detail=err)
-    recordings = db.delete_all_recordings()
+    recordings = db.delete_all_recordings(include_saved=True)
     delete_recording_files(recordings)
     # Order matters for accurate per-category counts: ``delete_all_events`` now
     # mirrors the schema's ON DELETE CASCADE and clears alert_history +

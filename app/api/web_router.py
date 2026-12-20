@@ -18,6 +18,7 @@ Routes:
 - GET  /events        -- events_page
 - GET  /recordings    -- recordings_page
 - GET  /snapshots     -- snapshots_page
+- GET  /recordings/saved -- saved_recordings_page
 - GET  /recordings/timeline -- recordings_timeline_page
 - GET  /recordings/{recording_id} -- recording_playback_page
 - GET  /models        -- models_page
@@ -264,6 +265,11 @@ def recordings_page(web_dir: Path = Depends(get_web_dir)):
     return _page(web_dir, 'recordings.html')
 
 
+@router.get('/recordings/saved')
+def saved_recordings_page(web_dir: Path = Depends(get_web_dir)):
+    return _page(web_dir, 'recordings.html')
+
+
 @router.get('/snapshots')
 def snapshots_page(web_dir: Path = Depends(get_web_dir)):
     # The Snapshots library: every event that captured a frame, served to any
@@ -280,7 +286,7 @@ def recordings_timeline_page(web_dir: Path = Depends(get_web_dir)):
 @router.get('/recordings/{recording_id}')
 def recording_playback_page(recording_id: str, web_dir: Path = Depends(get_web_dir)):
     # Dedicated, deep-linkable playback page for a single clip. Declared AFTER
-    # ``/recordings/timeline`` so that literal route matches first. A plain
+    # the literal recordings subroutes so they match first. A plain
     # ``str`` path param (not an ``:int`` converter) is used deliberately: the
     # route-coverage invariant in tests/test_api_router_split_invariants.py
     # matches a decorator's template string against the compiled route regex,

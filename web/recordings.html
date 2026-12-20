@@ -13,8 +13,8 @@
     <header class="hero">
       <div>
         <p class="eyebrow">Recorded Clips</p>
-        <h1>Recordings</h1>
-        <p class="muted">Review captured clips, inspect trigger details, and manage recording files.</p>
+        <h1 id="recordingsPageTitle">Recordings</h1>
+        <p id="recordingsPageSummary" class="muted">Review captured clips, inspect trigger details, and manage recording files.</p>
       </div>
       <div class="onnx-hero-mark" aria-hidden="true">
         <span class="onnx-hero-ring onnx-hero-ring-back"></span>
@@ -58,6 +58,7 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Download</span>
           </a>
+          <button id="clipPlayerSave" class="secondary" type="button" hidden>Save</button>
           <button id="clipPlayerClose" class="secondary" type="button" aria-label="Close player">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             <span>Close</span>
@@ -89,12 +90,12 @@
       <div class="settings-section-header">
         <div class="settings-section-icon">🎬</div>
         <div>
-          <h2>Recordings Library</h2>
-          <p class="settings-section-subtitle">Browse, play, and delete recorded clips. Search by keyword, then narrow by time, type, camera, label or face.</p>
+          <h2 id="recordingsLibraryTitle">Recordings Library</h2>
+          <p class="settings-section-subtitle">Browse and manage recorded clips. Search by keyword, then narrow by time, type, camera, label or face.</p>
         </div>
         <div class="button-row recordings-toolbar-actions">
           <button id="deleteAllRecordingsBtn" class="secondary delete-btn" type="button" hidden>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> Delete All Recordings
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> Delete Unsaved Recordings
           </button>
         </div>
       </div>

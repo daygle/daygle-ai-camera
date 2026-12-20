@@ -1421,3 +1421,66 @@ def test_event_payload_describes_the_linked_clips_media_ready_state(monkeypatch,
     ready = database.get_event(event_id)['recordings']
     assert [recording['id'] for recording in ready] == [recording_id]
     assert ready[0]['media_ready'] is True
+
+
+def test_saved_recordings_api_protects_files_and_filters_the_library(tmp_path, monkeypatch):
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    state = _m().state
+    paths = [tmp_path / 'data' / 'recordings' / f'{name}.mp4' for name in ('saved', 'ordinary')]
+    ids = []
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'video')
+        ids.append(state.database.add_recording(
+            event_id=None, camera_id='front', started_at='2026-01-01T00:00:00+00:00',
+            ended_at='2026-01-01T00:00:05+00:00', duration_seconds=5, file_path=str(path),
+            thumbnail_path=None, source='camera', created_at='2026-01-01T00:00:00+00:00',
+        ))
+    saved, ordinary = ids
+
+    server, thread, base_url = _server(app)
+    admin = LocalClient(base_url)
+    try:
+        _setup_admin(admin)
+        admin_headers = {'X-CSRF-Token': _login(admin)}
+        status, _, html = admin.request('/recordings/saved')
+        assert status == 200 and 'recordingsPageTitle' in str(html)
+        assert admin.request(f'/api/recordings/{saved}')[2]['is_saved'] is False
+
+        endpoint = f'/api/recordings/{saved}/saved'
+        status, _, payload = admin.request(endpoint, method='PUT', headers=admin_headers, json_body={'saved': True})
+        assert status == 200 and payload == {'is_saved': True}
+        status, _, payload = admin.request('/api/recordings?saved_only=true&limit=1')
+        assert status == 200
+        assert [item['id'] for item in payload['items']] == [saved]
+        assert payload['items'][0]['is_saved'] is True
+        assert payload['next_cursor'] is None
+        ordinary_cursor = admin.request('/api/recordings?limit=1')[2]['next_cursor']
+        assert admin.request(f'/api/recordings?saved_only=true&cursor={ordinary_cursor}')[0] == 400
+
+        status, _, payload = admin.request(
+            '/api/users', method='POST', headers=admin_headers,
+            json_body={'username': 'savedviewer', 'password': 'Viewer123!', 'role': 'viewer'},
+        )
+        assert status == 200
+        viewer = LocalClient(base_url)
+        viewer_headers = {'X-CSRF-Token': _login(viewer, payload['username'], 'Viewer123!')}
+        assert [item['id'] for item in viewer.request('/api/recordings?saved_only=true')[2]['items']] == [saved]
+        assert viewer.request(endpoint, method='PUT', headers=viewer_headers, json_body={'saved': False})[0] == 403
+
+        status, _, payload = admin.request(f'/api/recordings/{saved}', method='DELETE', headers=admin_headers)
+        assert status == 409 and 'Unsave' in payload['detail']
+        status, _, payload = admin.request('/api/recordings', method='DELETE', headers=admin_headers)
+        assert status == 200 and payload['deleted'] == 1
+        assert admin.request(f'/api/recordings/{ordinary}')[0] == 404
+        assert paths[0].is_file() and not paths[1].exists()
+        status, _, payload = admin.request('/api/recordings/purge', method='POST', headers=admin_headers)
+        assert status == 200 and payload['purged'] == 0
+        assert paths[0].is_file()
+        assert admin.request(endpoint, method='PUT', headers=admin_headers, json_body={'saved': False})[0] == 200
+        assert admin.request('/api/recordings?saved_only=true')[2]['items'] == []
+        assert admin.request(f'/api/recordings/{saved}', method='DELETE', headers=admin_headers)[0] == 200
+        assert not paths[0].exists()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

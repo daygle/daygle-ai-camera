@@ -118,12 +118,12 @@ def app_modules():
 
 
 # ---------------------------------------------------------------------------
-# 1. web_router registration: 23 unique paths.
+# 1. web_router registration.
 # ---------------------------------------------------------------------------
 
 
 def test_web_router_registers_expected_page_paths(app_modules):
-    """web_router should expose exactly 25 unique page-handler paths.
+    """web_router should expose exactly the documented page-handler paths.
 
     One function and one decorator per page; there are no redirect-only
     aliases. ``/events`` is the single activity feed and ``/snapshots`` the
@@ -141,6 +141,7 @@ def test_web_router_registers_expected_page_paths(app_modules):
         "/cameras",
         "/events",
         "/recordings",
+        "/recordings/saved",
         "/snapshots",
         "/recordings/timeline",
         "/recordings/{recording_id}",
@@ -249,6 +250,13 @@ def test_home_events_and_system_pages_over_http(tmp_path, monkeypatch):
         assert events_status == 200
         system_status, _system_headers, system_body = client.request("/system")
         assert system_status == 200 and 'id="cpuValue"' in system_body
+
+        saved_status, _saved_headers, saved_body = client.request("/recordings/saved")
+        assert saved_status == 200 and 'id="recordingsPageTitle"' in saved_body
+        anonymous = LocalClient(base_url)
+        status, headers, _body = anonymous.request("/recordings/saved", follow_redirects=False)
+        assert status in {302, 303, 307}
+        assert LocalClient.header(headers, "Location").startswith("/login")
     finally:
         _server_obj.should_exit = True
         _thread.join(timeout=5)

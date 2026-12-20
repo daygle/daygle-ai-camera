@@ -1309,7 +1309,7 @@ function initSoftwareUpdateSection() {
 initSoftwareUpdateSection();
 
 startCleanBtn?.addEventListener('click', guard(async () => {
-  const confirmed = confirm('Start clean now? This permanently deletes events, recordings, and alerts, while keeping settings and users.');
+  const confirmed = confirm('Start clean now? This permanently deletes events, alerts, and all recordings, including saved videos. Settings and users are kept.');
   if (!confirmed) return;
 
   const phrase = prompt('Type START CLEAN to confirm this irreversible action.');
