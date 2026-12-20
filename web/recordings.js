@@ -1,3 +1,5 @@
+const savedVideosPage = window.location.pathname === '/recordings/saved';
+
 const els = {
   recordings: document.getElementById('recordings'),
   // Mount for the filter bar shared with /events and /snapshots
@@ -14,6 +16,7 @@ const els = {
   showDroppedToggle: document.getElementById('showDroppedToggle'),
   clipPlayerCard: document.getElementById('clipPlayerCard'),
   clipPlayerTitle: document.getElementById('clipPlayerTitle'),
+  clipPlayerSave: document.getElementById('clipPlayerSave'),
   clipPlayerClose: document.getElementById('clipPlayerClose'),
   clipTimeline: document.getElementById('clipTimeline'),
   clipTimelineBar: document.getElementById('clipTimelineBar'),
@@ -391,8 +394,9 @@ function renderRecordings(recordings) {
         '<div class="recordings-empty-icon" aria-hidden="true">' +
           '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>' +
         '</div>' +
-        '<h2>No Recordings Match the Current Filters</h2>' +
-        '<p class="muted">Try resetting the filters, or wait for a new event to be captured.</p>' +
+        (savedVideosPage
+          ? '<h2>No Saved Videos Match the Current Filters</h2><p class="muted">Try resetting the filters or save a clip from Recordings.</p>'
+          : '<h2>No Recordings Match the Current Filters</h2><p class="muted">Try resetting the filters, or wait for a new event to be captured.</p>') +
       '</div>' +
       renderRecordingsFooter();
     recordingsRowsReady = false;
@@ -495,18 +499,26 @@ function recordingRowHtml(recording) {
   // clip with no events (continuous capture) has nothing to mark.
   const falsePositive = recording.false_positive || null;
   const markable = Boolean(recording.event_id != null || (recording.events || []).length);
+  const canManage = window.daygleAuth?.user?.role === 'admin';
+  const saveLabel = recording.is_saved ? 'Unsave' : 'Save';
+  const savedBadge = recording.is_saved ? '<span class="activity-item-type">Saved</span>' : '';
   const actions = [
+    canManage && (mediaReady || recording.is_saved)
+      ? `<button class="secondary activity-item-action" data-save-recording="${safeId}" data-saved="${Boolean(recording.is_saved)}" type="button" aria-label="${saveLabel} recording #${safeId}">${saveLabel}</button>`
+      : '',
     markable ? falsePositiveButton('recording', recording.id, Boolean(falsePositive), { iconOnly: true }) : '',
     // Delete and Play are icon-only (their names are in the title and
     // aria-label) so the actions column fits the table at desktop width.
-    `<button class="secondary activity-item-action activity-item-action-icon activity-item-action-delete" data-delete-recording="${safeId}" type="button" title="Delete" aria-label="Delete recording #${safeId}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>`,
+    canManage && !recording.is_saved
+      ? `<button class="secondary activity-item-action activity-item-action-icon activity-item-action-delete" data-delete-recording="${safeId}" type="button" title="Delete" aria-label="Delete recording #${safeId}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>`
+      : '',
     mediaReady
       ? `<button class="secondary activity-item-action activity-item-action-icon activity-item-action-play" data-play-recording="${safeId}" type="button" title="Play" aria-label="Play recording #${safeId}"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>`
       : '<button class="secondary activity-item-action activity-item-action-icon" disabled title="Preparing..." aria-label="Preparing recording"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></button>',
   ];
   return `
     <tr class="activity-table-row ${typeClass}" data-recording-row="${safeId}">
-      <td class="activity-cell-type"><div class="activity-item-type-row"><span class="activity-item-type">${typeLabel}</span>${falsePositiveBadge(falsePositive)}</div><span class="activity-cell-ref">Recording #${safeId}</span></td>
+      <td class="activity-cell-type"><div class="activity-item-type-row"><span class="activity-item-type">${typeLabel}</span>${savedBadge}${falsePositiveBadge(falsePositive)}</div><span class="activity-cell-ref">Recording #${safeId}</span></td>
       <td class="activity-cell-camera">${escapeHtml(recordingCameraName(recording))}</td>
       <td class="activity-cell-detections"><div class="activity-item-badges">${badges}${faceIdentityPills(collectRecordingFaceIdentities(recording), { countUnknown: false })}${aiTagPills(recording.ai_labels)}${recordingDescriptionTip(recording)}</div></td>
       <td class="activity-cell-zone">${zoneCell}</td>
@@ -782,6 +794,7 @@ function hideInlinePlayer() {
 async function playRecording(id) {
   const recording = await api(`/api/recordings/${id}`);
   activeRecording = recording;
+  syncPlayerSaveButton();
   renderRecordingDetails(recording);
   renderDetectionLog(recording);
   if (els.videoModalSubtitle) {
@@ -818,6 +831,50 @@ async function playRecording(id) {
       return;
     }
     window.showToast?.(`Unable to play recording #${id}: ${error?.message || 'media playback failed'}.`, true);
+  }
+}
+
+function syncPlayerSaveButton() {
+  const button = els.clipPlayerSave;
+  if (!button) return;
+  button.hidden = !activeRecording || window.daygleAuth?.user?.role !== 'admin'
+    || (activeRecording.media_ready === false && !activeRecording.is_saved);
+  button.textContent = activeRecording?.is_saved ? 'Unsave' : 'Save';
+}
+
+async function setRecordingSaved(button, id, saved) {
+  button.disabled = true;
+  try {
+    const result = await api(`/api/recordings/${id}/saved`, {
+      method: 'PUT',
+      body: JSON.stringify({ saved }),
+    });
+    if (String(activeRecording?.id) === String(id)) {
+      activeRecording.is_saved = result.is_saved;
+      syncPlayerSaveButton();
+    }
+    const recording = currentRecordings.find((item) => String(item.id) === String(id));
+    if (recording) recording.is_saved = result.is_saved;
+    if (savedVideosPage) {
+      await reloadRecordings();
+    } else if (recording) {
+      const row = els.recordings.querySelector(`[data-recording-row="${CSS.escape(String(id))}"]`);
+      if (row) {
+        const restoreFocus = row.contains(document.activeElement);
+        row.outerHTML = recordingRowHtml(recording);
+        bindRecordingButtons();
+        if (restoreFocus) {
+          els.recordings.querySelector(`[data-save-recording="${CSS.escape(String(id))}"]`)?.focus();
+        }
+      }
+    }
+    window.showToast?.(result.is_saved
+      ? `Recording #${id} saved and protected from cleanup.`
+      : `Recording #${id} unsaved and eligible for cleanup.`);
+  } catch (error) {
+    if (!window.daygleAuth?.redirecting) window.showToast?.(error.message, true);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -862,15 +919,15 @@ async function loadAuth() {
   await window.daygleAuthReady;
   // The "Delete all" button only exists on the list page, not the dedicated
   // playback page, so guard its presence before wiring it up.
-  if (window.daygleAuth.user?.role === 'admin' && els.deleteAllRecordingsBtn) {
+  if (!savedVideosPage && window.daygleAuth.user?.role === 'admin' && els.deleteAllRecordingsBtn) {
     els.deleteAllRecordingsBtn.hidden = false;
     els.deleteAllRecordingsBtn.addEventListener('click', async () => {
-      if (!confirm('Delete ALL recordings and media files? Settings, users, and rules will not be changed.')) return;
+      if (!confirm('Permanently delete all unsaved recordings and their media files?')) return;
       try {
         const result = await api('/api/recordings', { method: 'DELETE' });
         await loadRecordings();
         const deletedCount = Number(result?.deleted || 0);
-        window.showToast?.(`Deleted ${deletedCount} recording${deletedCount === 1 ? '' : 's'}. Settings were not changed.`);
+        window.showToast?.(`Deleted ${deletedCount} unsaved recording${deletedCount === 1 ? '' : 's'}.`);
       } catch (error) {
         // Skip UI updates if api() triggered a 401 redirect
         if (window.daygleAuth?.redirecting) return;
@@ -945,6 +1002,7 @@ function recordingsQueryParams(query) {
 async function loadRecordings() {
   const query = filters ? filters.query() : libraryDefaultQuery();
   const params = recordingsQueryParams(query);
+  if (savedVideosPage) params.set('saved_only', 'true');
   // The backend strips generic trigger words (motion/alert/human/object/none/
   // off/continuous) from `recording.labels`, so a server-side `label=motion`
   // query returns nothing. The Motion label and the Motion / Continuous /
@@ -1079,6 +1137,13 @@ if (els.clipOverlayToggle) {
 } // end if (els.clipPlayer)
 
 els.clipPlayerClose?.addEventListener('click', () => hideInlinePlayer());
+els.clipPlayerSave?.addEventListener('click', () => {
+  if (activeRecording) setRecordingSaved(els.clipPlayerSave, activeRecording.id, !activeRecording.is_saved);
+});
+els.recordings?.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-save-recording]');
+  if (button) setRecordingSaved(button, button.dataset.saveRecording, button.dataset.saved !== 'true');
+});
 
 els.detectionLogBody?.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-seek]');
@@ -1125,12 +1190,20 @@ if (autoPlayId && playbackPageMatch) {
   history.replaceState(null, '', '/recordings');
 }
 
+if (savedVideosPage) {
+  document.title = 'Saved Videos - Daygle AI Camera';
+  document.getElementById('recordingsPageTitle').textContent = 'Saved Videos';
+  document.getElementById('recordingsPageSummary').textContent = 'Saved videos stay out of automatic cleanup.';
+  document.getElementById('recordingsLibraryTitle').textContent = 'Saved Videos Library';
+}
+
 loadAuth().then(async () => {
   if (els.filterMount) {
     filters = createLibraryFilters({
       mount: els.filterMount,
       kind: 'recordings',
-      noun: 'recordings',
+      noun: savedVideosPage ? 'saved videos' : 'recordings',
+      defaultRange: savedVideosPage ? 'all' : 'today',
       types: ['all', 'object', 'motion', 'sound', 'continuous'],
       // Motion-only clips carry no concrete label, so Motion is offered
       // explicitly (it filters client-side, see loadRecordings).

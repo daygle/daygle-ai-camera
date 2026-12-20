@@ -72,10 +72,10 @@ function libraryLocalBoundary(dateString, timeString, endOfMinute) {
   return new Date(year, month - 1, day, hour, minute, endOfMinute ? 59 : 0, endOfMinute ? 999 : 0);
 }
 
-function libraryDefaultState() {
+function libraryDefaultState(defaultRange = 'today') {
   return {
     q: '',
-    range: 'today',
+    range: defaultRange,
     dateFrom: '',
     timeFrom: LIBRARY_TIME_FROM_DEFAULT,
     dateTo: '',
@@ -165,9 +165,9 @@ function libraryControls(options = {}) {
 
 // Parse the URL query string into a filter state. Accepts the historical deep
 // links (?label=, ?camera_id=, ?face=) that other pages already emit.
-function libraryStateFromSearch(search, types, controls = libraryControls()) {
+function libraryStateFromSearch(search, types, controls = libraryControls(), defaultRange = 'today') {
   const params = new URLSearchParams(search || '');
-  const state = libraryDefaultState();
+  const state = libraryDefaultState(defaultRange);
   if (!controls.range) params.delete('range');
   const ranges = new Set(LIBRARY_RANGES.map((range) => range.value));
   if (params.get('q')) state.q = params.get('q').slice(0, 300);
@@ -196,7 +196,7 @@ function libraryStateFromSearch(search, types, controls = libraryControls()) {
 
 // Write the non-default parts of a state back into a query string, keeping
 // any unrelated parameters (e.g. /recordings?recording_id=) intact.
-function librarySearchFromState(state, currentSearch, controls = libraryControls()) {
+function librarySearchFromState(state, currentSearch, controls = libraryControls(), defaultRange = 'today') {
   const params = new URLSearchParams(currentSearch || '');
   const owned = ['q', 'type', 'label', 'face', 'alerted'];
   if (controls.range) owned.push('range', 'from', 'to');
@@ -212,7 +212,7 @@ function librarySearchFromState(state, currentSearch, controls = libraryControls
     if (state.dateFrom) params.set('from', `${state.dateFrom}T${state.timeFrom || LIBRARY_TIME_FROM_DEFAULT}`);
     if (state.dateTo) params.set('to', `${state.dateTo}T${state.timeTo || LIBRARY_TIME_TO_DEFAULT}`);
     if (!state.dateFrom && !state.dateTo) params.set('range', 'custom');
-  } else if (state.range !== 'today') {
+  } else if (state.range !== defaultRange) {
     params.set('range', state.range);
   }
   if (state.type && state.type !== 'all') params.set('type', state.type);
@@ -241,7 +241,8 @@ function createLibraryFilters(options) {
   // page to call controller.setFacets() with options it computed itself.
   const facetsFromApi = options.facets !== 'manual';
   const cameraNames = new Map();
-  let state = libraryStateFromSearch(window.location?.search || '', types, controls);
+  const defaultRange = options.defaultRange || 'today';
+  let state = libraryStateFromSearch(window.location?.search || '', types, controls, defaultRange);
   let searchTimer = null;
   let facetsSession = 0;
   // AbortController for the in-flight facets request; superseded requests
@@ -437,13 +438,13 @@ function createLibraryFilters(options) {
     els.chips.innerHTML = chips.map((chip) => (
       `<button type="button" class="library-chip" data-library-chip="${chip.key}" aria-label="Remove filter ${escapeHtml(chip.text)}"><span>${escapeHtml(chip.text)}</span><span aria-hidden="true">×</span></button>`
     )).join('');
-    els.clear.hidden = !chips.length && state.range === 'today';
+    els.clear.hidden = !chips.length && state.range === defaultRange;
   }
 
   function commit(reason) {
     syncControls();
     try {
-      const search = librarySearchFromState(state, window.location.search, controls);
+      const search = librarySearchFromState(state, window.location.search, controls, defaultRange);
       if (search !== window.location.search) {
         history.replaceState(history.state, '', `${window.location.pathname}${search}${window.location.hash || ''}`);
       }
@@ -601,17 +602,17 @@ function createLibraryFilters(options) {
   els.chips.addEventListener('click', (event) => {
     const chip = event.target.closest('[data-library-chip]');
     if (!chip) return;
-    const defaults = libraryDefaultState();
+    const defaults = libraryDefaultState(defaultRange);
     const key = chip.dataset.libraryChip;
     if (key === 'range') {
-      update({ range: 'today', dateFrom: '', dateTo: '', timeFrom: defaults.timeFrom, timeTo: defaults.timeTo }, 'range');
+      update({ range: defaults.range, dateFrom: '', dateTo: '', timeFrom: defaults.timeFrom, timeTo: defaults.timeTo }, 'range');
     } else {
       update({ [key]: defaults[key] }, key === 'q' ? 'search' : 'filter');
     }
   });
   els.clear.addEventListener('click', () => {
-    const rangeChanged = state.range !== 'today';
-    state = libraryDefaultState();
+    const rangeChanged = state.range !== defaultRange;
+    state = libraryDefaultState(defaultRange);
     commit(rangeChanged ? 'range' : 'filter');
   });
 

@@ -465,7 +465,7 @@ class FalsePositivesMixin:
         """
         recording_count = db.execute(
             f"""SELECT COUNT(*) AS count FROM recordings r
-                WHERE r.ended_at < ? AND r.source != 'upload'
+                WHERE r.ended_at < ? AND r.source != 'upload' AND r.is_saved = 0
                   AND {recording_false_positive_condition('r', include_ai=include_ai, include_viewers=include_viewers)}""",
             [older_than],
         ).fetchone()['count']
@@ -486,7 +486,7 @@ class FalsePositivesMixin:
         limit_sql = '' if limit is None else f' LIMIT {max(1, int(limit))}'
         recording_ids = [int(row['id']) for row in db.execute(
             f"""SELECT r.id FROM recordings r
-                WHERE r.ended_at < ? AND r.source != 'upload'
+                WHERE r.ended_at < ? AND r.source != 'upload' AND r.is_saved = 0
                   AND {recording_false_positive_condition('r', include_ai=include_ai, include_viewers=include_viewers)}
                 ORDER BY r.started_at ASC, r.id ASC{limit_sql}""",
             [older_than],
@@ -514,6 +514,7 @@ class FalsePositivesMixin:
         """
         older_than = _normalize_iso_to_utc(older_than) or older_than
         with self.write_slot(), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             recording_ids, standalone_ids = self._purgeable_false_positive_ids(
                 db, older_than, include_ai=include_ai, include_viewers=include_viewers, limit=limit,
             )
@@ -525,8 +526,9 @@ class FalsePositivesMixin:
                     f'SELECT * FROM recordings WHERE id IN ({placeholders})', batch,
                 ).fetchall())
                 event_ids.extend(int(row['id']) for row in db.execute(
-                    f'SELECT e.id FROM events e WHERE e.recording_id IN ({placeholders}) '
-                    f'OR e.id IN (SELECT event_id FROM recordings WHERE id IN ({placeholders}))',
+                    f'SELECT e.id FROM events e WHERE (e.recording_id IN ({placeholders}) '
+                    f'OR e.id IN (SELECT event_id FROM recordings WHERE id IN ({placeholders}))) '
+                    f'AND NOT EXISTS (SELECT 1 FROM recordings r WHERE r.is_saved = 1 AND {_LINK.format(r="r")})',
                     [*batch, *batch],
                 ).fetchall())
             event_ids = sorted(set(event_ids))

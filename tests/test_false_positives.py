@@ -680,3 +680,21 @@ def test_genuine_reclassifications_still_apply(fp, db, label, instead):
     record = fp.check_event(event, _settings(), verifier=verifier)
     assert record['status'] == 'reclassified'
     assert record['reclassified'] == {label: instead}
+
+
+def test_saved_false_positive_recording_and_its_event_survive_cleanup(db):
+    saved = _recording(db)
+    saved_event = _event(db, [PERSON], recording_id=saved)
+    db.set_event_false_positive(saved_event, True, by='user')
+    db.set_recording_saved(saved, True)
+
+    stats = db.false_positive_stats(_iso(24 * 7), older_than=_iso(24))
+    assert (stats['purgeable_recordings'], stats['purgeable_events']) == (0, 0)
+    assert db.purge_false_positives(older_than=_iso(24)) == ([], [])
+    assert db.get_recording(saved)['is_saved'] is True
+    assert db.get_event(saved_event) is not None
+
+    db.set_recording_saved(saved, False)
+    recordings, events = db.purge_false_positives(older_than=_iso(24))
+    assert [recording['id'] for recording in recordings] == [saved]
+    assert [event['id'] for event in events] == [saved_event]

@@ -362,6 +362,7 @@ class EventDatabase(
                     created_at TEXT NOT NULL,
                     owner_user_id INTEGER,
                     extensions TEXT,
+                    is_saved INTEGER NOT NULL DEFAULT 0,
                     FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE SET NULL,
                     FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE SET NULL
                 );
@@ -510,6 +511,10 @@ class EventDatabase(
                 CREATE INDEX IF NOT EXISTS idx_unknown_faces_created ON unknown_faces(created_at);
                 """
             )
+
+            if not any(row['name'] == 'is_saved' for row in db.execute('PRAGMA table_info(recordings)')):
+                db.execute('ALTER TABLE recordings ADD COLUMN is_saved INTEGER NOT NULL DEFAULT 0')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_recordings_saved ON recordings(started_at, id) WHERE is_saved = 1')
 
             # Seed recording_labels for installs upgrading from a pre-multi-label schema.
             # Resolved through MRO: this method lives on RecordingsMixin, which

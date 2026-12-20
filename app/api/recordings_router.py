@@ -11,10 +11,12 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel, StrictBool
 
 from app.auth_gates import require_admin, require_user
 from app.camera_config import normalize_camera_id
 from app.config_facades import effective_cameras_config, effective_recording_config
+from app.db.recordings import SavedRecordingError
 from app.deps import get_database
 from app.pagination import decode_cursor, encode_cursor
 from app.media_utils import (
@@ -152,6 +154,7 @@ def recordings(
     face: str | None = Query(None, max_length=200, description='Recognised face: any, unknown, id:<person_id> or name:<name>.'),
     q: str | None = Query(None, max_length=300, description='Keywords; every word must appear in the camera, a label, or a linked event (zone, AI tag/description, face name).'),
     false_positive: str | None = Query(None, pattern='^(only|hide)$', description='False positives: only to list just them, hide to leave them out.'),
+    saved_only: bool = False,
     db=Depends(get_database),
 ):
     # M1 fix: defence-in-depth - middleware already enforces a session
@@ -171,8 +174,9 @@ def recordings(
     labels: list[str] | None = None
     if label:
         labels = [part.strip().lower() for part in str(label).split(',') if part.strip()]
+    cursor_scope = 'saved-recordings' if saved_only else 'recordings'
     try:
-        decoded = decode_cursor(cursor, 'recordings', sort) if cursor else None
+        decoded = decode_cursor(cursor, cursor_scope, sort) if cursor else None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     owner_user_id = None if session_role == 'admin' else session_user_id
@@ -190,11 +194,12 @@ def recordings(
         query=q,
         face=face,
         false_positive=false_positive,
+        saved_only=saved_only,
     )
     return {
         'items': results,
         'next_cursor': (
-            encode_cursor('recordings', sort, next_cursor[0], next_cursor[1])
+            encode_cursor(cursor_scope, sort, next_cursor[0], next_cursor[1])
             if next_cursor else None
         ),
     }
@@ -412,6 +417,22 @@ def download_recording(request: Request, recording_id: DbRowId, db=Depends(get_d
     )
 
 
+class RecordingSavedUpdate(BaseModel):
+    saved: StrictBool
+
+
+@router.put('/api/recordings/{recording_id}/saved')
+def update_recording_saved(recording_id: DbRowId, payload: RecordingSavedUpdate, request: Request,
+                           db=Depends(get_database)):
+    recording = _visible_recording(require_admin(request), db, recording_id)
+    if payload.saved and not recording['is_saved'] and not recording['media_ready']:
+        raise HTTPException(status_code=409, detail='The recording must be available before you can save it.')
+    if not db.set_recording_saved(recording_id, payload.saved):
+        raise HTTPException(status_code=404, detail='Recording not found')
+    write_audit_log(request, db, 'save' if payload.saved else 'unsave', 'recording', recording_id)
+    return {'is_saved': payload.saved}
+
+
 @router.delete('/api/recordings/{recording_id}')
 def delete_recording(recording_id: DbRowId, request: Request, db=Depends(get_database)):
     user = require_admin(request)
@@ -431,7 +452,10 @@ def delete_recording(recording_id: DbRowId, request: Request, db=Depends(get_dat
         owner_id = recording.get('owner_user_id')
         if owner_id is not None and int(owner_id) != int(user.get('id') or 0):
             raise HTTPException(status_code=404, detail='Recording not found')
-    deleted = db.delete_recording(recording_id)
+    try:
+        deleted = db.delete_recording(recording_id)
+    except SavedRecordingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if deleted is None:
         raise HTTPException(status_code=404, detail='Recording not found')
     delete_recording_files([deleted])

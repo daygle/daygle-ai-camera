@@ -2819,6 +2819,10 @@ input[type="file"] { padding: 10px; }
     padding: 0;
     gap: 0;
   }
+  .cameras-table-wrap .rule-table.activity-table .activity-cell-actions .cell-actions button[data-save-recording] {
+    width: auto;
+    padding-inline: 8px;
+  }
   .cameras-table-wrap .rule-table.activity-table .activity-cell-actions .activity-action-label {
     display: none;
   }
