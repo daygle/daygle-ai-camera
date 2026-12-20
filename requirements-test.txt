@@ -7,11 +7,11 @@
 #
 # Used by scripts/install_test_deps.sh and the web-auth job in
 # .github/workflows/python-app.yml, so a local run and CI resolve the same set.
-fastapi>=0.168.0,<1.0
-uvicorn>=0.56.0,<1.0
-PyYAML>=6.0.4,<7.0
+fastapi>=0.168.3,<1.0
+uvicorn>=0.58.0,<1.0
+PyYAML>=6.0.5,<7.0
 bcrypt>=5.1.0,<6.0
-python-multipart>=0.0.34,<1.0
+python-multipart>=0.0.37,<1.0
 numpy>=2.2.6,<2.3
 opencv-python-headless>=5.1.0.95,<6.0
 Pillow>=13.0.0,<14.0

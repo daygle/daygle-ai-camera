@@ -1,6 +1,6 @@
-fastapi>=0.168.0,<1.0
-uvicorn[standard]>=0.56.0,<1.0
-PyYAML>=6.0.4,<7.0
+fastapi>=0.168.3,<1.0
+uvicorn[standard]>=0.58.0,<1.0
+PyYAML>=6.0.5,<7.0
 bcrypt>=5.1.0,<6.0  # 5.0+ raises ValueError for passwords > 72 bytes (guard in auth.py)
 # numpy 2.3 raised its minimum to Python 3.11 (now the project floor) and 2.5
 # to Python 3.12. The ceiling below 2.3 is held for now as a deliberate
@@ -21,7 +21,7 @@ numpy>=2.2.6,<2.3
 # in scripts/install_python_deps.sh -- bump both together, and only after
 # confirming the target GPUs are still supported by the newer release.
 onnxruntime>=1.20.1,<1.21
-onnx>=1.23.2,<2.0
+onnx>=1.24.0,<2.0
 # torch.onnx._internal.exporter (used by Ultralytics YOLO.export)
 # imports onnxscript at module load; not pulled in by ``onnx`` itself.
 onnxscript>=0.7.2,<1.0
@@ -126,7 +126,7 @@ onnxscript>=0.7.2,<1.0
 # (quantize=16) export needs a CUDA host and was not A/B-checked. The
 # Pascal-sensitive pins (onnxruntime <1.21, the nvidia-*-cu12 wheels) are
 # untouched.
-# Pinned at 8.4.233; re-run the A/B export check before bumping this exact pin.
+# Pinned at 8.4.237; re-run the A/B export check before bumping this exact pin.
 ultralytics==8.4.237
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
@@ -141,10 +141,10 @@ ultralytics==8.4.237
 # major bump gets the same review.
 # Ultralytics requires this wheel. Install only one provider of the cv2 package.
 opencv-python>=5.1.0.95,<6.0
-python-multipart>=0.0.34,<1.0
+python-multipart>=0.0.37,<1.0
 sounddevice>=0.5.6,<1.0
 # CPU-only YAMNet sound classifier runtime.
-ai-edge-litert>=2.4.1,<3.0
+ai-edge-litert>=2.5.0,<3.0
 # PEP 615 IANA tzdata for zoneinfo. Windows hosts ship no IANA database, so
 # without this package every non-UTC ZoneInfo(...) lookup fails: camera
 # timezone validation, the solar sunrise/sunset suggestion, and per-camera
