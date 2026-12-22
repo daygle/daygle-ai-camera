@@ -3513,19 +3513,19 @@ a.secondary.activity-item-action {
   font-size: 13px;
 }
 
-/* Coloured row actions on the events page: Snapshot (green - matches the
-   annotated snapshot image) and Recording (violet). Element-prefixed
-   selectors keep the specificity above ``a.secondary`` so the tint wins. */
+/* Coloured row actions on the events and snapshots pages: Snapshot (blue -
+   same tint as Save) and Recording (violet). Element-prefixed selectors keep
+   the specificity above ``a.secondary`` so the tint wins. */
 a.activity-item-action.activity-item-action-snapshot,
 button.activity-item-action.activity-item-action-snapshot {
-  background: color-mix(in srgb, var(--success) 10%, transparent);
-  color: var(--success);
-  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
 }
 a.activity-item-action.activity-item-action-snapshot:hover,
 button.activity-item-action.activity-item-action-snapshot:hover {
-  background: color-mix(in srgb, var(--success) 18%, transparent);
-  border-color: var(--success);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
 }
 
 /* Play (green): opens the inline clip player. Shared by the dashboard
@@ -3554,9 +3554,14 @@ button.activity-item-action.activity-item-action-save:hover {
 }
 :root.light a.activity-item-action.activity-item-action-snapshot,
 :root.light button.activity-item-action.activity-item-action-snapshot {
-  background: rgba(5, 150, 105, 0.10);
-  color: #047857;
-  border-color: rgba(5, 150, 105, 0.35);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: #0369a1;
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+:root.light a.activity-item-action.activity-item-action-snapshot:hover,
+:root.light button.activity-item-action.activity-item-action-snapshot:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
 }
 
 :root.light a.activity-item-action.activity-item-action-play,
