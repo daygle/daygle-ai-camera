@@ -151,9 +151,6 @@ class _SentinelDetector:
         return []
 
 
-
-
-
 def camera_event_recording_config(settings: dict[str, Any]) -> dict[str, Any]:
     base = effective_recording_config()
     camera_recording = normalize_camera_recording_settings(settings.get('recording'))

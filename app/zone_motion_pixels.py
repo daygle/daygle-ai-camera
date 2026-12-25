@@ -17,7 +17,6 @@ import app.state as _state
 logger = logging.getLogger('daygle.ai.detection')
 
 
-
 # Tracks zones that have already logged an unexpected pixel-motion error so we
 # don't flood logs on every frame. Cleared on success to allow self-healing.
 _zone_pixel_motion_errors: set[str] = set()

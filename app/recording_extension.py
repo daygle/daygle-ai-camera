@@ -969,6 +969,10 @@ def start_rtsp_recording_capture(
         return final_deadline_ts
 
     def capture() -> None:
+        # (start, end) of the real footage once it is on disk. Set the moment
+        # the render returns, so a failure in a later step can never be mistaken
+        # for a failed capture and overwrite the clip with the placeholder.
+        captured_window: tuple[float, float] | None = None
         try:
             final_deadline_ts = deadline_holder.get('ts', min(max_deadline_ts, initial_deadline_ts))
             final_deadline_ts = min(final_deadline_ts, max_deadline_ts)
@@ -1004,6 +1008,8 @@ def start_rtsp_recording_capture(
                 content_start_ts = time.time()
                 _state.recording_service.write_rtsp_clip(stream_url, file_path, final_duration_seconds)
                 content_seconds = final_duration_seconds
+            captured_window = (content_start_ts, content_start_ts + content_seconds)
+            captured_end_ts_holder['ts'] = captured_window[1]
             _mark_capture_timing_final(capture_session)
             _state.database.update_recording_timing(
                 recording_id,
@@ -1015,13 +1021,25 @@ def start_rtsp_recording_capture(
             )
             write_live_history_detection_track(
                 recording_id, file_path, camera_id,
-                content_start_ts, content_start_ts + content_seconds,
+                *captured_window,
             )
-            captured_end_ts_holder['ts'] = content_start_ts + content_seconds
             # An H.265/H.265+ clip gets its browser-playback copy now, in the
             # background, so opening it later does not wait for a conversion.
             schedule_playback_conversion(file_path)
         except Exception as exc:  # noqa: BLE001 - any capture failure falls back to a generated clip
+            if captured_window is not None:
+                # The footage is safe; only its bookkeeping (stored timing,
+                # detection track, playback copy) is incomplete.
+                logger.warning(
+                    'Recording for event %s was captured, but finishing it failed: %s',
+                    event_id, exc, exc_info=True,
+                )
+                log_camera_diagnostic(
+                    camera_id, 'capture_finalize_failed',
+                    f'The clip was recorded, but a follow-up step failed: {exc}',
+                    severity='warning', details={'event_id': event_id, 'recording_id': recording_id},
+                )
+                return
             logger.warning(
                 'RTSP recording capture failed for event %s, writing generated fallback: %s',
                 event_id, exc,
@@ -1059,6 +1077,7 @@ def start_rtsp_recording_capture(
                             captured_end_ts if previous_end_ts is None
                             else max(float(previous_end_ts), captured_end_ts)
                         )
+
     def release_unqueued_capture() -> None:
         """Undo the capture registration for a clip that will never render."""
         logger.warning(

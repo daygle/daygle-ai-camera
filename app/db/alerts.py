@@ -42,7 +42,7 @@ class AlertsMixin:
             rows = db.execute(
                 f"""
                 SELECT ah.*,
-                       r.id AS recording_id,
+                       r.id AS live_recording_id,
                        json_extract(CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{{}}' END, '$.camera_name') AS camera_name,
                        json_extract(CASE WHEN json_valid(e.metadata) THEN e.metadata ELSE '{{}}' END, '$.camera_id') AS camera_id
                 FROM alert_history ah
@@ -54,7 +54,14 @@ class AlertsMixin:
                 """,
                 params,
             ).fetchall()
-            return [dict(row) for row in rows]
+            alerts = [dict(row) for row in rows]
+        # NULL when the recording is gone (a restored backup can hold such
+        # links). It needs its own column name: ``ah.*`` already carries a
+        # ``recording_id``, and of two same-named columns ``dict(row)`` keeps
+        # the first.
+        for alert in alerts:
+            alert['recording_id'] = alert.pop('live_recording_id')
+        return alerts
 
     def delete_all_alerts(self) -> int:
         with self.write_slot(), self.connect() as db:
@@ -84,28 +91,14 @@ class AlertsMixin:
             )
             return cursor.rowcount > 0
 
-    def due_alert_deliveries(self, now: float, limit: int = 20) -> list[dict[str, Any]]:
-        """Queued deliveries whose next attempt is due, oldest first."""
-        with self.connect() as db:
-            rows = db.execute(
-                """
-                SELECT * FROM alert_delivery_outbox
-                WHERE next_attempt_at <= ?
-                ORDER BY next_attempt_at, id
-                LIMIT ?
-                """,
-                (float(now), int(limit)),
-            ).fetchall()
-            return [dict(row) for row in rows]
-
     def claim_due_alert_deliveries(
         self, now: float, limit: int = 20, *, lease_seconds: float = 120.0,
     ) -> list[dict[str, Any]]:
         """Atomically take the due deliveries this drainer will attempt.
 
-        ``due_alert_deliveries`` is a plain SELECT, so two drainers (a second
-        process, or an admin retry racing the background worker) could both pick
-        the same row and deliver the alert twice. This statement moves
+        With a plain SELECT, two drainers (a second process, or an admin retry
+        racing the background worker) could both pick the same row and deliver
+        the alert twice. This statement moves
         ``next_attempt_at`` forward as it selects, so a row belongs to exactly
         one drainer; if that attempt dies, the lease expires and the row is
         retried later (at-least-once delivery, which alerting already was).

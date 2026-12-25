@@ -6,7 +6,6 @@ from typing import Any
 from app.auth import utc_now
 
 
-
 # Where an enrolled face came from, read off ``person_faces.source_snapshot``:
 # a photo uploaded on the People card (no source), a capture assigned from
 # Review (``unknown-face:<id>``), or an embedding auto-enrichment learned from

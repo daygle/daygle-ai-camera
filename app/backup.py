@@ -15,6 +15,7 @@ Helpers:
 - ``refresh_runtime_after_database_restore()`` -- re-init singletons after a restore
 - ``purge_recordings_by_policy(*, force)`` -- age out old recordings and files
 - ``purge_camera_diagnostics_by_policy()`` -- age out old camera-log rows
+- ``purge_ai_diagnostics_by_policy()`` -- age out old AI-log rows
 
 After a restore, the runtime singletons are rebuilt through the callables
 registered on :mod:`app.state`.
@@ -582,30 +583,14 @@ def _iter_restored_files(source: Path, target: Path) -> Iterator[tuple[Path, Pat
             yield source_file, target_file
 
 
-def _copy_restored_tree(source: Path, target: Path) -> int:
-    copied = 0
-    for source_file, target_file in _iter_restored_files(source, target):
-        target_file.parent.mkdir(parents=True, exist_ok=True)
-        # Replace the directory entry rather than truncating an existing
-        # inode, which may be hard-linked to a file outside the restore root.
-        fd, temp_name = tempfile.mkstemp(prefix='.restore-', dir=target_file.parent)
-        os.close(fd)
-        temp_file = Path(temp_name)
-        try:
-            shutil.copy2(source_file, temp_file)
-            os.replace(temp_file, target_file)
-        finally:
-            temp_file.unlink(missing_ok=True)
-        copied += 1
-    return copied
-
-
 def _stage_restored_tree(source: Path, target: Path) -> list[tuple[Path, Path]]:
     """Copy restored files beside their targets without replacing live files."""
     staged: list[tuple[Path, Path]] = []
     try:
         for source_file, target_file in _iter_restored_files(source, target):
             target_file.parent.mkdir(parents=True, exist_ok=True)
+            # A new directory entry, never a write into the existing inode,
+            # which may be hard-linked to a file outside the restore root.
             fd, temp_name = tempfile.mkstemp(prefix='.restore-', dir=target_file.parent)
             os.close(fd)
             temp_file = Path(temp_name)
@@ -814,10 +799,9 @@ def overwrite_database_from_file(restore_source: Path) -> None:
     #    attacker code on the first connection-using query after restore.
     #
     # 2. ``sqlite_master`` is queried for VIEWs and TRIGGERs. The application
-    #    ships exactly TWO triggers of its own -- the immutable audit-log
-    #    guards (``app.database.AUDIT_LOG_IMMUTABLE_TRIGGERS``) -- and no
-    #    views. Those two triggers are allowlisted by their exact (normalised)
-    #    body, so an attacker cannot smuggle a ``load_extension`` / ``readfile``
+    #    ships only the triggers it creates itself (the immutable audit-log
+    #    guards and the description search index's sync triggers) and no views.
+    #    Those triggers are allowlisted by their exact (normalised) body, so an attacker cannot smuggle a ``load_extension`` / ``readfile``
     #    / ``writefile`` payload under a trusted trigger NAME. Any other
     #    trigger, and ANY view, is rejected with HTTP 400 before any row-level
     #    SQL is run. This blocks the wrapper vectors that can ride inside a
@@ -933,6 +917,8 @@ def _sweep_orphans_after_retention() -> dict[str, int]:
             swept['files_deleted'], swept['bytes_deleted'],
         )
     return swept
+
+
 _automatic_retention_lock = threading.Lock()
 _automatic_retention_last_started: float | None = None
 _automatic_retention_running = False

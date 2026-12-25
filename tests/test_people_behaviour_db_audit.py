@@ -174,3 +174,32 @@ def test_camera_diagnostics_ring_buffer_keeps_newest_rows(tmp_path, monkeypatch)
         )
     messages = sorted(row['message'] for row in db.list_camera_diagnostics(limit=50))
     assert messages == ['3', '4', '5']
+
+
+def test_alert_history_does_not_link_to_a_missing_recording(tmp_path):
+    database = EventDatabase(str(tmp_path / 'alerts.sqlite3'))
+    now = '2026-01-01T00:00:00+00:00'
+    kept = database.add_recording(
+        event_id=None, camera_id='cam-1', started_at=now, ended_at=now, duration_seconds=1,
+        file_path='/tmp/kept.mp4', thumbnail_path=None, source='rtsp', created_at=now,
+    )
+    database.add_alert(now, 'kept', 1, 'cat', 0.9, 'message', kept)
+    database.add_alert(now, 'gone', 1, 'cat', 0.9, 'message', kept + 100)
+    links = {alert['rule_name']: alert['recording_id'] for alert in database.alerts()}
+    assert links == {'kept': kept, 'gone': None}
+
+
+@pytest.mark.parametrize('write', [
+    lambda db: db.set_event_description(1, {'summary': 'a cat'}),
+    lambda db: db.mark_event_alert_triggered(1),
+    lambda db: db.merge_event_metadata(1, {'key': 'value'}),
+])
+def test_event_updates_wait_for_a_write_slot(tmp_path, monkeypatch, write):
+    """Every write goes through the admission gate that bounds how many
+    threads can queue on SQLite's write lock."""
+    database = EventDatabase(str(tmp_path / 'slots.sqlite3'))
+    taken: list[int] = []
+    original = database.write_slot
+    monkeypatch.setattr(database, 'write_slot', lambda: taken.append(1) or original())
+    write(database)
+    assert taken == [1]

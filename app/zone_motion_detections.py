@@ -17,7 +17,6 @@ from app.zone_schema import zone_motion_confirm_cycles, zone_motion_trigger_frac
 logger = logging.getLogger('daygle.ai.detection')
 
 
-
 def zone_motion_detections(
     settings: dict[str, Any],
     frame_motion_confidence: float = 0.5,

@@ -70,6 +70,7 @@ def invalidate_min_rule_confidence_cache() -> None:
         _min_rule_confidence_cache = None
         _per_camera_min_rule_confidence_cache.clear()
 
+
 # Rule labels that never reach the object detector: motion is gated on the
 # pixel diff and faces run on the separate face model with its own Face
 # Confidence threshold, so neither may lower the object detector's floor.

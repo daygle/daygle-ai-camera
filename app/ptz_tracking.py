@@ -461,6 +461,8 @@ def _recover_off_home_locked(
     state.settle = None
     state.state = 'returning'
     return True
+
+
 _executor: ThreadPoolExecutor | None = None
 _executor_workers = 0
 # A shared pool sized to the cameras that actually track. With a fixed four

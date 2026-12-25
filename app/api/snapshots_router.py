@@ -24,7 +24,7 @@ from app.deps import get_database
 # home; if it ever moves, update this import in lockstep.
 from app.api.events_router import _scope_event_recordings
 from app.live_snapshot import reclassified_snapshot_detections
-from app.media_utils import safe_storage_path
+from app.media_utils import unlink_event_media
 from app.pagination import decode_cursor, encode_cursor
 from app.request_helpers import DbRowId, write_audit_log
 
@@ -106,10 +106,7 @@ def delete_snapshot(event_id: DbRowId, request: Request, db=Depends(get_database
         raise HTTPException(status_code=404, detail='Event not found')
     if not event.get('snapshot_path'):
         raise HTTPException(status_code=404, detail='Snapshot not found')
-    for artifact_value in (event.get('snapshot_path'), event.get('thumbnail_path')):
-        artifact = safe_storage_path(artifact_value, roots=('snapshots_dir',))
-        if artifact is not None and artifact.exists() and artifact.is_file():
-            artifact.unlink(missing_ok=True)
+    unlink_event_media((event.get('snapshot_path'), event.get('thumbnail_path')))
     db.clear_event_snapshot(event_id)
     write_audit_log(request, db, 'delete', 'snapshot', event_id)
     return {'ok': True}

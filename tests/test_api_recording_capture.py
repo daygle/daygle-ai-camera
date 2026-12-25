@@ -513,6 +513,62 @@ def test_rtsp_capture_anchors_timing_and_track_to_actual_media_window(tmp_path, 
     state.active_rtsp_recordings.clear()
 
 
+def test_a_failure_after_the_render_keeps_the_real_footage(tmp_path, monkeypatch):
+    """Once the clip is on disk, a failing follow-up step (here a locked
+    database) must not replace the footage with the generated placeholder."""
+    _load_app(tmp_path, monkeypatch)
+    import app.postprocess_pool as postprocess_pool
+    mods = _m()
+    state = mods.state
+    now = time.time()
+    clip = tmp_path / 'data' / 'recordings' / 'event_kept.mp4'
+
+    class FakeRecordingService:
+        def prebuffer_window_seconds(self, _config=None):
+            return 70
+
+        def write_rtsp_clip_with_prebuffer(self, **kwargs):
+            path = Path(kwargs['file_path'])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'real footage')
+            return now - 30.0, 15.0
+
+    def locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(state, 'recording_service', FakeRecordingService())
+    state.active_rtsp_recordings.clear()
+    state.last_rtsp_capture_end.pop('camera-1', None)
+    recording_id = state.database.add_recording(
+        event_id=None, camera_id='camera-1',
+        started_at=datetime.fromtimestamp(now - 30, tz=timezone.utc).isoformat(),
+        ended_at=datetime.fromtimestamp(now - 15, tz=timezone.utc).isoformat(),
+        duration_seconds=15.0, file_path=str(clip), thumbnail_path=None,
+        source='rtsp', created_at=mods.utils.utc_now(),
+    )
+    monkeypatch.setattr(state.database, 'update_recording_timing', locked)
+    mods.recording_extension.start_rtsp_recording_capture(
+        'rtsp://example/stream',
+        {'file_path': str(clip), 'duration_seconds': 15, 'trigger_type': 'motion'},
+        1,
+        [],
+        recording_id=recording_id,
+        camera_id='camera-1',
+        event_time=datetime.fromtimestamp(now - 25, tz=timezone.utc).isoformat(),
+        recording_config={'pre_event_seconds': 5, 'post_event_seconds': 10, 'max_clip_seconds': 60},
+    )
+    wait_until = time.time() + 5
+    while time.time() < wait_until and 'camera-1' in state.active_rtsp_recordings:
+        time.sleep(0.05)
+    assert postprocess_pool.clip_pool().wait_until_idle(timeout=5)
+
+    assert clip.read_bytes() == b'real footage'
+    logged = {row['event_type'] for row in state.database.list_camera_diagnostics(camera_id='camera-1')}
+    assert 'capture_finalize_failed' in logged and 'capture_failed' not in logged
+    # The boundary the next clip's pre-roll respects is the real footage's end.
+    assert state.last_rtsp_capture_end.pop('camera-1') == pytest.approx(now - 15.0, abs=0.01)
+
+
 def test_late_event_after_capture_timing_write_keeps_rendered_duration(tmp_path, monkeypatch):
     """A late event that lands after the capture saved the rendered timing (but
     before it retired the session) must not rewrite started/ended/duration: the

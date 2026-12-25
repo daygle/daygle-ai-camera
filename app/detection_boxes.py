@@ -12,7 +12,6 @@ import math
 from typing import Any
 
 
-
 def filter_motion_detections_by_objects(
     motion_detections: list[dict[str, Any]],
     object_detections: list[dict[str, Any]],

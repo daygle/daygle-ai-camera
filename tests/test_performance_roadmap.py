@@ -273,7 +273,19 @@ def test_size_retention_streams_compact_rows_and_skips_age_expired_file_stats(tm
 
 
 def test_database_maintenance_schema_has_target_indexes_and_wal(tmp_path) -> None:
-    database = EventDatabase(str(tmp_path / 'maintenance.sqlite3'))
+    path = str(tmp_path / 'maintenance.sqlite3')
+    # Indexes earlier versions created that only repeat another index's leading
+    # column. An upgraded database must lose them; a new one never has them.
+    redundant_indexes = {
+        'idx_detections_event': 'detections(event_id)',
+        'idx_recording_labels_label': 'recording_labels(label)',
+        'idx_recording_labels_recording': 'recording_labels(recording_id)',
+        'idx_unknown_faces_status': 'unknown_faces(status)',
+    }
+    with EventDatabase(path).connect() as connection:
+        for name, columns in redundant_indexes.items():
+            connection.execute(f'CREATE INDEX {name} ON {columns}')
+    database = EventDatabase(path)
     expected_indexes = {
         'idx_detections_event_label',
         'idx_alert_history_event_id',
@@ -288,7 +300,7 @@ def test_database_maintenance_schema_has_target_indexes_and_wal(tmp_path) -> Non
     # Assertion documents that the stale indexes must not quietly return:
     # with no dismissed predicate left in any query they would only cost
     # writes on every alert insert.
-    removed_indexes = {'idx_events_dismissed_created', 'idx_alert_history_dismissed_created'}
+    removed_indexes = {'idx_events_dismissed_created', 'idx_alert_history_dismissed_created', *redundant_indexes}
 
     database.maintain()
     with database.connect() as connection:

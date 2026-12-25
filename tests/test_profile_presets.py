@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import importlib
+import threading
+import time
+
 import pytest
 
 from app.profile_presets import (
@@ -294,3 +298,54 @@ def test_unlinked_and_flat_legacy_overrides_are_cleared_too():
     assert changed
     assert linked['detection_profiles']['day'] == {'ingest_frame_fps': 5}
     assert 'motion_background_alpha' not in linked
+
+
+class _SlowSettings:
+    """Settings store whose reads take long enough for two edits to overlap."""
+
+    def __init__(self, **values):
+        self.values = values
+
+    def get_setting(self, key):
+        value = self.values.get(key)
+        time.sleep(0.05)
+        return value
+
+    def set_setting(self, key, value, _updated_at):
+        self.values[key] = value
+
+
+@pytest.fixture
+def preset_routes(monkeypatch):
+    router = importlib.import_module('app.api.cameras_router')
+    monkeypatch.setattr(router, 'require_admin', lambda _request: None)
+    monkeypatch.setattr(router, 'write_audit_log', lambda *_a, **_k: None)
+    monkeypatch.setattr(router, 'effective_cameras_config', lambda: [])
+    return router
+
+
+def _run_together(*jobs) -> None:
+    threads = [threading.Thread(target=job) for job in jobs]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+
+def test_simultaneous_preset_edits_keep_each_other(preset_routes):
+    """The preset list is saved whole: without one lock over read and write,
+    each request saved its own copy and dropped the other's change."""
+    db = _SlowSettings(camera_profile_presets=[])
+
+    def create(name):
+        return lambda: preset_routes.create_camera_profile_preset(None, db, {'name': name, 'mode': 'day'})
+
+    _run_together(create('Yard'), create('Gate'))
+    created = {preset['name']: preset['id'] for preset in db.values['camera_profile_presets']}
+    assert set(created) == {'Yard', 'Gate'}
+
+    _run_together(
+        lambda: preset_routes.update_camera_profile_preset(created['Yard'], None, db, lambda _c: None, {'name': 'Lawn'}),
+        lambda: preset_routes.delete_camera_profile_preset(created['Gate'], None, db),
+    )
+    assert [preset['name'] for preset in db.values['camera_profile_presets']] == ['Lawn']

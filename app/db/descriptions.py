@@ -5,6 +5,7 @@ import sqlite3
 from typing import Any
 
 from app.db.event_metadata import patch_event_metadata
+from app.db.events import _EVENT_RECORDING_LINKS
 from app.utils import _normalize_iso_to_utc, utc_now
 
 # Full-text index over the AI event descriptions (app.ai_descriptions). The
@@ -96,7 +97,7 @@ class EventDescriptionsMixin:
     def set_event_description(self, event_id: int, record: dict[str, Any]) -> bool:
         """Store the description record in the event metadata and index its text."""
         indexed = _description_index_text(record)
-        with self.connect() as db:
+        with self.write_slot(), self.connect() as db:
             if not patch_event_metadata(db, event_id, {'ai_description': record}):
                 return False
             if self._description_fts:
@@ -131,7 +132,7 @@ class EventDescriptionsMixin:
 
     def mark_event_alert_triggered(self, event_id: int) -> bool:
         """Flag an existing event as alerted (an AI tag alert fired on it)."""
-        with self.connect() as db:
+        with self.write_slot(), self.connect() as db:
             return db.execute("UPDATE events SET alert_triggered = 1 WHERE id = ?", (int(event_id),)).rowcount > 0
 
     def events_without_description(
@@ -217,8 +218,7 @@ class EventDescriptionsMixin:
         if owner_user_id is not None:
             # Same scoping as EventsMixin.search_events_page.
             clauses.append(
-                'NOT EXISTS (SELECT 1 FROM recordings r WHERE (r.id = e.recording_id OR r.event_id = e.id '
-                'OR EXISTS (SELECT 1 FROM alert_history ah WHERE ah.event_id = e.id AND ah.recording_id = r.id)) '
+                f'NOT EXISTS (SELECT 1 FROM recordings r WHERE ({_EVENT_RECORDING_LINKS}) '
                 'AND r.owner_user_id IS NOT NULL AND r.owner_user_id != ?)'
             )
             params.append(int(owner_user_id))

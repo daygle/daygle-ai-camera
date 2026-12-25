@@ -3,12 +3,11 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import json
 import logging
 import shutil
 import subprocess
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
@@ -28,8 +27,6 @@ from app.rtsp_broker import RtspBrokerError, start_camera_broker
 from app.utils import build_stream_url, camera_stream_input_options
 from app.state import _camera_health_lock, _camera_health_state
 import app.state as _state
-
-logger = logging.getLogger('daygle.ai.cameras')
 from app.deps import (
     get_apply_cameras_settings,
     get_database,
@@ -38,9 +35,10 @@ from app.deps import (
 from app.payload_validators import validate_camera_settings, validate_camera_stream_source, validate_cameras_settings
 from app.ptz import ptz_connection, ptz_presets, send_ptz_command, VALID_COMMANDS as PTZ_VALID_COMMANDS
 from app.ptz_tracking import note_manual_ptz
-from app.profile_automation import forget_onvif_probe, forget_onvif_probe_if_changed
 from app.detection_state import clear_camera_motion, mark_camera_motion
 from app.profile_automation import (
+    forget_onvif_probe,
+    forget_onvif_probe_if_changed,
     profile_status,
     suggest_solar_schedule,
 )
@@ -53,7 +51,9 @@ from app.profile_presets import (
     list_presets,
     normalize_preset,
 )
-from app.request_helpers import admin_json_object, read_json_body, read_json_object, write_audit_log
+from app.request_helpers import admin_json_body, admin_json_object, read_json_object, write_audit_log
+
+logger = logging.getLogger('daygle.ai.cameras')
 
 router = APIRouter()
 
@@ -99,16 +99,14 @@ def cameras_health():
 
 
 @router.put('/api/cameras')
-async def update_cameras(
+def update_cameras(
     request: Request,
     db=Depends(get_database),
     apply_cameras_settings=Depends(get_apply_cameras_settings),
+    payload: Any = Depends(admin_json_body),
 ):
     require_admin(request)
-    settings = validate_cameras_settings(await read_json_body(request))
-    # Stopping ingest workers, migrating state and restarting cameras is
-    # blocking work (thread joins, ffmpeg teardown); keep it off the event loop.
-    settings = await run_in_threadpool(_persist_and_apply_cameras, settings, db, apply_cameras_settings)
+    settings = _persist_and_apply_cameras(validate_cameras_settings(payload), db, apply_cameras_settings)
     write_audit_log(request, db, 'update', 'settings.cameras', details={'count': len(settings)})
     return {
         'cameras': [
@@ -171,20 +169,15 @@ def _persist_and_apply_cameras(settings, db, apply_cameras_settings) -> list:
 
 
 @router.put('/api/cameras/{camera_id}')
-async def update_camera(
+def update_camera(
     camera_id: str,
     request: Request,
     db=Depends(get_database),
     apply_cameras_settings=Depends(get_apply_cameras_settings),
+    payload: dict[str, Any] = Depends(admin_json_object),
 ):
     require_admin(request)
-    normalized = normalize_camera_id(camera_id)
-    payload = await read_json_object(request)
-    # Applying camera settings restarts workers (blocking); run the locked
-    # read-validate-persist-apply section in the threadpool.
-    return await run_in_threadpool(
-        _upsert_camera, normalized, payload, request, db, apply_cameras_settings,
-    )
+    return _upsert_camera(normalize_camera_id(camera_id), payload, request, db, apply_cameras_settings)
 
 
 def _upsert_camera(normalized, payload, request, db, apply_cameras_settings):
@@ -235,71 +228,76 @@ def list_camera_profile_presets(request: Request, db=Depends(get_database)):
 @router.post('/api/camera-profile-presets')
 def create_camera_profile_preset(request: Request, db=Depends(get_database), payload: dict[str, Any] = Depends(admin_json_object)):
     require_admin(request)
-    existing = list_presets(db.get_setting('camera_profile_presets'))
-    try:
-        preset = create_preset(payload, existing)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    db.set_setting('camera_profile_presets', custom_presets(existing) + [preset], utc_now())
+    # The list is saved whole, so read and write it under one lock hold: two
+    # simultaneous edits would otherwise each drop the other's change.
+    with _state._cameras_config_write_lock:
+        existing = list_presets(db.get_setting('camera_profile_presets'))
+        try:
+            preset = create_preset(payload, existing)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db.set_setting('camera_profile_presets', custom_presets(existing) + [preset], utc_now())
     write_audit_log(request, db, 'create', 'settings.camera_profile_preset', preset['id'], {'name': preset['name']})
     return preset
 
 
 @router.put('/api/camera-profile-presets/{preset_id}')
-async def update_camera_profile_preset(
+def update_camera_profile_preset(
     preset_id: str,
     request: Request,
     db=Depends(get_database),
     apply_cameras_settings=Depends(get_apply_cameras_settings),
+    payload: dict[str, Any] = Depends(admin_json_object),
 ):
     require_admin(request)
-    current = get_preset(db.get_setting('camera_profile_presets'), preset_id)
-    if current is None:
-        raise HTTPException(status_code=404, detail='Profile preset not found.')
-    if current['builtin']:
-        raise HTTPException(status_code=400, detail='Built-in profile presets cannot be modified.')
-    payload = await read_json_object(request)
-    try:
-        updated = normalize_preset({**current, **(payload if isinstance(payload, dict) else {})}, preset_id=preset_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    customs = [preset for preset in custom_presets(db.get_setting('camera_profile_presets')) if preset['id'] != preset_id]
-    db.set_setting('camera_profile_presets', customs + [updated], utc_now())
-    # Linked profiles: every camera using this one picks up the change.
-    used_by = await run_in_threadpool(_relink_cameras, db, apply_cameras_settings, preset_id)
+    with _state._cameras_config_write_lock:
+        stored = db.get_setting('camera_profile_presets')
+        current = _custom_preset_or_error(stored, preset_id, 'modified')
+        try:
+            updated = normalize_preset({**current, **payload}, preset_id=preset_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        customs = [preset for preset in custom_presets(stored) if preset['id'] != preset_id] + [updated]
+        db.set_setting('camera_profile_presets', customs, utc_now())
+        # Linked profiles: every camera using this one picks up the change.
+        cameras, changed = link_camera_profiles(list(effective_cameras_config()), customs)
+        if changed:
+            db.set_setting('cameras', cameras, utc_now())
+            apply_cameras_settings(cameras)
+    used_by = cameras_using_profile(cameras, preset_id)
     write_audit_log(request, db, 'update', 'settings.camera_profile_preset', preset_id, {'name': updated['name']})
     return {**updated, 'used_by': used_by}
 
 
-def _relink_cameras(db, apply_cameras_settings, preset_id: str) -> list[str]:
-    with _state._cameras_config_write_lock:
-        cameras, changed = link_camera_profiles(list(effective_cameras_config()), db.get_setting('camera_profile_presets'))
-        if changed:
-            db.set_setting('cameras', cameras, utc_now())
-            apply_cameras_settings(cameras)
-    return cameras_using_profile(cameras, preset_id)
+def _custom_preset_or_error(stored: Any, preset_id: str, action: str) -> dict[str, Any]:
+    """The user-created preset ``preset_id``, or a 404 / 400 for a missing or built-in one."""
+    preset = get_preset(stored, preset_id)
+    if preset is None:
+        raise HTTPException(status_code=404, detail='Profile preset not found.')
+    if preset['builtin']:
+        raise HTTPException(status_code=400, detail=f'Built-in profile presets cannot be {action}.')
+    return preset
 
 
 @router.delete('/api/camera-profile-presets/{preset_id}')
 def delete_camera_profile_preset(preset_id: str, request: Request, db=Depends(get_database)):
     require_admin(request)
-    current = get_preset(db.get_setting('camera_profile_presets'), preset_id)
-    if current is None:
-        raise HTTPException(status_code=404, detail='Profile preset not found.')
-    if current['builtin']:
-        raise HTTPException(status_code=400, detail='Built-in profile presets cannot be removed.')
-    used_by = cameras_using_profile(effective_cameras_config(), preset_id)
-    if used_by:
-        raise HTTPException(
-            status_code=409,
-            detail=f"This profile is used by {', '.join(used_by)}. Choose another profile for "
-                   f"{'that camera' if len(used_by) == 1 else 'those cameras'} first.",
-        )
-    remaining = [preset for preset in custom_presets(db.get_setting('camera_profile_presets')) if preset['id'] != preset_id]
-    db.set_setting('camera_profile_presets', remaining, utc_now())
+    # The same lock the camera saves take, so no camera can be given this
+    # profile between the in-use check and the delete.
+    with _state._cameras_config_write_lock:
+        stored = db.get_setting('camera_profile_presets')
+        _custom_preset_or_error(stored, preset_id, 'removed')
+        used_by = cameras_using_profile(effective_cameras_config(), preset_id)
+        if used_by:
+            raise HTTPException(
+                status_code=409,
+                detail=f"This profile is used by {', '.join(used_by)}. Choose another profile for "
+                       f"{'that camera' if len(used_by) == 1 else 'those cameras'} first.",
+            )
+        remaining = [preset for preset in custom_presets(stored) if preset['id'] != preset_id]
+        db.set_setting('camera_profile_presets', remaining, utc_now())
     write_audit_log(request, db, 'delete', 'settings.camera_profile_preset', preset_id)
     return {'deleted': preset_id}
-
 
 
 @router.get('/api/cameras/{camera_id}/profile-schedule-suggestion')
@@ -351,7 +349,8 @@ async def test_camera_connection(request: Request, recording_service=Depends(get
     # report a redirected internal service as "reachable").
     broker = None
     try:
-        broker = start_camera_broker(stream_url)
+        # Starting and closing the broker block briefly (closing joins a thread).
+        broker = await run_in_threadpool(start_camera_broker, stream_url)
         input_url = broker.url if broker is not None else stream_url
         try:
             command = [ffprobe, '-v', 'error', *camera_stream_input_options(input_url), '-i', input_url,
@@ -361,7 +360,7 @@ async def test_camera_connection(request: Request, recording_service=Depends(get
             )
         finally:
             if broker is not None:
-                broker.close()
+                await run_in_threadpool(broker.close)
         broker_error = broker.last_error if broker is not None else None
         if result.returncode == 0:
             video_codec = None
@@ -422,7 +421,7 @@ def _ptz_connection_or_400(cam: dict):
 
 
 @router.get('/api/cameras/{camera_id}/ptz/presets')
-async def camera_ptz_presets(camera_id: str, request: Request):
+def camera_ptz_presets(camera_id: str, request: Request):
     """The camera's saved PTZ presets (ONVIF; Pelco-D cannot list them).
 
     The Live page also calls this when it shows a PTZ camera, which warms the
@@ -432,16 +431,15 @@ async def camera_ptz_presets(camera_id: str, request: Request):
     require_admin(request)
     conn = _ptz_connection_or_400(get_camera_config(camera_id))
     try:
-        presets = await run_in_threadpool(ptz_presets, conn)
+        presets = ptz_presets(conn)
     except OSError as exc:
         raise HTTPException(status_code=502, detail=f'Could not read PTZ presets: {exc}') from exc
     return {'protocol': conn.protocol, 'presets': presets}
 
 
 @router.post('/api/cameras/{camera_id}/ptz')
-async def camera_ptz(camera_id: str, request: Request):
+def camera_ptz(camera_id: str, request: Request, payload: dict[str, Any] = Depends(admin_json_object)):
     require_admin(request)
-    payload = await read_json_object(request)
     command = str(payload.get('command', '')).strip().lower()
     if command not in PTZ_VALID_COMMANDS:
         raise HTTPException(status_code=400, detail=f'Invalid PTZ command. Valid: {sorted(PTZ_VALID_COMMANDS)}')
@@ -456,8 +454,8 @@ async def camera_ptz(camera_id: str, request: Request):
     # before the command goes out so a tracking pulse cannot fight the press.
     note_manual_ptz(resolved_id)
     try:
-        await run_in_threadpool(
-            send_ptz_command, conn.host, command, conn.speed, conn.protocol,
+        send_ptz_command(
+            conn.host, command, conn.speed, conn.protocol,
             http_port=conn.http_port, tcp_port=conn.tcp_port, address=conn.address,
             username=conn.username, password=conn.password,
             # Per-camera step duration: every ContinuousMove carries an ONVIF

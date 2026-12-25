@@ -132,6 +132,15 @@ def safe_storage_path(
         return resolved
     return None
 
+
+def unlink_event_media(paths) -> None:
+    """Remove stored event images that resolve inside the snapshots root."""
+    for artifact_value in paths:
+        artifact = safe_storage_path(artifact_value, roots=('snapshots_dir',))
+        if artifact is not None and artifact.exists() and artifact.is_file():
+            artifact.unlink(missing_ok=True)
+
+
 logger = logging.getLogger('daygle.ai.recording')
 
 ONE_PIXEL_PNG = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82'
@@ -599,8 +608,11 @@ def schedule_playback_conversion(file_path: Path | str | None) -> bool:
                 _preconvert_thread = threading.Thread(target=_preconvert_worker, name='playback-preconvert', daemon=True)
                 _preconvert_thread.start()
             _preconvert_queue.put_nowait(path)
-        except queue.Full:
+        except (queue.Full, RuntimeError) as exc:
+            # RuntimeError: the worker thread could not start. Left pending, the
+            # clip would be refused by every later call and never converted.
             _preconvert_pending.discard(key)
+            logger.debug('Playback conversion of %s not queued: %s', path, exc)
             return False
     return True
 

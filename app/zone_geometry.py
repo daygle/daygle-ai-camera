@@ -11,7 +11,6 @@ import math
 from typing import Any
 
 
-
 def point_in_polygon(x: float, y: float, points: list[dict[str, Any]]) -> bool:
     if len(points) < 3:
         return False

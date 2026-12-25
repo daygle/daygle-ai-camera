@@ -76,6 +76,7 @@ const EVENT_TYPE_LABELS = {
   detection_recovered: 'Detection Recovered',
   // Recording
   capture_failed: 'Capture Failed',
+  capture_finalize_failed: 'Capture Follow-Up Failed',
   audio_mux_disk_full: 'Audio Mux Disk Full',
   prebuffer_fallback: 'Prebuffer Fallback',
   prebuffer_partial: 'Prebuffer Partial',

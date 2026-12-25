@@ -36,6 +36,13 @@ def _recording(db, *, hours_ago: float = 48.0, source: str = 'rtsp', event_id=No
     )
 
 
+def _set_trigger_label(db, recording_id: int, label: str) -> None:
+    with db.connect() as connection:
+        connection.execute(
+            "UPDATE recordings SET trigger_type = 'object', trigger_label = ? WHERE id = ?", (label, recording_id),
+        )
+
+
 def _event(db, detections, *, hours_ago: float = 48.0, recording_id=None, source='rtsp',
            snapshot='snap.jpg', alerted=False, metadata=None) -> int:
     return add_event(db, created_at=_iso(hours_ago), source=source, snapshot_path=snapshot,
@@ -335,7 +342,7 @@ def test_a_cat_detected_as_a_dog_is_reclassified_never_a_false_positive(fp, db):
     event_id = _event(db, [dog, MOTION], hours_ago=1, recording_id=recording_id)
     _event(db, [PERSON], hours_ago=1, recording_id=recording_id)
     db.add_recording_labels(recording_id, ['dog'], confidences={'dog': 0.62})
-    db.update_recording_trigger(recording_id, trigger_type='object', trigger_label='dog')
+    _set_trigger_label(db, recording_id, 'dog')
     event = db.get_event(event_id)
     verifier = FakeVerifier({'dog': (False, 'it is a cat', 'cat')})
     record = fp.check_event(event, _settings(), verifier=verifier)
@@ -367,7 +374,7 @@ def test_disabled_relabel_stays_unsure_even_if_enabled_in_another_zone(fp, db, m
     }])
     recording_id = _recording(db)
     db.add_recording_labels(recording_id, ['dog'])
-    db.update_recording_trigger(recording_id, trigger_type='object', trigger_label='dog')
+    _set_trigger_label(db, recording_id, 'dog')
     dog = {**PERSON, 'label': 'dog', 'confidence': 0.70, 'zone_name': 'Driveway'}
     event_id = _event(db, [dog], hours_ago=1, recording_id=recording_id)
     record = fp.check_event(db.get_event(event_id), _settings(),

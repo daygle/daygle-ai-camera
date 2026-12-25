@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth import AuthError, normalize_ntfy_topic
 from app.auth_gates import require_admin, require_user
 from app.deps import get_auth, get_database
-from app.request_helpers import DbRowId, read_json_object, write_audit_log
+from app.request_helpers import DbRowId, admin_json_object, read_json_object, write_audit_log
 
 router = APIRouter()
 
@@ -106,14 +106,15 @@ def list_users(request: Request, auth=Depends(get_auth)):
 
 
 @router.post('/api/users')
-async def create_user(request: Request, db=Depends(get_database), auth=Depends(get_auth)):
+def create_user(
+    request: Request, db=Depends(get_database), auth=Depends(get_auth),
+    payload: dict[str, Any] = Depends(admin_json_object),
+):
     require_admin(request)
-    payload = await read_json_object(request)
     try:
         # Validate before creating so a bad topic does not leave a half-made user.
         ntfy_topic = normalize_ntfy_topic(payload.get('ntfy_topic', ''))
-        user = await run_in_threadpool(
-            auth.create_user,
+        user = auth.create_user(
             payload.get('username', ''),
             payload.get('password', ''),
             payload.get('role', 'viewer'),
@@ -122,7 +123,7 @@ async def create_user(request: Request, db=Depends(get_database), auth=Depends(g
             email=payload.get('email', ''),
         )
         if ntfy_topic:
-            user = await run_in_threadpool(auth.update_user, int(user['id']), ntfy_topic=ntfy_topic)
+            user = auth.update_user(int(user['id']), ntfy_topic=ntfy_topic)
         write_audit_log(request, db, 'create', 'user', user['id'], {'username': user['username'], 'role': user['role']})
         return user
     except AuthError as exc:
@@ -130,29 +131,18 @@ async def create_user(request: Request, db=Depends(get_database), auth=Depends(g
 
 
 @router.patch('/api/users/{user_id}')
-async def update_user(user_id: DbRowId, request: Request, db=Depends(get_database), auth=Depends(get_auth)):
+def update_user(
+    user_id: DbRowId, request: Request, db=Depends(get_database), auth=Depends(get_auth),
+    payload: dict[str, Any] = Depends(admin_json_object),
+):
     require_admin(request)
-    payload = await read_json_object(request)
-    changes: dict[str, Any] = {}
-    if 'username' in payload:
-        changes['username'] = payload['username']
-    if 'first_name' in payload:
-        changes['first_name'] = payload['first_name']
-    if 'last_name' in payload:
-        changes['last_name'] = payload['last_name']
-    if 'email' in payload:
-        changes['email'] = payload['email']
-    if 'ntfy_topic' in payload:
-        changes['ntfy_topic'] = payload['ntfy_topic']
-    if 'role' in payload:
-        changes['role'] = payload['role']
-    if 'is_active' in payload:
-        changes['is_active'] = payload['is_active']
-    if 'password' in payload:
+    audited = ('username', 'first_name', 'last_name', 'email', 'ntfy_topic', 'role', 'is_active')
+    changes = {key: payload[key] for key in audited if key in payload}
+    # A blank password field leaves the password alone (see auth.update_user).
+    if payload.get('password'):
         changes['password_changed'] = True
     try:
-        user = await run_in_threadpool(
-            auth.update_user,
+        user = auth.update_user(
             user_id,
             username=payload.get('username'),
             first_name=payload.get('first_name'),

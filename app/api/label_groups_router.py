@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.concurrency import run_in_threadpool
 
 import app.state as _state
 from app.ai_settings import detector_status
@@ -28,7 +27,7 @@ from app.label_groups import (
     refresh_label_groups,
     rename_group_references,
 )
-from app.request_helpers import read_json_object, write_audit_log
+from app.request_helpers import admin_json_object, write_audit_log
 
 router = APIRouter()
 
@@ -54,16 +53,13 @@ def get_label_groups(request: Request):
 
 
 @router.put('/api/settings/label_groups')
-async def update_label_groups(
+def update_label_groups(
     request: Request,
     db=Depends(get_database),
     apply_cameras_settings=Depends(get_apply_cameras_settings),
+    payload: dict[str, Any] = Depends(admin_json_object),
 ):
     require_admin(request)
-    payload = await read_json_object(request)
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail='Payload must be a JSON object.')
-
     raw_groups = payload.get('groups', {})
     if raw_groups is None:
         raw_groups = {}
@@ -120,22 +116,17 @@ async def update_label_groups(
 
     renames = _validated_renames(payload.get('renames'), normalized)
 
-    def _persist_groups() -> None:
-        db.set_setting('label_groups', normalized, utc_now())
-        refresh_label_groups()
-        if renames:
-            # Zone rules store the group name as text, so a rename must follow
-            # it into every camera or those rules would stop matching anything.
-            # Applying camera settings restarts workers (blocking), so keep the
-            # whole persist path off the event loop.
-            _rename_in_cameras(renames, db, apply_cameras_settings)
-            _rename_group_modes(renames, db)
-        write_audit_log(request, db, 'update', 'settings.label_groups', details={
-            'groups': sorted(normalized),
-            **({'renames': renames} if renames else {}),
-        })
-
-    await run_in_threadpool(_persist_groups)
+    db.set_setting('label_groups', normalized, utc_now())
+    refresh_label_groups()
+    if renames:
+        # Zone rules store the group name as text, so a rename must follow
+        # it into every camera or those rules would stop matching anything.
+        _rename_in_cameras(renames, db, apply_cameras_settings)
+        _rename_group_modes(renames, db)
+    write_audit_log(request, db, 'update', 'settings.label_groups', details={
+        'groups': sorted(normalized),
+        **({'renames': renames} if renames else {}),
+    })
     return {
         'groups': {name: sorted(members) for name, members in normalized.items()},
         'available_labels': _available_labels(),

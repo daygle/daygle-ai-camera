@@ -126,7 +126,6 @@ def suggest_solar_schedule(
         # DST-aware local sunrise/sunset calculations remain accurate.
         zone = UTC if timezone_value.upper() == 'UTC' else ZoneInfo(timezone_value)
     except (TypeError, ValueError, ZoneInfoNotFoundError) as exc:
-
         raise ValueError('Valid latitude, longitude, and IANA timezone are required.') from exc
     target_date = day or datetime.now(zone).date()
 

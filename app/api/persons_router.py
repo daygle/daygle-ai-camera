@@ -132,16 +132,20 @@ async def enroll_face(
     if None not in (x, y, width, height):
         box = {'x': x, 'y': y, 'width': width, 'height': height}
 
-    def _embed() -> tuple[object, object]:
+    def _embed() -> tuple[object, bytes | None]:
         from app.media_utils import validate_uploaded_image_dimensions
         validate_uploaded_image_dimensions(image_bytes)
         crop = crop_face_region(decode_bgr_image(image_bytes), box)
-        return crop, service.embed_face(crop)
+        vector = service.embed_face(crop)
+        # Keep a small JPEG of the enrolled crop so the People page can show
+        # what was enrolled. Encoding never raises (returns None on failure),
+        # so a thumbnail hiccup never blocks storing the embedding.
+        return vector, encode_face_thumbnail(crop) if vector is not None else None
 
     try:
         # Decode + ONNX embedding are CPU-bound; run them in the threadpool so
         # an enrolment never stalls the event loop (and every live stream).
-        crop, vector = await run_in_threadpool(_embed)
+        vector, thumbnail = await run_in_threadpool(_embed)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if vector is None:
@@ -150,10 +154,6 @@ async def enroll_face(
             detail='Could not embed the face (image too small or model unavailable).',
         )
     dim = int(vector.shape[0])
-    # Keep a small JPEG of the enrolled crop so the People page can show what
-    # was enrolled. Encoding never raises (returns None on failure), so a
-    # thumbnail hiccup never blocks storing the embedding.
-    thumbnail = encode_face_thumbnail(crop)
 
     def _store_face() -> tuple[int, list[dict]]:
         face_id = db.add_person_face(

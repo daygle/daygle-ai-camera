@@ -13,7 +13,6 @@ from app.utils import normalize_email_recipients, normalize_push_recipients
 from app.zone_schema import BOX_LIMIT_KEYS
 
 
-
 def _rule_schedules(rule: dict[str, Any]) -> list[dict[str, Any]]:
     """A zone rule's alert schedules (``normalize_zone_alert_schedules`` always
     gives a normalized rule at least one)."""

@@ -98,15 +98,16 @@ def get_description_backfill(request: Request):
 
 
 @router.post('/api/settings/ai-verification/describe-backfill')
-async def start_description_backfill_route(request: Request, db=Depends(get_database)):
+def start_description_backfill_route(
+    request: Request, db=Depends(get_database), payload: dict[str, Any] = Depends(admin_json_object),
+):
     """Describe past events so they become searchable (runs in the background)."""
     require_admin(request)
-    payload = await read_json_object(request)
     hours = payload.get('hours', 24)
     if isinstance(hours, bool) or not isinstance(hours, int) or not 1 <= hours <= 24 * 30:
         raise HTTPException(status_code=400, detail='hours must be an integer between 1 and 720.')
     try:
-        status = await run_in_threadpool(start_description_backfill, hours)
+        status = start_description_backfill(hours)
     except VerificationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     write_audit_log(request, db, 'start', 'settings.ai_verification.describe_backfill')
@@ -236,4 +237,3 @@ def dismiss_ai_tuning_suggestion(
         'dismissed': stored, 'via': 'ai_insights.tuning_dismiss',
     })
     return {'dismissed': stored}
-

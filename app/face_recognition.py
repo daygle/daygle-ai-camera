@@ -30,11 +30,10 @@ from app.diagnostics import log_ai_diagnostic
 logger = logging.getLogger('daygle.ai.faces')
 
 
-# ArcFace / InsightFace recognition models take a 112x112 aligned RGB crop and
-# emit a 512-d embedding. These are the conventional defaults; a model that
-# differs is honoured via the constructor + the real ONNX output shape.
+# ArcFace / InsightFace recognition models take a 112x112 aligned RGB crop. A
+# model that differs is honoured via the constructor; the embedding size always
+# comes from the model's real output.
 _DEFAULT_INPUT_SIZE = 112
-_DEFAULT_EMBEDDING_DIM = 512
 # Pixel normalisation used by ArcFace: map [0, 255] -> [-1, 1].
 _PIXEL_MEAN = 127.5
 _PIXEL_SCALE = 127.5

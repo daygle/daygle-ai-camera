@@ -668,7 +668,7 @@ class EventsMixin:
         Used by work that finishes after the event row is written, such as AI
         alert verification. Returns False when the event no longer exists.
         """
-        with self.connect() as db:
+        with self.write_slot(), self.connect() as db:
             return patch_event_metadata(db, event_id, patch)
 
     def stats(self, since: str | None = None) -> dict[str, Any]:
@@ -724,7 +724,7 @@ class EventsMixin:
             generic_placeholders = ', '.join('?' for _ in generic_labels)
             motion_sql = f"""
                 SELECT COUNT(*) AS count
-                FROM events e                WHERE e.source != 'sound'
+                FROM events e WHERE e.source != 'sound'
                   AND EXISTS (
                     SELECT 1 FROM detections d
                     WHERE d.event_id = e.id

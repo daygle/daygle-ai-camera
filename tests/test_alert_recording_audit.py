@@ -111,7 +111,6 @@ class _Db:
     def __init__(self):
         self.label_writes: list[tuple[list[str], dict]] = []
         self.trigger_reads = 0
-        self.trigger_updates: list[tuple[str, str]] = []
         self.recording = {'trigger_type': 'alert', 'trigger_label': 'motion'}
 
     def update_recording_timing(self, *_a, **_k):
@@ -127,10 +126,6 @@ class _Db:
     def get_recording(self, _recording_id):
         self.trigger_reads += 1
         return dict(self.recording)
-
-    def update_recording_trigger(self, _recording_id, *, trigger_type, trigger_label):
-        self.trigger_updates.append((trigger_type, trigger_label))
-        self.recording = {'trigger_type': trigger_type, 'trigger_label': trigger_label}
 
 
 @pytest.fixture
@@ -174,7 +169,6 @@ def test_extension_writes_only_what_changes(extension):
     assert db.label_writes == []  # already stored at 0.8
     extend([{**person, 'confidence': 0.95}], step=60)
     assert db.label_writes == [(['person'], {'person': 0.95})]
-    assert db.trigger_updates == []
     assert db.trigger_reads == 0
 
 

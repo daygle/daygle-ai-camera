@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,3 +49,23 @@ def test_pascal_cuda_dependencies_are_kept_out_of_generic_requirements():
     assert "nvidia-cudnn-cu12" not in requirements
     assert "nvidia-cuda-runtime-cu12==12.4.127" in pascal_requirements
     assert "nvidia-cudnn-cu12==9.1.0.70" in pascal_requirements
+
+
+def test_cpu_lock_matches_requirements():
+    """CPU installs use the lock, everything else ``requirements.txt``. A bump
+    of one without the other makes them run different versions, so a direct
+    dependency change must regenerate the lock (scripts/lock_python_deps.sh)."""
+    def requirements(name: str) -> list[Requirement]:
+        lines = (line.split(" #")[0].rstrip("\\ ") for line in _read(name).splitlines())
+        return [Requirement(line) for line in lines if line and not line.startswith(("#", " ", "-"))]
+
+    locked = {
+        canonicalize_name(item.name): next(iter(item.specifier)).version
+        for item in requirements("requirements.cpu.lock.txt")
+    }
+    stale = [
+        f"{item} (locked: {locked.get(canonicalize_name(item.name))})"
+        for item in requirements("requirements.txt")
+        if not item.specifier.contains(locked.get(canonicalize_name(item.name), "0"), prereleases=True)
+    ]
+    assert not stale

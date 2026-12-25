@@ -194,20 +194,20 @@ def _publish(mods):
 
 
 def _save_single(mods, payload: dict) -> dict:
-    return asyncio.run(
-        mods.cameras_router.update_camera(
-            'cam-a', _FakeRequest(payload),
-            db=mods.state.database, apply_cameras_settings=_publish(mods),
-        )
+    request = _FakeRequest(payload)
+    return mods.cameras_router.update_camera(
+        'cam-a', request,
+        db=mods.state.database, apply_cameras_settings=_publish(mods),
+        payload=asyncio.run(mods.cameras_router.admin_json_object(request)),
     )
 
 
 def _save_bulk(mods, cameras: list[dict]) -> None:
-    asyncio.run(
-        mods.cameras_router.update_cameras(
-            _FakeRequest(cameras),
-            db=mods.state.database, apply_cameras_settings=_publish(mods),
-        )
+    request = _FakeRequest(cameras)
+    mods.cameras_router.update_cameras(
+        request,
+        db=mods.state.database, apply_cameras_settings=_publish(mods),
+        payload=asyncio.run(mods.cameras_router.admin_json_body(request)),
     )
 
 

@@ -210,7 +210,7 @@ class AlertEngine:
                 continue
             if confidence > float(rule.get('max_confidence', 1.0)):
                 continue
-            # Mirror the zone-id check used for object rules (line 43-46) so
+            # Mirror the zone-id check used for object rules so
             # a motion rule scoped to Zone A doesn't fire when motion is only
             # in Zone B.
             rule_zone_id = str(rule.get('zone_id') or '').strip()
