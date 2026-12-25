@@ -9,7 +9,7 @@ from any URL-bearing exception before re-raising, so camera credentials
 cannot leak through 4xx response bodies or log lines.
 
 The tests run without a live SQLite database or network by mocking the
-DB context manager and ``urllib.request.urlopen``.
+DB context manager and the ONVIF opener.
 """
 
 from __future__ import annotations
@@ -179,10 +179,14 @@ class SafeUrlForErrorTests(TestCase):
         self.assertIn('cam.local', sanitized)
 
 
+# The opener ``_soap`` itself uses, also when another test reloaded ``app.ptz``.
+ONVIF_OPENER = _soap.__globals__['_onvif_opener']
+
+
 class SoapExceptionScrubbingTests(TestCase):
     """``_soap`` must NEVER let the original URL or password appear in any raised exception.
 
-    We mock ``urllib.request.urlopen`` to raise each exception class in turn,
+    We mock the ONVIF opener's ``open`` to raise each exception class in turn,
     capturing the OSError that ``_soap`` re-raises and asserting the rendered
     string contains neither the userinfo bits nor the embedded password.
     """
@@ -200,7 +204,7 @@ class SoapExceptionScrubbingTests(TestCase):
         self.assertNotIn(f'{self.SECRET_USER}:{self.SECRET_PASSWORD}@', message)
 
     def test_http_error_sanitized(self):
-        """HTTPError raised by urlopen -- body bytes and URL both scrubbed."""
+        """HTTPError raised by the opener -- body bytes and URL both scrubbed."""
         fake_resp = mock.Mock()
         fake_resp.fp = mock.Mock()
         fake_resp.fp.read.return_value = (
@@ -220,17 +224,17 @@ class SoapExceptionScrubbingTests(TestCase):
             self.TARGET_URL, 401, 'Unauthorized', {}, fake_resp.fp
         )
 
-        with mock.patch('urllib.request.urlopen', side_effect=http_exc):
+        with mock.patch.object(ONVIF_OPENER, 'open', side_effect=http_exc):
             with self.assertRaises(OSError) as ctx:
                 _soap(self.TARGET_URL, '<s:Body/>', self.SECRET_USER, self.SECRET_PASSWORD)
         self._assert_clean(str(ctx.exception))
 
     def test_url_error_sanitized(self):
-        """URLError raised by urlopen -- reason string is scrubbed."""
+        """URLError raised by the opener -- reason string is scrubbed."""
         import urllib.error
         url_exc = urllib.error.URLError(f'connection refused to {self.TARGET_URL}')
 
-        with mock.patch('urllib.request.urlopen', side_effect=url_exc):
+        with mock.patch.object(ONVIF_OPENER, 'open', side_effect=url_exc):
             with self.assertRaises(OSError) as ctx:
                 _soap(self.TARGET_URL, '<s:Body/>', self.SECRET_USER, self.SECRET_PASSWORD)
         self._assert_clean(str(ctx.exception))
@@ -239,7 +243,7 @@ class SoapExceptionScrubbingTests(TestCase):
         """Generic OSError (e.g. ConnectionResetError) -- str(exc) is scrubbed."""
         os_exc = OSError(f'Reset by peer: {self.TARGET_URL}')
 
-        with mock.patch('urllib.request.urlopen', side_effect=os_exc):
+        with mock.patch.object(ONVIF_OPENER, 'open', side_effect=os_exc):
             with self.assertRaises(OSError) as ctx:
                 _soap(self.TARGET_URL, '<s:Body/>', self.SECRET_USER, self.SECRET_PASSWORD)
         self._assert_clean(str(ctx.exception))
@@ -248,7 +252,7 @@ class SoapExceptionScrubbingTests(TestCase):
         """A ValueError or arbitrary exception -- the host and code are surfaced, no creds."""
         value_exc = ValueError(f'something broke at {self.TARGET_URL}')
 
-        with mock.patch('urllib.request.urlopen', side_effect=value_exc):
+        with mock.patch.object(ONVIF_OPENER, 'open', side_effect=value_exc):
             with self.assertRaises(OSError) as ctx:
                 _soap(self.TARGET_URL, '<s:Body/>', self.SECRET_USER, self.SECRET_PASSWORD)
         self._assert_clean(str(ctx.exception))

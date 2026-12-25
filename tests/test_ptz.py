@@ -5,6 +5,7 @@ import gc
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,51 @@ def test_discovery_failure_falls_back_to_default_paths(monkeypatch):
     monkeypatch.setattr(ptz, '_soap', camera)
     ptz.send_ptz_command_onvif('cam', 80, 'stop', 5, 'admin', 'pw')
     assert camera.calls[-1][0] == 'http://cam:80/onvif/ptz_service'
+
+
+@pytest.mark.parametrize('xaddr', ['onvif/PTZ', ':80@other-host/onvif/PTZ'])
+def test_a_reported_path_that_would_change_the_address_is_ignored(monkeypatch, xaddr):
+    """The path is appended to host:port, so it must not run into them."""
+    camera = _FakeCamera(capabilities=CAPABILITIES.replace('http://10.0.0.9:8000/onvif/PTZ', xaddr))
+    monkeypatch.setattr(ptz, '_soap', camera)
+    ptz.send_ptz_command_onvif('cam', 80, 'left', 5, 'admin', 'pw')
+    assert camera.calls[-1][0] == 'http://cam:80/onvif/ptz_service'
+
+
+@pytest.mark.parametrize('code', [301, 302, 303, 307, 308])
+@pytest.mark.parametrize('send', [ptz._soap, ptz._soap_soap11])
+def test_onvif_requests_do_not_follow_redirects(send, code):
+    """The camera must not choose which address the server contacts next."""
+    requests = []
+
+    class _Camera(BaseHTTPRequestHandler):
+        def _answer(self):
+            requests.append((self.command, self.path))
+            self.rfile.read(int(self.headers.get('Content-Length') or 0))
+            if self.path == '/onvif/ptz':
+                self.send_response(code)
+                self.send_header('Location', f'http://127.0.0.1:{self.server.server_port}/elsewhere')
+            else:
+                self.send_response(200)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(('127.0.0.1', 0), _Camera)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(OSError, match=f'HTTP {code}'):
+            send(f'http://127.0.0.1:{server.server_port}/onvif/ptz', '<x/>', 'admin', 'pw')
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5.0)
+    assert requests == [('POST', '/onvif/ptz')]
 
 
 def test_profile_with_ptz_configuration_is_preferred():

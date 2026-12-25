@@ -148,6 +148,21 @@ def _read_onvif_response(resp) -> str:
     return data.decode('utf-8', errors='replace')
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Report a redirect as the HTTP error it is instead of following it.
+
+    The camera must not choose which other host this server contacts. Following
+    one cannot work anyway: urllib repeats the request as a GET without the SOAP
+    body, and a login page answering 200 would pass for a successful command.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_onvif_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def _soap(url: str, body: str, username: str, password: str) -> str:
     header = _wssec_header(username, password) if username else '<s:Header/>'
     envelope = (
@@ -167,7 +182,7 @@ def _soap(url: str, body: str, username: str, password: str) -> str:
     req.add_header('Content-Type', 'application/soap+xml; charset=utf-8')
     safe_url = _safe_url_for_error(url)  # computed once so every branch can reuse it
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _onvif_opener.open(req, timeout=5) as resp:
             return _read_onvif_response(resp)
     except urllib.error.HTTPError as exc:
         # Camera returned a 4xx/5xx status; read up to 512 bytes of body for
@@ -216,7 +231,7 @@ def _soap_soap11(url: str, body: str, username: str, password: str) -> str:
     req.add_header('SOAPAction', '"http://www.onvif.org/ver20/imaging/wsdl/GetImagingSettings"')
     safe_url = _safe_url_for_error(url)
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _onvif_opener.open(req, timeout=5) as resp:
             return _read_onvif_response(resp)
     except urllib.error.HTTPError as exc:
         body_bytes = exc.read(512) if exc.fp else b''
@@ -247,7 +262,8 @@ def _capability_path(response: str, section: str) -> str | None:
     if match is None:
         return None
     path = urllib.parse.urlsplit(match.group(1).strip()).path
-    return path or None
+    # Appended to ``host:port``, so anything but an absolute path is unusable.
+    return path if path.startswith('/') else None
 
 
 def _onvif_service_paths(host: str, http_port: int, username: str, password: str) -> dict[str, str]:

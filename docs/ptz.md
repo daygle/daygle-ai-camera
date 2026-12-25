@@ -10,7 +10,9 @@ object on their own. Turn PTZ on in **Cameras → Edit Camera → PTZ**.
     username and password from the Connection tab.
   - **TCP Pelco-D** sends raw Pelco-D frames to the Command Port, for older
     cameras without ONVIF.
-- **HTTP Port** - the ONVIF port, usually 80.
+- **HTTP Port** - the ONVIF port, usually 80. Enter the port that answers
+  ONVIF directly: requests the camera redirects elsewhere (to HTTPS, for
+  example) are reported as failed.
 - **Speed** (1-8) and **Step Duration** set how fast and how long each press of
   the Live page pad moves the camera.
 
