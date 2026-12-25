@@ -118,13 +118,17 @@ How it behaves:
   makes the tracker forget its own zoom, so it never "undoes" yours.
   Pelco-D zoom has no speed control, so on Pelco-D the tracker only zooms in
   its own short steps, never during a pan.
+- **Returning home.** If the camera does not carry out the return-home command
+  (it was offline, for example), the tracker tries again after 15 seconds, then
+  at longer intervals up to 2 minutes, until it succeeds. The camera log shows
+  the first failure only.
 - **Seeing what it did.** A recording's **Detection Log** shows a *PTZ* line
   for every check while auto-tracking is active: the object it is following,
   how far off centre it was, and whether it moved, waited for the picture, or
   held still. If an object is often left off centre, a smaller **Dead Zone**
   (for example 0.10) keeps it closer to the middle.
 - **Manual control wins.** Using the PTZ pad pauses auto-tracking for 30
-  seconds and drops the current target.
+  seconds, drops the current target and cancels any return home.
 - **Safety.** Every pulse is short and ends with an explicit Stop (retried
   once if it fails). ONVIF moves also carry a timeout as a backup, but many
   cameras ignore it and keep moving until told to stop, so the tracker never

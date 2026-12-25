@@ -33,7 +33,8 @@ detections. On a camera with auto-tracking on, it:
    ``MAX_EDGE_PUSHES`` pulses in that direction instead of freezing.
 4. **Lets go** when the target has not been seen for ``lost_seconds``, and
    after ``return_home_seconds`` with nothing to follow sends the camera back to
-   its home position (or a chosen preset).
+   its home position (or a chosen preset). A return-home the camera did not
+   carry out is retried with increasing waits.
 
 Optional zoom (``zoom``): while the target is centred, the camera zooms in
 until the target's box is about ``target_size`` of the frame height, and
@@ -140,6 +141,9 @@ MANUAL_PAUSE_SECONDS = 30.0
 # detection cycle re-decides from fresh geometry.
 STALE_COMMAND_SECONDS = 5.0
 HOME_MOVE_SECONDS = 4.0
+# Waits before retrying a failed return-home: doubled after each failure.
+HOME_RETRY_SECONDS = 15.0
+MAX_HOME_RETRY_SECONDS = 120.0
 
 # A track must have been seen this many cycles before the camera moves for it.
 ACQUIRE_MIN_AGE = 2
@@ -329,6 +333,7 @@ class _CameraState:
         'next_command_at', 'paused_until', 'moved_since_home', 'busy', 'state',
         'zoom_in_seconds', 'boost', 'last_error', 'edge_pushes', 'last_steer_at',
         'frame_aspect', 'thumbnail', 'settle', 'steered_since_seen',
+        'home_failures', 'next_home_at',
     )
 
     def __init__(self) -> None:
@@ -343,6 +348,9 @@ class _CameraState:
         self.next_command_at = 0.0
         self.paused_until = 0.0
         self.moved_since_home = False
+        # Return-home commands that failed in a row, and when to try again.
+        self.home_failures = 0
+        self.next_home_at = 0.0
         self.busy = False
         self.state = 'idle'
         # Net zoom this tracker has applied, in seconds at ZOOM_VELOCITY,
@@ -413,6 +421,9 @@ def _load_off_home_locked() -> set[str]:
 def _set_off_home_locked(camera_id: str, off_home: bool) -> None:
     """Record (and persist) whether ``camera_id`` is away from home."""
     known = _load_off_home_locked()
+    # Either way start-up recovery is over: the camera is home, or this process
+    # moved it and its own return-home timer now decides.
+    _startup_recovery.discard(camera_id)
     if (camera_id in known) == off_home:
         return
     if off_home:
@@ -436,7 +447,7 @@ def _recover_off_home_locked(
     now: float,
     mover: Callable[..., None],
 ) -> bool:
-    """Return a camera a previous process left away from home, once.
+    """Return a camera a previous process left away from home.
 
     Called only when there is nothing to follow, so a restart cannot pull the
     camera home while a subject is actually in view.
@@ -447,16 +458,56 @@ def _recover_off_home_locked(
     if settings['return_home_seconds'] <= 0:
         # Homing is disabled now: respect that instead of retrying on every
         # restart for ever.
-        _startup_recovery.discard(camera_id)
         _set_off_home_locked(camera_id, False)
         return False
-    preset = settings['home_preset']
-    if not _dispatch(camera_id, state, lambda: mover('home', camera_id, conn, preset), 'startup home'):
+    return _send_home_locked(camera_id, state, settings, conn, now, mover, 'startup home')
+
+
+def _send_home_locked(
+    camera_id: str,
+    state: _CameraState,
+    settings: dict[str, Any],
+    conn: Any,
+    now: float,
+    mover: Callable[..., None],
+    what: str,
+) -> bool:
+    """Send the camera home; it counts as home only once the command succeeds.
+
+    Until then ``moved_since_home`` and the persisted off-home mark stay set, so
+    a failed command is sent again later, also after a restart. Manual PTZ use
+    clears both, which cancels the retry.
+    """
+    if now < state.next_home_at:
         return False
-    _startup_recovery.discard(camera_id)
-    _set_off_home_locked(camera_id, False)
-    state.moved_since_home = False
-    state.zoom_in_seconds = 0.0
+    preset = settings['home_preset']
+
+    def _finished(succeeded: bool | None) -> None:
+        if succeeded is None:
+            return  # never sent: the next cycle sends a fresh one
+        if not succeeded:
+            if camera_id not in _load_off_home_locked():
+                return  # aimed by hand meanwhile: nothing left to retry
+            delay = min(MAX_HOME_RETRY_SECONDS, HOME_RETRY_SECONDS * 2 ** min(state.home_failures, 10))
+            state.home_failures += 1
+            state.next_home_at = now + delay
+            return
+        state.home_failures = 0
+        state.next_home_at = 0.0
+        state.moved_since_home = False
+        state.zoom_in_seconds = 0.0
+        current = _states.get(camera_id)
+        if current is None or not current.moved_since_home:
+            # Not when tracking was reset meanwhile and has moved it again.
+            _set_off_home_locked(camera_id, False)
+
+    if not _dispatch(
+        camera_id, state, lambda: mover('home', camera_id, conn, preset), what,
+        on_finished=_finished,
+        # One camera-log entry per outage, not one per retry.
+        log_failure=not state.home_failures,
+    ):
+        return False
     state.next_command_at = now + HOME_MOVE_SECONDS
     state.settle = None
     state.state = 'returning'
@@ -510,9 +561,10 @@ def note_manual_ptz(camera_id: str, *, now: float | None = None) -> None:
         state.paused_until = now + MANUAL_PAUSE_SECONDS
         state.drop_target()
         state.moved_since_home = False
+        state.home_failures = 0
+        state.next_home_at = 0.0
         # A manual aim is the operator's end state: forget the persisted
         # "away from home" mark too, or the next restart would undo it.
-        _startup_recovery.discard(str(camera_id))
         _set_off_home_locked(str(camera_id), False)
         # (moved_since_home was cleared just above, which also cancels a
         # pending return-home; a later tracking pulse arms it again.)
@@ -522,14 +574,27 @@ def note_manual_ptz(camera_id: str, *, now: float | None = None) -> None:
         state.zoom_in_seconds = 0.0
 
 
-def _dispatch(camera_id: str, state: _CameraState, job: Callable[[], None], what: str) -> bool:
-    """Run ``job`` on the worker pool unless this camera is still busy."""
+def _dispatch(
+    camera_id: str,
+    state: _CameraState,
+    job: Callable[[], None],
+    what: str,
+    *,
+    on_finished: Callable[[bool | None], None] | None = None,
+    log_failure: bool = True,
+) -> bool:
+    """Run ``job`` on the worker pool unless this camera is still busy.
+
+    ``on_finished`` is called under the lock with whether the job succeeded, or
+    None when it was dropped as stale without running.
+    """
     if state.busy:
         return False
     state.busy = True
     submitted_at = time.monotonic()
 
     def _run() -> None:
+        succeeded: bool | None = None
         try:
             waited = time.monotonic() - submitted_at
             if waited > STALE_COMMAND_SECONDS:
@@ -541,8 +606,13 @@ def _dispatch(camera_id: str, state: _CameraState, job: Callable[[], None], what
                     what, camera_id, waited,
                 )
                 return
+            succeeded = False
             job()
+            succeeded = True
         except Exception as exc:  # noqa: BLE001 - a camera error must not kill the worker
+            if not log_failure:
+                logger.debug('Auto-track %s failed again for %s: %s', what, camera_id, exc)
+                return
             # Command failures are per-camera ground truths: they belong in
             # the camera log (warning severity), alongside the transitions.
             log_camera_diagnostic(
@@ -552,6 +622,8 @@ def _dispatch(camera_id: str, state: _CameraState, job: Callable[[], None], what
         finally:
             with _lock:
                 state.busy = False
+                if on_finished is not None:
+                    on_finished(succeeded)
 
     try:
         _get_executor().submit(_run)
@@ -944,14 +1016,7 @@ def update_auto_tracking(
             and now - state.last_seen >= settings['return_home_seconds']
             and now >= state.next_command_at
         ):
-            preset = settings['home_preset']
-            if _dispatch(camera_id, state, lambda: mover('home', camera_id, conn, preset), 'return home'):
-                state.moved_since_home = False
-                _set_off_home_locked(camera_id, False)
-                state.zoom_in_seconds = 0.0
-                state.next_command_at = now + HOME_MOVE_SECONDS
-                state.settle = None
-                state.state = 'returning'
+            if _send_home_locked(camera_id, state, settings, conn, now, mover, 'return home'):
                 note.setdefault('event', 'home')
         return _status(state, now, note)
 
