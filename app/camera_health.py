@@ -238,9 +238,8 @@ def _deliver_camera_offline_notification(camera_id: str, camera_name: str, event
                             # SMTP cleanup is best-effort after notification delivery.
                             with contextlib.suppress(Exception):
                                 active_smtp.quit()
-                except Exception as exc:  # noqa: BLE001 - recorded per session; the notified flag is still stamped
-                    # Session-level (connect / TLS / login) failure: record so
-                    # operators see it, but do NOT block the flag stamp below.
+                except Exception as exc:  # noqa: BLE001 - recorded per session, reported below
+                    # Session-level (connect / TLS / login) failure.
                     session_send_errors.append(f'session: {exc}')
             if session_send_errors:
                 logger.warning(
@@ -249,12 +248,8 @@ def _deliver_camera_offline_notification(camera_id: str, camera_name: str, event
                     event_type,
                     '; '.join(session_send_errors),
                 )
-        except Exception as exc:  # noqa: BLE001 - runs on a pool thread; the notified flag is still stamped
+        except Exception as exc:  # noqa: BLE001 - runs on a pool thread, which must survive a bad delivery
             logger.warning('Email notify failed for camera %s %s: %s', camera_id, event_type, exc)
-    if event_type == 'offline':
-        _mark_camera_offline_notified(camera_id)
-    else:
-        _mark_camera_recovery_notified(camera_id)
 
 
 def _check_cameras_health() -> None:
@@ -289,6 +284,11 @@ def _submit_camera_notification(camera_id: str, camera_name: str, event_type: st
     the notification being lost for the whole outage. While alerts are
     disabled nothing is claimed, so enabling them during an outage still
     notifies, exactly as before.
+
+    This is the ONLY place the flags are claimed. Delivery must not stamp them
+    again when it finishes: it can take tens of seconds, and by then the camera
+    may have recovered. A late stamp then marked the NEXT outage as already
+    notified, so its alert was never sent.
     """
     if not effective_camera_offline_alert_settings().get('enabled'):
         return

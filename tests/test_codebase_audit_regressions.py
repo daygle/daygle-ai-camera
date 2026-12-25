@@ -218,7 +218,7 @@ def test_full_restore_rejects_trigger_before_remapping_or_copying(tmp_path, monk
     monkeypatch.setattr(state, 'database', SimpleNamespace(database_path=tmp_path / 'live.sqlite3'))
     monkeypatch.setattr(backup, 'effective_storage_config', lambda: {})
     monkeypatch.setattr(backup, '_remap_restored_database', lambda *_: pytest.fail('remapped unvalidated schema'))
-    monkeypatch.setattr(backup, '_copy_restored_tree', lambda *_: pytest.fail('copied files before rejecting schema'))
+    monkeypatch.setattr(backup, '_stage_restored_tree', lambda *_: pytest.fail('copied files before rejecting schema'))
     with pytest.raises(HTTPException, match='unexpected views or triggers'):
         backup.restore_full_backup(archive)
 

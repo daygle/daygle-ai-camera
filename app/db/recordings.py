@@ -458,14 +458,6 @@ class RecordingsMixin:
                 )
             return cursor.rowcount > 0
 
-    def update_recording_trigger(self, recording_id: int, *, trigger_type: str, trigger_label: str | None) -> bool:
-        with self.write_slot(), self.connect() as db:
-            cursor = db.execute(
-                "UPDATE recordings SET trigger_type = ?, trigger_label = ? WHERE id = ?",
-                (str(trigger_type or 'motion'), str(trigger_label).strip().lower() if trigger_label else None, recording_id),
-            )
-            return cursor.rowcount > 0
-
     @staticmethod
     def _purge_recording_children(db: sqlite3.Connection, recording_ids: Iterable[int]) -> None:
         """Remove rows that reference the given recordings, mirroring the schema's

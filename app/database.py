@@ -320,7 +320,6 @@ class EventDatabase(
                 CREATE INDEX IF NOT EXISTS idx_events_recording ON events(recording_id);
                 CREATE INDEX IF NOT EXISTS idx_events_false_positive ON events(false_positive, created_at);
                 CREATE INDEX IF NOT EXISTS idx_detections_label ON detections(label);
-                CREATE INDEX IF NOT EXISTS idx_detections_event ON detections(event_id);
                 CREATE INDEX IF NOT EXISTS idx_detections_event_label ON detections(event_id, label);
                 CREATE INDEX IF NOT EXISTS idx_alert_history_event_id ON alert_history(event_id, id);
                 CREATE INDEX IF NOT EXISTS idx_alert_history_recording ON alert_history(recording_id);
@@ -382,9 +381,7 @@ class EventDatabase(
                     FOREIGN KEY(recording_id) REFERENCES recordings(id) ON DELETE CASCADE
                 );
 
-                CREATE INDEX IF NOT EXISTS idx_recording_labels_label ON recording_labels(label);
                 CREATE INDEX IF NOT EXISTS idx_recording_labels_label_recording ON recording_labels(label, recording_id);
-                CREATE INDEX IF NOT EXISTS idx_recording_labels_recording ON recording_labels(recording_id);
 
                 CREATE TABLE IF NOT EXISTS app_settings (
                     key TEXT PRIMARY KEY,
@@ -505,10 +502,17 @@ class EventDatabase(
                     reviewed_at TEXT
                 );
 
-                CREATE INDEX IF NOT EXISTS idx_unknown_faces_status ON unknown_faces(status);
                 CREATE INDEX IF NOT EXISTS idx_unknown_faces_status_created ON unknown_faces(status, created_at);
                 CREATE INDEX IF NOT EXISTS idx_unknown_faces_camera ON unknown_faces(camera_id);
                 CREATE INDEX IF NOT EXISTS idx_unknown_faces_created ON unknown_faces(created_at);
+
+                -- Created by earlier versions: each only repeats the leading
+                -- column of another index or primary key, so it cost a write
+                -- on every insert and never made a query faster.
+                DROP INDEX IF EXISTS idx_detections_event;
+                DROP INDEX IF EXISTS idx_recording_labels_label;
+                DROP INDEX IF EXISTS idx_recording_labels_recording;
+                DROP INDEX IF EXISTS idx_unknown_faces_status;
                 """
             )
 

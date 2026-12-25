@@ -10,9 +10,9 @@ router only manages the capability's configuration.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from starlette.concurrency import run_in_threadpool
 
 from app.auth import utc_now
 from app.auth_gates import require_admin
@@ -21,7 +21,7 @@ from app.deps import get_database, get_face_recognition_service, get_reload_face
 from app.embedding_models import EMBEDDING_MODELS, embedding_model_catalog
 from app.face_recognition_settings import face_recognition_status, validate_face_recognition_settings
 from app.model_management import _download_weights, _relative_model_path, _safe_within_models_dir
-from app.request_helpers import read_json_object, write_audit_log
+from app.request_helpers import admin_json_object, write_audit_log
 
 logger = logging.getLogger('daygle.ai.faces')
 
@@ -39,28 +39,26 @@ def get_face_recognition_settings(
 
 
 @router.put('/api/settings/face-recognition')
-async def update_face_recognition_settings(
+def update_face_recognition_settings(
     request: Request,
     db=Depends(get_database),
     reload_service=Depends(get_reload_face_recognition),
+    payload: dict[str, Any] = Depends(admin_json_object),
 ):
     require_admin(request)
-    payload = await read_json_object(request)
     new_settings = validate_face_recognition_settings(payload)
-    await run_in_threadpool(db.set_setting, 'face_recognition', new_settings, utc_now())
-    available, reason = await run_in_threadpool(reload_service, new_settings)
+    db.set_setting('face_recognition', new_settings, utc_now())
+    available, reason = reload_service(new_settings)
     from app.face_recognition_service import get_face_recognition_service as _get_service
 
-    response = await run_in_threadpool(face_recognition_status, new_settings, _get_service(), db)
+    response = face_recognition_status(new_settings, _get_service(), db)
     response['reload_succeeded'] = available
     response['reload_error'] = reason
-    await run_in_threadpool(
-        write_audit_log, request, db, 'update', 'settings.face_recognition', details={
-            'enabled': new_settings.get('enabled'),
-            'model_path': new_settings.get('model_path'),
-            'model_id': new_settings.get('model_id'),
-        },
-    )
+    write_audit_log(request, db, 'update', 'settings.face_recognition', details={
+        'enabled': new_settings.get('enabled'),
+        'model_path': new_settings.get('model_path'),
+        'model_id': new_settings.get('model_id'),
+    })
     return response
 
 
@@ -143,7 +141,7 @@ def list_embedding_models(request: Request, db=Depends(get_database)):
 
 
 @router.post('/api/settings/face-recognition/embedding-models/{catalog_id}/download')
-async def download_embedding_model(
+def download_embedding_model(
     catalog_id: str,
     request: Request,
     db=Depends(get_database),
@@ -163,13 +161,11 @@ async def download_embedding_model(
         raise HTTPException(status_code=404, detail='Unknown embedding model.')
     destination = _safe_within_models_dir(info['onnx'])
     try:
-        await run_in_threadpool(
-            _download_weights, info['url'], destination, expected_sha256=info.get('sha256'),
-        )
+        _download_weights(info['url'], destination, expected_sha256=info.get('sha256'))
     except RuntimeError as exc:
         logger.warning('Embedding model download failed for %s: %s', catalog_id, exc)
         raise HTTPException(status_code=500, detail='Embedding model download failed.') from exc
-    rel_path, available, reason = await run_in_threadpool(_activate_embedding_model, info, db, reload_service)
+    rel_path, available, reason = _activate_embedding_model(info, db, reload_service)
     write_audit_log(request, db, 'download', 'settings.face_recognition.embedding_model', details={
         'catalog_id': catalog_id,
         'model_path': rel_path,
@@ -207,7 +203,7 @@ def select_embedding_model(
 
 
 @router.post('/api/settings/face-recognition/embedding-models/{catalog_id}/update')
-async def update_embedding_model(
+def update_embedding_model(
     catalog_id: str,
     request: Request,
     db=Depends(get_database),
@@ -228,16 +224,14 @@ async def update_embedding_model(
         raise HTTPException(status_code=400, detail='Model is not installed. Download it first.')
     destination = _safe_within_models_dir(info['onnx'])
     try:
-        await run_in_threadpool(
-            _download_weights, info['url'], destination, expected_sha256=info.get('sha256'),
-        )
+        _download_weights(info['url'], destination, expected_sha256=info.get('sha256'))
     except RuntimeError as exc:
         logger.warning('Embedding model update failed for %s: %s', catalog_id, exc)
         raise HTTPException(status_code=500, detail='Embedding model update failed.') from exc
     available = reason = None
     if _relative_model_path(destination) == str(effective_face_recognition_config().get('model_path') or ''):
         # Refreshed the active model -> reload so the new bytes are used.
-        available, reason = await run_in_threadpool(reload_service, None)
+        available, reason = reload_service(None)
     write_audit_log(request, db, 'update', 'settings.face_recognition.embedding_model', details={
         'catalog_id': catalog_id,
         'action': 'update',

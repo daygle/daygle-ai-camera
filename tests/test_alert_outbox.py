@@ -29,6 +29,12 @@ def _outbox():
     return importlib.import_module('app.alert_outbox')
 
 
+def _due(db, now):
+    """Queued deliveries due at ``now``, oldest first, without claiming them."""
+    rows = [row for row in db.alert_deliveries() if row['next_attempt_at'] <= now]
+    return sorted(rows, key=lambda row: (row['next_attempt_at'], row['id']))
+
+
 def _alert(**overrides):
     alert = {'label': 'cat', 'rule_name': 'Cat alert', 'confidence': 0.9, 'message': 'Cat matched'}
     alert.update(overrides)
@@ -40,7 +46,7 @@ def test_outbox_enqueue_dedupes_the_same_delivery(db):
     assert outbox.enqueue('email', 7, _alert(), recipients=['ops@example.com']) is True
     assert outbox.enqueue('email', 7, _alert(), recipients=['ops@example.com']) is False
 
-    rows = db.due_alert_deliveries(time.time() + 1)
+    rows = _due(db, time.time() + 1)
     assert len(rows) == 1
     payload = json.loads(rows[0]['payload'])
     assert payload['recipients'] == ['ops@example.com']
@@ -49,7 +55,7 @@ def test_outbox_enqueue_dedupes_the_same_delivery(db):
     # Another rule (or channel) on the same event is its own delivery.
     assert outbox.enqueue('email', 7, _alert(rule_name='Other'), recipients=['ops@example.com']) is True
     assert outbox.enqueue('push', 7, _alert(), topics=['daygle-ops']) is True
-    assert len(db.due_alert_deliveries(time.time() + 1)) == 3
+    assert len(_due(db, time.time() + 1)) == 3
 
 
 def test_a_due_row_is_claimed_by_only_one_drainer(db):
@@ -144,7 +150,7 @@ def test_retry_delivers_then_deletes_the_row(db, monkeypatch):
     assert outbox.retry_due(now=time.time() + 1) == 1
     assert len(delivered) == 1
     assert delivered[0]['event_id'] == 9
-    assert db.due_alert_deliveries(time.time() + 10 ** 9) == []
+    assert _due(db, time.time() + 10 ** 9) == []
 
 
 def test_retry_reschedules_with_backoff_then_gives_up(db, monkeypatch):
@@ -159,17 +165,17 @@ def test_retry_reschedules_with_backoff_then_gives_up(db, monkeypatch):
 
     for attempt in range(1, outbox.OUTBOX_MAX_ATTEMPTS):
         assert outbox.retry_due(now=now) == 1
-        rows = db.due_alert_deliveries(now + 10 ** 7)
+        rows = _due(db, now + 10 ** 7)
         assert rows and rows[0]['attempts'] == attempt
         assert 'Network is unreachable' in (rows[0]['last_error'] or '')
         # The backoff must keep the row out of the next immediate pass.
-        assert db.due_alert_deliveries(now + 1) == []
+        assert _due(db, now + 1) == []
         now += 10 ** 6
 
     # The last allowed attempt drops the row: a permanently broken setup must
     # not accumulate failures for the retention window.
     assert outbox.retry_due(now=now) == 1
-    assert db.due_alert_deliveries(now + 10 ** 9) == []
+    assert _due(db, now + 10 ** 9) == []
 
 
 def test_retry_drops_a_row_when_the_channel_was_disabled(db, monkeypatch):
@@ -181,7 +187,7 @@ def test_retry_drops_a_row_when_the_channel_was_disabled(db, monkeypatch):
     monkeypatch.setattr(outbox, '_deliver_row', disabled)
     outbox.enqueue('email', 12, _alert(), recipients=['ops@example.com'])
     assert outbox.retry_due(now=time.time() + 1) == 1
-    assert db.due_alert_deliveries(time.time() + 10 ** 9) == []
+    assert _due(db, time.time() + 10 ** 9) == []
 
 
 def test_email_retry_skips_a_user_disabled_while_the_row_waited(db, monkeypatch):
@@ -334,14 +340,14 @@ def test_public_entries_describe_the_queue_without_the_raw_payload(db):
 def test_retry_now_reports_the_outcome_and_404s_a_missing_row(db, monkeypatch):
     outbox = _outbox()
     outbox.enqueue('push', 22, _alert(), topics=['daygle-ops'])
-    row_id = db.due_alert_deliveries(time.time() + 1)[0]['id']
+    row_id = _due(db, time.time() + 1)[0]['id']
 
     monkeypatch.setattr(outbox, '_deliver_row', lambda row: None)
     assert outbox.retry_now(row_id) == {'status': 'delivered'}
     assert outbox.retry_now(row_id) is None
 
     outbox.enqueue('push', 23, _alert(), topics=['daygle-ops'])
-    row_id = db.due_alert_deliveries(time.time() + 1)[0]['id']
+    row_id = _due(db, time.time() + 1)[0]['id']
 
     def still_down(_row):
         raise OSError('still down')
@@ -358,10 +364,10 @@ def test_retry_all_now_makes_every_row_due(db):
     outbox.enqueue('email', 24, _alert(), recipients=['ops@example.com'])
     outbox.enqueue('push', 25, _alert(), topics=['daygle-ops'])
     db.request_all_alert_delivery_retries(time.time() + 3600)
-    assert db.due_alert_deliveries(time.time()) == []
+    assert _due(db, time.time()) == []
 
     assert outbox.retry_all_now() == 2
-    assert len(db.due_alert_deliveries(time.time() + 1)) == 2
+    assert len(_due(db, time.time() + 1)) == 2
 
 
 def test_worker_starts_idempotently_and_stops(db):

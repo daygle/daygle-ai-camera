@@ -9,7 +9,6 @@ entries carry recipient addresses and topics.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from starlette.concurrency import run_in_threadpool
 
 from app import alert_outbox
 from app.auth_gates import require_admin
@@ -29,11 +28,11 @@ def list_alert_outbox(request: Request):
 
 
 @router.post('/api/alerts/outbox/{row_id}/retry')
-async def retry_alert_outbox_entry(request: Request, row_id: DbRowId, db=Depends(get_database)):
+def retry_alert_outbox_entry(request: Request, row_id: DbRowId, db=Depends(get_database)):
     require_admin(request)
-    # A delivery attempt can take a couple of seconds when the server is still
-    # down, so keep it off the event loop.
-    result = await run_in_threadpool(alert_outbox.retry_now, row_id)
+    # A plain ``def`` (threadpool): an attempt can take a couple of seconds
+    # when the server is still down.
+    result = alert_outbox.retry_now(row_id)
     if result is None:
         raise HTTPException(status_code=404, detail='That queued delivery no longer exists.')
     write_audit_log(request, db, 'retry', 'alerts.outbox', str(row_id))

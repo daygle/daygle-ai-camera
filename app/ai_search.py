@@ -256,10 +256,10 @@ def search_events(
             plan = plan_with_model(query, settings, now_utc)
         except VerificationError as exc:
             log_ai_diagnostic(
-            'ai_search_fallback',
-            f'AI search fell back to keywords for {query!r}: {exc}',
-            details={'query': query},
-        )
+                'ai_search_fallback',
+                f'AI search fell back to keywords for {query!r}: {exc}',
+                details={'query': query},
+            )
         except Exception:  # noqa: BLE001 - search must not fail on the model
             logger.exception('AI search interpretation failed; using keywords')
     if plan is None:

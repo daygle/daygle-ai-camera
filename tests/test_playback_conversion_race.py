@@ -292,3 +292,21 @@ def test_stream_path_tolerates_sidecar_vanishing_during_lookup(tmp_path, monkeyp
     assert mu.recording_stream_path(source) == source
     assert converted == [source]
 
+
+
+def test_background_conversion_can_be_retried_when_its_thread_cannot_start(tmp_path, monkeypatch):
+    class NoThread:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    clip = tmp_path / 'event_6.mp4'
+    clip.write_bytes(b'hevc')
+    monkeypatch.setattr(mu, '_preconvert_thread', None)
+    monkeypatch.setattr(mu, '_preconvert_pending', set())
+    monkeypatch.setattr(mu.threading, 'Thread', NoThread)
+    assert mu.schedule_playback_conversion(clip) is False
+    # Not left pending: that would refuse every later attempt for this clip.
+    assert mu._preconvert_pending == set()

@@ -672,8 +672,10 @@ class SoundDetector:
       2. If the TFLite runtime or model is unavailable, no sound detections are
          emitted. There is intentionally no heuristic fallback.
 
-    Supports two audio sources:
-      - ``'microphone'``: captures via ``sounddevice``
+    Supports three audio sources:
+      - ``'ingest'``: reads the WAV segments the camera's shared ingest writes
+        (the only source the app itself uses)
+      - ``'microphone'``: captures via ``sounddevice`` (installed separately)
       - ``'rtsp'``: pipes audio from an RTSP stream through FFmpeg
 
     Each rule dict:
@@ -959,7 +961,6 @@ class SoundDetector:
         chunk_samples = int(SAMPLE_RATE * self.sample_duration_seconds)
         hop_samples = self._hop_samples(chunk_samples)
         bytes_per_sample = 2  # s16le
-
 
         enabled_classes = [r['class'] for r in self.rules]
         logger.info('Sound monitor started (RTSP, classes=%s)', enabled_classes)

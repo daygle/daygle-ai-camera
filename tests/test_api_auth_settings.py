@@ -197,6 +197,19 @@ def test_logout_user_creation_and_password_reset(tmp_path, monkeypatch):
         assert status == 400
         assert "Account status must be true or false" in invalid_update["detail"]
 
+        # A blank password field changes nothing, so the audit log must not
+        # record a password change for it.
+        def password_change_logged():
+            rows = _m().state.database.list_audit_logs(action="update", resource="user")
+            return any("password_changed" in (row["details"] or {}) for row in rows)
+
+        status, _headers, _updated = client.request(
+            f"/api/users/{viewer['id']}", method="PATCH",
+            json_body={"password": "", "first_name": "Vic"}, headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200
+        assert not password_change_logged()
+
         status, _headers, updated = client.request(
             f"/api/users/{viewer['id']}",
             method="PATCH",
@@ -205,6 +218,7 @@ def test_logout_user_creation_and_password_reset(tmp_path, monkeypatch):
         )
         assert status == 200
         assert updated["role"] == "viewer"
+        assert password_change_logged()
 
         status, _headers, payload = client.request("/logout", method="POST", headers={"X-CSRF-Token": csrf})
         assert status == 200

@@ -198,22 +198,6 @@ from app.zone_detection import (
 logger = logging.getLogger('daygle.ai.cameras')
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _parse_motion_override(raw_value: Any, fallback: Any, flat_key: str) -> Any:
     """Coerce + clamp a per-camera motion override, keeping ``fallback`` on junk.
 

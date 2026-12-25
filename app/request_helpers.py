@@ -236,6 +236,12 @@ async def admin_json_object(request: Request) -> dict[str, Any]:
     return await read_json_object(request)
 
 
+async def admin_json_body(request: Request) -> Any:
+    """``admin_json_object`` for a route whose body need not be an object."""
+    require_admin(request)
+    return await read_json_body(request)
+
+
 async def form_data(request: Request) -> dict[str, str]:
     """Parse an application/x-www-form-urlencoded (or plain text) body into a dict.
 

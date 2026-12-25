@@ -14,7 +14,32 @@ import ast
 from pathlib import Path
 
 API_DIR = Path(__file__).resolve().parents[1] / 'app' / 'api'
-_SYNC_DB_MARKERS = ('db.', 'write_audit_log', '.connect(')
+_SYNC_NAMES = {'write_audit_log', 'start_camera_broker', 'detector_status', 'encode_face_thumbnail'}
+
+
+def _calls_on_the_loop(route: ast.AsyncFunctionDef):
+    """Calls the route itself makes, skipping nested functions (they are what
+    gets handed to the threadpool)."""
+    pending = list(route.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Call):
+            yield node
+        pending.extend(ast.iter_child_nodes(node))
+
+
+def _is_blocking(call: ast.Call) -> bool:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id in _SYNC_NAMES
+    if not isinstance(func, ast.Attribute):
+        return False
+    owner = func.value
+    return func.attr == 'connect' or (
+        isinstance(owner, ast.Name) and owner.id == 'db'
+    ) or (isinstance(owner, ast.Attribute) and owner.attr == 'database')
 
 
 def _blocking_async_routes() -> list[str]:
@@ -24,10 +49,7 @@ def _blocking_async_routes() -> list[str]:
         for node in ast.walk(ast.parse(source)):
             if not isinstance(node, ast.AsyncFunctionDef):
                 continue
-            body = ast.get_source_segment(source, node) or ''
-            if 'run_in_threadpool' in body:
-                continue
-            if any(marker in body for marker in _SYNC_DB_MARKERS):
+            if any(_is_blocking(call) for call in _calls_on_the_loop(node)):
                 offenders.append(f'{path.name}:{node.lineno} {node.name}')
     return offenders
 

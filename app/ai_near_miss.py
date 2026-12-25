@@ -174,7 +174,7 @@ def _check(camera: str, camera_name: str, image: bytes, label: str, entry: dict[
 
 
 def reset() -> None:
-    """Forget every remembered answer (tests, settings reload)."""
+    """Forget every remembered answer (test helper)."""
     with _lock:
         _entries.clear()
         _last_submit.clear()

@@ -1,15 +1,14 @@
-"""Settings / AI APIRouter.
-"""
+"""Settings / AI APIRouter."""
 
 from __future__ import annotations
 
 import json
 import logging
 import urllib.error
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
 
 from app.ai_settings import _DEFAULT_MODEL, YOLO_MODELS, detector_status, invalidate_ai_status_cache, validate_ai_settings
 from app.auth import utc_now
@@ -29,7 +28,7 @@ from app.model_management import (
     delete_model,
     model_export_info,
 )
-from app.request_helpers import read_json_object, write_audit_log
+from app.request_helpers import admin_json_object, write_audit_log
 from app.media_utils import ONE_PIXEL_PNG
 
 logger = logging.getLogger('daygle.ai.models')
@@ -44,27 +43,23 @@ def get_ai_settings(request: Request):
 
 
 @router.put('/api/settings/ai')
-async def update_ai_settings(
+def update_ai_settings(
     request: Request,
     db=Depends(get_database),
     reload_detector=Depends(get_reload_detector),
+    payload: dict[str, Any] = Depends(admin_json_object),
 ):
     require_admin(request)
-    payload = await read_json_object(request)
     new_settings = validate_ai_settings(payload)
-    await run_in_threadpool(db.set_setting, 'ai', new_settings, utc_now())
-    # Building a detector loads an ONNX session (and may INT8-quantize it and
-    # run a warm-up inference); keep that off the event loop.
-    reloaded, error = await run_in_threadpool(reload_detector, new_settings)
+    db.set_setting('ai', new_settings, utc_now())
+    reloaded, error = reload_detector(new_settings)
     response = detector_status(new_settings)
     response['reload_succeeded'] = reloaded
     response['reload_error'] = error
-    await run_in_threadpool(
-        write_audit_log, request, db, 'update', 'settings.ai', details={
-            'model_path': new_settings.get('model_path'),
-            'backend': new_settings.get('backend'),
-        },
-    )
+    write_audit_log(request, db, 'update', 'settings.ai', details={
+        'model_path': new_settings.get('model_path'),
+        'backend': new_settings.get('backend'),
+    })
     return response
 
 
@@ -191,9 +186,10 @@ def list_ai_models():
 
 
 @router.post('/api/settings/ai/download-model')
-async def download_ai_model(request: Request, db=Depends(get_database)):
+def download_ai_model(
+    request: Request, db=Depends(get_database), body: dict[str, Any] = Depends(admin_json_object),
+):
     require_admin(request)
-    body = await read_json_object(request)
     model_name = str(body.get('model') or '').strip().lower()
     if model_name not in YOLO_MODELS:
         raise HTTPException(status_code=400, detail=f"Unknown model '{model_name}'.")
@@ -237,7 +233,7 @@ async def download_ai_model(request: Request, db=Depends(get_database)):
     # ``update_ai_model``. Re-downloading the model that is ALREADY active
     # still refreshes it in place (``_do_download_model`` keeps that branch
     # on ``is_active``), so "Update" on the in-use card behaves as before.
-    return await run_in_threadpool(_do_download_model, model_name, False, imgsz, is_face_model)
+    return _do_download_model(model_name, False, imgsz, is_face_model)
 
 
 @router.get('/api/settings/ai/check-model-updates')
@@ -293,9 +289,10 @@ def check_model_updates(request: Request):
 
 
 @router.post('/api/settings/ai/update-model')
-async def update_ai_model(request: Request, db=Depends(get_database)):
+def update_ai_model(
+    request: Request, db=Depends(get_database), body: dict[str, Any] = Depends(admin_json_object),
+):
     require_admin(request)
-    body = await read_json_object(request)
     model_name = str(body.get('model') or '').strip().lower()
     if model_name not in YOLO_MODELS:
         raise HTTPException(status_code=400, detail=f"Unknown model '{model_name}'.")
@@ -361,7 +358,7 @@ async def update_ai_model(request: Request, db=Depends(get_database)):
     # model, nor to silently swap an object model that was previously
     # active. ``configure_face`` follows family routing so a face update
     # rewires the secondary face pass to the freshly-exported bytes.
-    return await run_in_threadpool(_do_download_model, model_name, False, imgsz, is_face_model)
+    return _do_download_model(model_name, False, imgsz, is_face_model)
 
 
 @router.delete('/api/settings/ai/models/{model_id}')

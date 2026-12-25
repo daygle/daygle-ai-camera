@@ -385,7 +385,9 @@ def test_restore_copy_does_not_overwrite_hardlinked_file(tmp_path):
     (source / 'clip.mp4').write_bytes(b'restored')
     (target / 'clip.mp4').hardlink_to(protected)
 
-    assert backup_module._copy_restored_tree(source, target) == 1
+    staged = backup_module._stage_restored_tree(source, target)
+    assert len(staged) == 1
+    backup_module._commit_staged_files(staged)
     assert protected.read_bytes() == b'private'
     assert (target / 'clip.mp4').read_bytes() == b'restored'
 
@@ -399,7 +401,7 @@ def test_restore_copy_rejects_dangling_symlink(tmp_path):
     symlink_or_skip(tmp_path / 'missing', target / 'clip.mp4')
 
     with pytest.raises(HTTPException, match='symbolic link'):
-        backup_module._copy_restored_tree(source, target)
+        backup_module._stage_restored_tree(source, target)
     assert not (tmp_path / 'missing').exists()
 
 

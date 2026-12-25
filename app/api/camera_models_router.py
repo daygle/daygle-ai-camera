@@ -14,8 +14,9 @@ Routes:
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Request
-from starlette.concurrency import run_in_threadpool
 
 import app.state as _state
 from app.ai_settings import models_dir_file
@@ -32,7 +33,7 @@ from app.camera_models import (
 from app.config_facades import effective_ai_config, effective_cameras_config
 from app.deps import get_apply_cameras_settings, get_database
 from app.payload_validators import validate_camera_settings
-from app.request_helpers import read_json_object, write_audit_log
+from app.request_helpers import admin_json_object, write_audit_log
 
 router = APIRouter()
 
@@ -115,11 +116,12 @@ def get_camera_models(request: Request):
 
 
 @router.put('/api/camera-models/{camera_id}')
-async def assign_camera_model(
+def assign_camera_model(
     camera_id: str,
     request: Request,
     db=Depends(get_database),
     apply_cameras_settings=Depends(get_apply_cameras_settings),
+    payload: dict[str, Any] = Depends(admin_json_object),
 ):
     """Assign or switch a camera's object-detection model.
 
@@ -130,9 +132,6 @@ async def assign_camera_model(
     """
     require_admin(request)
     normalized = normalize_camera_id(camera_id)
-    payload = await read_json_object(request)
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail='Expected a JSON object.')
     raw_model = payload.get('model_path')
     if not str(raw_model or '').strip():
         raise HTTPException(
@@ -152,8 +151,7 @@ async def assign_camera_model(
         )
     if models_dir_file(labels_path) is None:
         raise HTTPException(status_code=404, detail=f'Labels file not found: {labels_path}.')
-    row = await run_in_threadpool(
-        _persist_camera_model,
+    row = _persist_camera_model(
         normalized, str(model_path), labels_path, request, db, apply_cameras_settings, 'assign',
     )
     return {'ok': True, 'camera': row}

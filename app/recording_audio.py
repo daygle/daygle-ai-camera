@@ -322,10 +322,6 @@ class RecordingAudioMixin:
                 total_inodes,
             )
         else:
-            if free_bytes is None and probe_path is not None:
-                # Syscall-driven ENOSPC with no pre-flight measurement was
-                # already measured above via _volume_snapshot.
-                pass
             if free_bytes is not None and needed_bytes is not None:
                 space = (
                     f'free {free_bytes / (1024 ** 3):.2f} GiB, needs ~{needed_bytes / (1024 ** 3):.2f} GiB'

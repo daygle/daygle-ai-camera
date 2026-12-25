@@ -20,7 +20,7 @@ each public path:
   -- flip the corresponding flags under lock.
 - ``_deliver_camera_offline_notification`` -- short-circuits when
   settings.enabled=False; fires push + email when both enabled;
-  fires only the matching _mark helper based on event_type.
+  leaves the notified flags alone (they are claimed when it is queued).
 - ``_check_cameras_health`` -- iterates cameras_config snapshot,
   updates state, fires _deliver for first eligible camera.
 - ``_camera_health_state`` / ``_camera_health_lock`` -- state primitives
@@ -474,7 +474,7 @@ def test_marks_no_op_on_missing_state(ch, app_state):
 
 
 # ---------------------------------------------------------------------------
-# _deliver_camera_offline_notification -- push + email + mark
+# _deliver_camera_offline_notification -- push + email (never the flags)
 # ---------------------------------------------------------------------------
 
 def test_deliver_short_circuits_when_disabled(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
@@ -490,8 +490,6 @@ def test_deliver_short_circuits_when_disabled(ch, app_state, monkeypatch, stub_d
     ch._deliver_camera_offline_notification('cam-1', 'Front Yard', 'offline')
     assert push_calls == []
     assert email_calls == []
-    # No mark when disabled (the cluster only marks AFTER delivery attempt).
-    assert app_state._camera_health_state['cam-1']['offline_notified'] is False
 
 
 def test_deliver_fires_push_only_when_only_push_enabled(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
@@ -510,7 +508,6 @@ def test_deliver_fires_push_only_when_only_push_enabled(ch, app_state, monkeypat
     assert len(push_calls) == 1
     assert push_calls[0] == ('Camera Offline: Front Yard', 'Camera Front Yard (cam-1) has gone offline.')
     assert email_calls == []
-    assert app_state._camera_health_state['cam-1']['offline_notified'] is True
 
 
 def test_deliver_fires_email_with_recipients(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
@@ -534,7 +531,6 @@ def test_deliver_fires_email_with_recipients(ch, app_state, monkeypatch, stub_de
         ('Camera Offline: Front Yard', {'enabled': True, 'from_address': 'alerts@example.com'}, 'admin@example.com'),
         ('Camera Offline: Front Yard', {'enabled': True, 'from_address': 'alerts@example.com'}, 'ops@example.com'),
     ]
-    assert app_state._camera_health_state['cam-1']['offline_notified'] is True
 
 
 def test_deliver_email_falls_back_to_from_address_when_no_recipients(ch, app_state, monkeypatch, stub_delivery_services, stub_logger):
@@ -637,10 +633,9 @@ def test_deliver_recovery_event_uses_online_title(ch, app_state, monkeypatch, st
     assert push_calls == [
         ('Camera Online: Front Yard', 'Camera Front Yard (cam-1) is back online.'),
     ]
-    assert app_state._camera_health_state['cam-1']['recovery_notified'] is True
 
 
-def test_deliver_push_failure_logs_warning_but_marks_still(ch, app_state, monkeypatch, stub_logger, stub_delivery_services):
+def test_deliver_push_failure_logs_warning(ch, app_state, monkeypatch, stub_logger, stub_delivery_services):
     push_calls, _ = stub_delivery_services
     diagnostics, warnings = stub_logger
 
@@ -660,11 +655,44 @@ def test_deliver_push_failure_logs_warning_but_marks_still(ch, app_state, monkey
         'online': False, 'offline_since': time.time() - 600,
         'offline_notified': False, 'recovery_notified': False,
     }
-    # The exception is caught (logger.warning), and the mark still fires.
+    # The exception is caught and logged.
     ch._deliver_camera_offline_notification('cam-1', 'Front Yard', 'offline')
     assert len(warnings) == 1
     assert 'Push notify failed' in warnings[0][0][0]
-    assert app_state._camera_health_state['cam-1']['offline_notified'] is True
+
+
+def test_camera_recovering_during_a_slow_delivery_still_alerts_next_outage(
+    ch, app_state, monkeypatch, stub_delivery_services, stub_logger,
+):
+    """Delivery can outlast the outage it reports. It must not stamp the flag
+    again when it ends, or the next outage counts as already notified."""
+    monkeypatch.setattr(
+        app_state.database, 'get_setting',
+        lambda key: {'enabled': True, 'offline_delay_minutes': 10, 'recipients': []},
+    )
+    monkeypatch.setattr(ch, 'effective_push_notification_settings', lambda: {'enabled': True})
+    monkeypatch.setattr(ch, 'effective_email_alert_settings', lambda: {'enabled': False})
+    app_state._camera_health_state['cam-1'] = {
+        'online': False, 'offline_since': time.time() - 600,
+        'offline_notified': True, 'recovery_notified': False,  # claimed when queued
+    }
+
+    class SlowPush:
+        def __init__(self, settings):
+            pass
+
+        def _deliver(self, *_args):
+            raise AssertionError('no users chosen: topics delivery expected')
+
+        def _deliver_to_topics(self, *_args, **_kwargs):
+            # The camera comes back while the message is still being sent.
+            with app_state._camera_health_lock:
+                app_state._camera_health_state['cam-1'].update(online=True, offline_notified=False)
+
+    monkeypatch.setattr(ch, 'PushNotificationService', SlowPush)
+    ch._deliver_camera_offline_notification('cam-1', 'Front Yard', 'offline')
+    assert app_state._camera_health_state['cam-1']['online'] is True
+    assert app_state._camera_health_state['cam-1']['offline_notified'] is False
 
 
 # ---------------------------------------------------------------------------

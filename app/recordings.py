@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from collections.abc import Callable
 
 import app.state as _state
@@ -841,13 +841,6 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         if not ffmpeg:
             logger.warning('ffmpeg is required for continuous chunk recording of %s but is not installed.', camera_key)
             return
-        chunks_dir.mkdir(parents=True, exist_ok=True)
-        output_pattern = chunks_dir / f'continuous_{camera_key}_%Y%m%dT%H%M%S.mp4'
-        list_file = chunks_dir / '.segment_list.txt'
-        # The camera's codec, learned from its last chunk (hvc1 for H.265).
-        video_tag_args = hevc_mp4_tag_args(newest_video_file(chunks_dir))
-
-        consecutive_failures = 0
         # Route every ffmpeg process through the loopback RTSP broker so a
         # camera cannot redirect capture to a different host/port. The
         # broker lives for the worker (it accepts each reconnect) and is
@@ -857,7 +850,36 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         except RtspBrokerError as exc:
             logger.warning('Continuous recorder for %s cannot start RTSP redirect broker (%s); refusing direct capture.', camera_key, exc)
             return
-        input_url = broker.url if broker is not None else stream_url
+        # Close the broker however the loop ends: a worker killed by an error
+        # (a full disk, say) is started again by the monitor, and each death
+        # would otherwise leave a listening socket and its thread behind.
+        try:
+            self._continuous_chunk_loop(
+                camera_key, broker.url if broker is not None else stream_url, ffmpeg,
+                chunks_dir, chunk_seconds, on_chunk_complete, stop_event,
+            )
+        finally:
+            if broker is not None:
+                broker.close()
+
+    def _continuous_chunk_loop(
+        self,
+        camera_key: str,
+        input_url: str,
+        ffmpeg: str,
+        chunks_dir: Path,
+        chunk_seconds: int,
+        on_chunk_complete: Callable[[str, Path], None] | None,
+        stop_event: threading.Event,
+    ) -> None:
+        """Keep one chunk-recording ffmpeg running until ``stop_event`` is set."""
+        chunks_dir.mkdir(parents=True, exist_ok=True)
+        output_pattern = chunks_dir / f'continuous_{camera_key}_%Y%m%dT%H%M%S.mp4'
+        list_file = chunks_dir / '.segment_list.txt'
+        # The camera's codec, learned from its last chunk (hvc1 for H.265).
+        video_tag_args = hevc_mp4_tag_args(newest_video_file(chunks_dir))
+
+        consecutive_failures = 0
         while not stop_event.is_set():
             list_file.unlink(missing_ok=True)
             command = [
@@ -961,9 +983,6 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                     camera_key, backoff, consecutive_failures,
                 )
                 stop_event.wait(backoff)
-
-        if broker is not None:
-            broker.close()
 
     @staticmethod
     def _newest_chunk_signature(chunks_dir: Path, camera_key: str) -> tuple[int, float] | None:
@@ -1287,7 +1306,6 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
     # can match the worker branch independently of the consumer branch.
     NO_AUDIO_EXC_PREFIX = 'no audio track in stream'
 
-
     def _run_prebuffer_concat(
         self,
         ffmpeg: str,
@@ -1362,7 +1380,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         return result
 
     @staticmethod
-    def _concat_file_line(file_path: Path, duration_seconds: float | None = None) -> str:
+    def _concat_file_line(file_path: Path) -> str:
         """Return an ffmpeg concat-demuxer file line for this path.
 
         The concat demuxer parses backslashes as escapes and resolves relative
@@ -1372,10 +1390,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         fall back to late direct RTSP capture.
         """
         escaped = file_path.resolve().as_posix().replace("'", r"'\''")
-        line = f"file '{escaped}'\n"
-        if duration_seconds is not None and duration_seconds > 0:
-            line += f"duration {duration_seconds:.6f}\n"
-        return line
+        return f"file '{escaped}'\n"
 
     def _worker_ffmpeg_available(self, purpose: str) -> bool:
         if shutil.which('ffmpeg'):
@@ -1520,6 +1535,33 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         if not ffmpeg:
             logger.warning('ffmpeg is required for rolling prebuffer but is not installed.')
             return
+        # Route every ffmpeg process through the loopback RTSP broker so a
+        # camera cannot redirect capture to a different host/port. The
+        # broker lives for the worker (it accepts each reconnect) and is
+        # never bypassed: if it cannot start, the worker fails closed.
+        try:
+            broker = start_camera_broker(stream_url)
+        except RtspBrokerError as exc:
+            logger.warning('Prebuffer ingest for %s cannot start RTSP redirect broker (%s); refusing direct capture.', camera_key, exc)
+            return
+        # Closed however the loop ends (see ``_run_continuous_chunk_worker``).
+        try:
+            self._prebuffer_ingest_loop(
+                camera_key, broker.url if broker is not None else stream_url, ffmpeg, worker_state, stop_event,
+            )
+        finally:
+            if broker is not None:
+                broker.close()
+
+    def _prebuffer_ingest_loop(
+        self,
+        camera_key: str,
+        input_url: str,
+        ffmpeg: str,
+        worker_state: dict[str, Any],
+        stop_event: threading.Event,
+    ) -> None:
+        """Keep one camera's shared ingest ffmpeg running until ``stop_event`` is set."""
         camera_dir = self.prebuffer_dir / camera_key
         camera_dir.mkdir(parents=True, exist_ok=True)
         output_pattern = camera_dir / 'segment-%Y%m%dT%H%M%S.mp4'
@@ -1553,17 +1595,6 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         # the CPU for the rest of the worker's life (see app.video_decode).
         gpu_decode_failed = False
 
-        # Route every ffmpeg process through the loopback RTSP broker so a
-        # camera cannot redirect capture to a different host/port. The
-        # broker lives for the worker (it accepts each reconnect) and is
-        # never bypassed: if it cannot start, the worker fails closed.
-        try:
-            broker = start_camera_broker(stream_url)
-        except RtspBrokerError as exc:
-            logger.warning('Prebuffer ingest for %s cannot start RTSP redirect broker (%s); refusing direct capture.', camera_key, exc)
-            return
-        input_url = broker.url if broker is not None else stream_url
-
         while not stop_event.is_set():
             from app.config_facades import effective_live_config as _elc
             from app.recording_settings import effective_camera_live_settings
@@ -1585,6 +1616,17 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             except (TypeError, ValueError, OverflowError):
                 _snapshot_quality = self.SNAPSHOT_QUALITY
             _snapshot_quality = max(2, min(31, _snapshot_quality))
+            # The continuous chunks' folder is prepared before the stats pipe
+            # exists, so an unwritable disk cannot leak the pipe.
+            continuous = self._shared_continuous.get(camera_key)
+            continuous_signature = self._continuous_signature(continuous)
+            chunk_list_file: Path | None = None
+            chunks_seen = 0
+            if continuous:
+                chunks_dir = Path(continuous['chunks_dir'])
+                chunks_dir.mkdir(parents=True, exist_ok=True)
+                chunk_list_file = chunks_dir / '.segment_list.txt'
+                chunk_list_file.unlink(missing_ok=True)
             # Pipe for the detection frames' stream times (see
             # app.frame_capture_clock); without it frames keep the mtime stamp.
             stats_read_fd: int | None = None
@@ -1695,15 +1737,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 }
             # Output 4 (only while continuous recording is on): the continuous
             # chunks, from this same connection instead of a second RTSP session.
-            continuous = self._shared_continuous.get(camera_key)
-            continuous_signature = self._continuous_signature(continuous)
-            chunk_list_file: Path | None = None
-            chunks_seen = 0
             if continuous:
-                chunks_dir = Path(continuous['chunks_dir'])
-                chunks_dir.mkdir(parents=True, exist_ok=True)
-                chunk_list_file = chunks_dir / '.segment_list.txt'
-                chunk_list_file.unlink(missing_ok=True)
                 command += [
                     '-map', '0:v:0',
                     '-map', '0:a:0?',
@@ -1724,13 +1758,14 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 ]
             planned_restart = False
 
-            stderr_file = tempfile.NamedTemporaryFile(mode='w+', suffix='.log', delete=False, dir=str(self.prebuffer_dir))
-            stderr_path = Path(stderr_file.name)
-            # Publish this iteration's log so the stale-log sweep cannot unlink
-            # it while this worker is alive (see _prune_stale_ingest_logs).
-            worker_state['ingest_log'] = str(stderr_path)
+            stderr_file: IO[str] | None = None
             self._ingest_started_at[camera_key] = time.time()
             try:
+                stderr_file = tempfile.NamedTemporaryFile(mode='w+', suffix='.log', delete=False, dir=str(self.prebuffer_dir))
+                stderr_path = Path(stderr_file.name)
+                # Publish this iteration's log so the stale-log sweep cannot unlink
+                # it while this worker is alive (see _prune_stale_ingest_logs).
+                worker_state['ingest_log'] = str(stderr_path)
                 process = subprocess.Popen(
                     command, stdout=subprocess.DEVNULL, stderr=stderr_file,
                     pass_fds=(stats_write_fd,) if stats_write_fd is not None else (),
@@ -1740,11 +1775,14 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                     if fd is not None:
                         os.close(fd)
                 # ffmpeg vanished between the which() guard and exec (binary
-                # removed/upgraded mid-run). Mirror the dead-link path: close
-                # the log, count the failure, throttle the warning, back off.
-                stderr_file.close()
-                with contextlib.suppress(OSError):
-                    stderr_path.unlink(missing_ok=True)
+                # removed/upgraded mid-run), or its log could not be created
+                # (disk full). Mirror the dead-link path: close the log, count
+                # the failure, throttle the warning, back off.
+                if stderr_file is not None:
+                    with contextlib.suppress(OSError):
+                        stderr_file.close()
+                    with contextlib.suppress(OSError):
+                        Path(stderr_file.name).unlink(missing_ok=True)
                 worker_state.pop('ingest_log', None)
                 consecutive_failures += 1
                 now = time.monotonic()
@@ -1980,9 +2018,6 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                         # Wake promptly if the worker is asked to stop mid-backoff.
                         stop_event.wait(backoff)
 
-        if broker is not None:
-            broker.close()
-
     def _collect_prebuffer_segments_from_dir(self, camera_dir: Path, start_ts: float, end_ts: float) -> tuple[list[Path], float | None]:
         """Shared segment collector for any prebuffer directory.
 
@@ -2178,24 +2213,6 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         out.sort(key=lambda item: item[1])
         return out
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     @staticmethod
     def redact_stream_credentials(message: str) -> str:
         # Case-insensitive; the username may be empty. The username stops at
@@ -2219,12 +2236,6 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         if a == b:
             return '(credentials-only change)'
         return f'{a} -> {b}'
-
-
-
-
-
-
 
     def _live_capture(self, stream_url: str, file_path: Path, max_duration_seconds: float) -> tuple[float, float]:
         """Capture live from now and report the clip's real duration. Used as the

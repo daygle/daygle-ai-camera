@@ -436,22 +436,9 @@ def update_recording_saved(recording_id: DbRowId, payload: RecordingSavedUpdate,
 @router.delete('/api/recordings/{recording_id}')
 def delete_recording(recording_id: DbRowId, request: Request, db=Depends(get_database)):
     user = require_admin(request)
-    # Fetch and ownership-check BEFORE the destructive delete. The previous
-    # order deleted the row first and then ran an ownership check that could
-    # never fire (``require_admin`` already guarantees admin), so if the route
-    # gate were ever relaxed to ``require_user`` a non-owner would destroy the
-    # row before the check ran. Reading first keeps the guard correct
-    # regardless of the top gate.
-    recording = db.get_recording(recording_id)
-    if recording is None:
-        raise HTTPException(status_code=404, detail='Recording not found')
-    # round-5 finish / M2: viewer cannot delete another user's recording --
-    # returning 404 (NOT 403) so the existence of someone-else's recording is
-    # not leaked via the response status code.
-    if str(user.get('role') or '').strip().lower() != 'admin':
-        owner_id = recording.get('owner_user_id')
-        if owner_id is not None and int(owner_id) != int(user.get('id') or 0):
-            raise HTTPException(status_code=404, detail='Recording not found')
+    # Check visibility BEFORE the destructive delete, so the guard stays correct
+    # even if the admin gate above is ever relaxed.
+    _visible_recording(user, db, recording_id)
     try:
         deleted = db.delete_recording(recording_id)
     except SavedRecordingError as exc:

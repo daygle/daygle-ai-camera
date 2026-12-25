@@ -116,9 +116,6 @@ RUN mkdir -p /data /app/data \
     && useradd --system --home /data --shell /usr/sbin/nologin daygle \
     && chown -R daygle:daygle /data /app/data /app/models \
     && chmod 0755 /app/scripts/docker-entrypoint.sh
-# /app/models is writable by the runtime user so models installed from the
-# ONNX page land there; mount a named volume at /app/models to persist them
-# across container replacement (see docker-compose.yml).
 VOLUME ["/data"]
 USER daygle
 

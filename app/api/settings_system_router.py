@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.auth import utc_now
+from app.auth import SESSION_COOKIE, utc_now
 from app.cloudflare_tunnel import MAX_TUNNEL_TOKEN_LENGTH, CloudflareTunnelSecretStore, resolve_cloudflare_tunnel_settings
 from app.cloudflared_updater import get_cloudflared_updater
 from app.auth_gates import require_admin
@@ -56,7 +56,6 @@ from app.backup import (
     validate_full_backup,
     validate_restore_database,
 )
-from app.auth import SESSION_COOKIE
 from app.utils import _current_version
 from app.profile_automation import profile_status
 from app.profile_presets import list_presets
@@ -97,16 +96,30 @@ def get_system_settings(request: Request, db=Depends(get_database), auth_enabled
     cameras = effective_cameras_config()
     for camera in cameras:
         camera['profile_status'] = profile_status(str(camera.get('id') or ''))
-    return {'version': _current_version(), 'camera': get_camera_config(None), 'cameras': cameras, 'live': effective_live_config(), 'recording': effective_recording_config(), 'storage': effective_storage_config(), 'system': effective_system_config(), 'cloudflare_tunnel': _tunnel_status(db), 'profile_presets': list_presets(db.get_setting('camera_profile_presets')),        'auth': {
-            'session_timeout_hours': effective_auth_config().get('session_timeout_hours'),
-            'max_login_attempts': effective_auth_config().get('max_login_attempts'),
-            'lockout_minutes': effective_auth_config().get('lockout_minutes'),
-            'rate_limit_max_attempts': effective_auth_config().get('rate_limit_max_attempts'),
-            'rate_limit_window_seconds': effective_auth_config().get('rate_limit_window_seconds'),
-            'rate_limit_base_delay': effective_auth_config().get('rate_limit_base_delay'),
-            'rate_limit_max_delay': effective_auth_config().get('rate_limit_max_delay'),
-            'trusted_proxies': effective_auth_config().get('trusted_proxies'),
-        }, 'bootstrap': {'database': _state.config.get('storage', {}).get('database'), 'auth_enabled': auth_enabled, 'cookie_name': str(effective_auth_config().get('cookie_name', SESSION_COOKIE)), 'server': _state.config.get('server', {})}}
+    auth_config = effective_auth_config()
+    auth_fields = (
+        'session_timeout_hours', 'max_login_attempts', 'lockout_minutes',
+        'rate_limit_max_attempts', 'rate_limit_window_seconds',
+        'rate_limit_base_delay', 'rate_limit_max_delay', 'trusted_proxies',
+    )
+    return {
+        'version': _current_version(),
+        'camera': get_camera_config(None),
+        'cameras': cameras,
+        'live': effective_live_config(),
+        'recording': effective_recording_config(),
+        'storage': effective_storage_config(),
+        'system': effective_system_config(),
+        'cloudflare_tunnel': _tunnel_status(db),
+        'profile_presets': list_presets(db.get_setting('camera_profile_presets')),
+        'auth': {field: auth_config.get(field) for field in auth_fields},
+        'bootstrap': {
+            'database': _state.config.get('storage', {}).get('database'),
+            'auth_enabled': auth_enabled,
+            'cookie_name': str(auth_config.get('cookie_name', SESSION_COOKIE)),
+            'server': _state.config.get('server', {}),
+        },
+    }
 
 
 @router.get('/api/settings/system/database/backup')
@@ -203,7 +216,8 @@ async def restore_database(request: Request, db=Depends(get_database)):
             raise HTTPException(status_code=500, detail=f'Backup restore failed: {exc}') from exc
         await run_in_threadpool(refresh_runtime_after_database_restore)
         resource = 'database.full' if is_full_backup else 'database'
-        write_audit_log(request, db, 'restore', resource, details={'source_filename': filename, 'safety_backup': str(safety_backup)})
+        audit_details = {'source_filename': filename, 'safety_backup': str(safety_backup)}
+        await run_in_threadpool(lambda: write_audit_log(request, db, 'restore', resource, details=audit_details))
         message = 'Full backup restored successfully (database, media, and models).' if is_full_backup else 'Database restored successfully.'
         return {'ok': True, 'message': message, 'source_filename': filename, 'safety_backup': str(safety_backup), 'restore': restore_result}
     finally:
@@ -258,8 +272,6 @@ def get_cloudflare_tunnel_settings(request: Request, db=Depends(get_database)):
 @router.put('/api/settings/system/cloudflare-tunnel')
 def update_cloudflare_tunnel_settings(request: Request, db=Depends(get_database), payload: dict[str, Any] = Depends(admin_json_object)):
     require_admin(request)
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail='Cloudflare Tunnel settings must be an object.')
     token_supplied = 'token' in payload
     raw_token = payload.get('token')
     if token_supplied and raw_token is not None and not isinstance(raw_token, str):
@@ -468,8 +480,6 @@ def update_network_settings(request: Request, db=Depends(get_database), auth=Dep
     setting -- and this endpoint never touches the stored tunnel token.
     """
     require_admin(request)
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail='Network settings must be an object.')
     current_persisted = db.get_setting('cloudflare_tunnel') or {}
     if not isinstance(current_persisted, dict):
         current_persisted = {}
