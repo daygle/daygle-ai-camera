@@ -503,3 +503,52 @@ def test_saved_column_migrates_existing_recordings(tmp_path):
     assert migrated.set_recording_saved(existing, True)
     reopened = _new_database(tmp_path, 'legacy.sqlite3')
     assert reopened.get_recording(existing)['is_saved'] is True
+
+
+def test_size_purge_keeps_recordings_on_an_unmounted_drive(tmp_path, monkeypatch, caplog):
+    """An unmounted drive leaves an empty directory that new clips then fill.
+
+    Neither the missing files nor crossing the cap with the new clips may delete
+    the rows of footage that is still on the drive.
+    """
+    recordings_repo = importlib.import_module('app.db.recordings')
+    monkeypatch.setattr(recordings_repo, 'safe_storage_path', lambda raw, **_kwargs: Path(raw))
+    monkeypatch.setattr(recordings_repo, '_SQLITE_BATCH_SIZE', 2)
+    database = _new_database(tmp_path, 'unmounted.sqlite3')
+    mount, drive = tmp_path / 'recordings', tmp_path / 'drive'
+    mount.mkdir()
+    base = datetime.now(timezone.utc) - timedelta(days=2)
+
+    def add(start: int, count: int) -> list[int]:
+        rows = []
+        for index in range(start, start + count):
+            clip = mount / f'clip-{index}.mp4'
+            clip.write_bytes(b'x' * 100)
+            rows.append(((base + timedelta(minutes=index)).isoformat(), str(clip), None))
+        return _bulk_add_recordings(database, rows)
+
+    on_drive = add(0, 5)
+    mount.rename(drive)
+    mount.mkdir()
+
+    with caplog.at_level('WARNING', logger='daygle.ai.recording'):
+        assert database.purge_recordings(max_storage_bytes=250) == []
+        local = add(10, 4)
+        purged = database.purge_recordings(max_storage_bytes=250)
+    assert [row['id'] for row in purged] == local[:2]
+    assert all(database.get_recording(recording_id) for recording_id in on_drive)
+    # One warning for the whole outage, not one per sweep.
+    assert [r.args for r in caplog.records if 'drive is mounted' in r.getMessage()] == [(5,)]
+
+    # Mounted again: the newest drive clips count toward the cap as before.
+    mount.rename(tmp_path / 'local')
+    drive.rename(mount)
+    purged = database.purge_recordings(max_storage_bytes=250)
+    assert [row['id'] for row in purged] == on_drive[:3]
+
+    # The age limit still applies while the files are missing.
+    mount.rename(drive)
+    purged = database.purge_recordings(
+        older_than=(base + timedelta(days=1)).isoformat(), max_storage_bytes=250,
+    )
+    assert [row['id'] for row in purged] == on_drive[3:] + local[2:]

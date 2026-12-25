@@ -88,7 +88,7 @@ Filter by camera ID, event type, or severity when investigating a specific strea
 **Settings** (`/settings`) is organised into five tabs:
 
 - **Detection & Live** - live refresh rates, detection interval, background detection, and (under *Advanced Motion Engine*) the motion engine settings documented in [motion-detection.md](motion-detection.md).
-- **Recording** - event clip timing (pre/post-event, keep-recording-after-motion, max clip length), retention/auto-purge, and storage directories. Retention purges expired recording media and removes events whose associated media is no longer retained.
+- **Recording** - event clip timing (pre/post-event, keep-recording-after-motion, max clip length), retention/auto-purge, and storage directories. Retention purges expired recording media and removes events whose associated media is no longer retained. The storage limit only removes recordings whose files it can read, so an unmounted recordings drive does not cost you its recordings; the log warns that their files cannot be read. The age limit still applies to them.
 - **Zones** - draw zones directly in the zone editor with **Draw polygon** or **Full Frame**, use the per-zone **Shape** control to convert areas between full frame and polygon, manage zone rules, and use the per-zone visibility controls to show or hide overlays while configuring the scene.
 - **Notifications** - push (ntfy), camera offline alerts, and email (SMTP) delivery, each with a test action.
   Detection alert pushes carry a `daygle-event-<id>` ntfy tag naming the triggering event; the Android app uses it to open that event when the notification is tapped.
