@@ -45,7 +45,8 @@ mkdir -p "${APP_DIR}" "${CONFIG_DIR}" "${DATA_DIR}" "${MODEL_DIR}"
 # Install the cloudflared connector used by Daygle's optional built-in
 # Cloudflare Tunnel manager. The helper is idempotent and leaves an existing
 # administrator-managed binary unchanged.
-bash "${REPO_DIR}/scripts/install_cloudflared.sh"
+bash "${REPO_DIR}/scripts/install_cloudflared.sh" \
+  || echo "WARNING: cloudflared was not installed; the Cloudflare Tunnel is unavailable until an update installs it." >&2
 
 # Optional: the local vision model for AI verification, descriptions and
 # search. Off by default; it can also be installed later from Intelligence ->
@@ -75,7 +76,16 @@ if [[ -n "${REPO_REMOTE}" ]]; then
   echo "Source repo origin verified: ${REPO_REMOTE}"
 fi
 
-rsync -a --delete \
+# --delete removes files that a newer version no longer ships. Protect what the
+# application created at runtime: every downloaded model and its metadata, local
+# configuration, and data or config directories placed inside the app directory.
+RSYNC_PROTECT=(--filter 'protect /models/***' --filter 'protect /config.yaml' --filter 'protect /.env')
+for runtime_dir in "${DATA_DIR%/}" "${CONFIG_DIR%/}"; do
+  if [[ "${runtime_dir}" == "${APP_DIR}/"* ]]; then
+    RSYNC_PROTECT+=(--filter "protect /${runtime_dir#"${APP_DIR}/"}/***")
+  fi
+done
+rsync -a --delete "${RSYNC_PROTECT[@]}" \
   --exclude '.venv' \
   --exclude '__pycache__' \
   --exclude 'node_modules' \
@@ -91,38 +101,15 @@ rsync -a --delete \
 
 mkdir -p "${DATA_DIR}" "${MODEL_DIR}"
 
-# Resolve the ONNX Runtime wheel before creating/updating the environment.
-# ``auto`` selects GPU only when the NVIDIA driver can enumerate a device;
-# explicit ``cpu``/``gpu`` values are respected for operators who want a
-# deterministic choice. Driver/CUDA installation is intentionally not done by
-# this script because it is kernel-, repository-, and Secure-Boot-dependent.
-REQUESTED_VARIANT="${DAYGLE_ONNXRUNTIME_VARIANT:-auto}"
-case "${REQUESTED_VARIANT}" in
-  auto)
-    if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
-      INSTALL_VARIANT='gpu'
-    else
-      INSTALL_VARIANT='cpu'
-    fi
-    ;;
-  cpu|gpu)
-    INSTALL_VARIANT="${REQUESTED_VARIANT}"
-    ;;
-  *)
-    echo "ERROR: DAYGLE_ONNXRUNTIME_VARIANT must be 'auto', 'cpu', or 'gpu' (got '${REQUESTED_VARIANT}')." >&2
-    exit 1
-    ;;
-esac
-if [[ "${INSTALL_VARIANT}" == 'gpu' ]] && ! command -v nvidia-smi >/dev/null 2>&1; then
+# Python virtual environment. The dependency helper picks the ONNX Runtime wheel
+# (DAYGLE_ONNXRUNTIME_VARIANT=cpu|gpu|auto), remembers an explicit choice, and
+# removes the opposite wheel first, so re-running the installer can safely
+# switch between CPU and GPU. Driver/CUDA installation is intentionally not done
+# here because it is kernel-, repository-, and Secure-Boot-dependent.
+if [[ "${DAYGLE_ONNXRUNTIME_VARIANT:-}" == 'gpu' ]] && ! command -v nvidia-smi >/dev/null 2>&1; then
   echo "WARNING: GPU dependency variant selected, but nvidia-smi is not installed or not on PATH." >&2
   echo "         Install and verify the NVIDIA driver before starting the service." >&2
 fi
-export DAYGLE_ONNXRUNTIME_VARIANT="${INSTALL_VARIANT}"
-echo "Installing ONNX Runtime variant: ${INSTALL_VARIANT}"
-
-# Python virtual environment. The dependency helper removes the opposite
-# ONNX Runtime wheel before installation, so re-running the installer can
-# safely switch an existing environment between CPU and GPU variants.
 python3 -m venv "${APP_DIR}/.venv"
 "${APP_DIR}/scripts/install_python_deps.sh" "${APP_DIR}/.venv/bin/python" "${APP_DIR}/requirements.txt"
 
@@ -167,10 +154,15 @@ sed -i \
 chown -R root:root "${APP_DIR}" "${CONFIG_DIR}"
 chown -R root:"${APP_USER}" "${DATA_DIR}" "${MODEL_DIR}"
 chmod 0755 "${APP_DIR}" "${CONFIG_DIR}"
-chmod 2775 "${DATA_DIR}" "${MODEL_DIR}"
+chmod 2775 "${MODEL_DIR}"
+# The database holds camera, email and push credentials: root and the Daygle
+# group only, not every local user.
+chmod 2770 "${DATA_DIR}"
 
 systemctl daemon-reload
-systemctl enable --now "${APP_NAME}.service"
+systemctl enable "${APP_NAME}.service"
+# Not "enable --now": that leaves an already running service on the old code.
+systemctl restart "${APP_NAME}.service"
 
 echo "Daygle AI Camera is installed and running as root."
 echo "Service status: sudo systemctl status ${APP_NAME}"

@@ -89,6 +89,11 @@ ENV PATH="/opt/venv/bin:${PATH}"
 # runtime (nothing reads it there, but stale env invites confusion).
 ENV DAYGLE_ONNXRUNTIME_VARIANT=
 
+# The connector behind the optional Cloudflare Tunnel. A container cannot update
+# it from the web UI, so a rebuild moves it to the pinned release.
+COPY scripts/install_cloudflared.sh /tmp/install_cloudflared.sh
+RUN bash /tmp/install_cloudflared.sh && rm -f /tmp/install_cloudflared.sh
+
 # Application source (web dashboard, app/, models label files, entrypoint).
 COPY app/ /app/app/
 COPY web/ /app/web/

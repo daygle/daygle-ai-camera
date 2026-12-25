@@ -122,8 +122,10 @@ if run_privileged env DAYGLE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared \
   echo "cloudflared installed system-wide."
 else
   echo "INFO: installing cloudflared into the application virtual environment..."
+  # Optional, so a failed download must not fail an otherwise finished update.
   DAYGLE_CLOUDFLARED_PATH="${APP_DIR}/.venv/bin/cloudflared" \
-    bash "${APP_DIR}/scripts/install_cloudflared.sh"
+    bash "${APP_DIR}/scripts/install_cloudflared.sh" \
+    || echo "WARNING: cloudflared was not updated; an installed connector keeps working." >&2
 fi
 
 # Move an Ollama that Daygle installed (Intelligence -> AI -> Install Ollama)
@@ -151,8 +153,13 @@ ExecStart=
 ExecStart=${APP_DIR}/.venv/bin/python -m app.server
 EOF
   # Units installed before prepare_gpu.sh existed: load nvidia_uvm before the
-  # service starts so a reboot cannot leave detection on the CPU.
-  if ! run_privileged systemctl cat daygle-ai-camera.service 2>/dev/null | grep -v '^#' | grep -q 'prepare_gpu\.sh'; then
+  # service starts so a reboot cannot leave detection on the CPU. Skip this
+  # script's own drop-in (systemctl cat heads each file with "# <path>"):
+  # counting its line would drop it again on every second update.
+  if ! run_privileged systemctl cat daygle-ai-camera.service 2>/dev/null | awk -v own="${DROPIN_FILE}" '
+      /^# \// { skip = ($2 == own); next }
+      !skip && !/^#/ && /prepare_gpu\.sh/ { found = 1 }
+      END { exit !found }'; then
     echo "ExecStartPre=+-/bin/sh ${APP_DIR}/scripts/prepare_gpu.sh" >> "${DROPIN_TEMP}"
   fi
   if run_privileged mkdir -p "${DROPIN_DIR}" && run_privileged install -m 0644 "${DROPIN_TEMP}" "${DROPIN_FILE}" && run_privileged systemctl daemon-reload; then

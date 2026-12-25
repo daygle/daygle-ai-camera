@@ -135,14 +135,24 @@ ensure_user() {
   done
 }
 
+api_answers() {
+  # A fresh Debian install has wget (from install_debian.sh) but not curl.
+  local url="http://${LISTEN_ADDRESS}/api/version"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS --max-time 2 "${url}" >/dev/null 2>&1
+  else
+    wget --quiet --timeout=2 --tries=1 -O /dev/null "${url}" 2>/dev/null
+  fi
+}
+
 start_service() {
   systemctl daemon-reload
   systemctl enable ollama >/dev/null 2>&1 || systemctl enable ollama
   log "Starting the ollama service..."
   systemctl restart ollama
-  local attempt
-  for attempt in $(seq 1 30); do
-    if curl -fsS --max-time 2 "http://${LISTEN_ADDRESS}/api/version" >/dev/null 2>&1; then
+  local _attempt
+  for _attempt in $(seq 1 30); do
+    if api_answers; then
       log "Ollama is answering on ${LISTEN_ADDRESS}."
       return 0
     fi

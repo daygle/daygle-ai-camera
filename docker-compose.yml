@@ -11,8 +11,9 @@
 # and uncomment the "gpus" block below.
 #
 # The service exposes only the dashboard port; all runtime state (config.yaml,
-# SQLite database, recordings, snapshots, downloaded models) lives in the
-# "daygle-data" volume and survives container replacement. Provide the
+# SQLite database, recordings, snapshots) lives in the "daygle-data" volume
+# and downloaded models in "daygle-models", so both survive container
+# replacement. Provide the
 # optional Cloudflare Tunnel token via an env_file rather than committing it.
 
 services:
@@ -36,6 +37,9 @@ services:
     # if your cameras cannot be reached from the Docker bridge subnet:
     #   network_mode: host
     environment:
+      # Already set in the image; an entry here keeps this section valid while
+      # the options below are commented out.
+      DAYGLE_IN_CONTAINER: "1"
       # Optional: headless Cloudflare Tunnel (takes precedence over the UI).
       # Prefer an env_file: DAYGLE_CLOUDFLARED_TOKEN=ey...
       # DAYGLE_CLOUDFLARED_TOKEN: ""

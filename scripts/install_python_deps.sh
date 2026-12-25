@@ -6,6 +6,8 @@
 # of ONNX Runtime via ``DAYGLE_ONNXRUNTIME_VARIANT`` (``auto`` [default],
 # ``cpu``, or ``gpu``). ``auto`` selects GPU only when ``nvidia-smi`` can
 # successfully enumerate an NVIDIA device; use an explicit value to override.
+# An explicit value is remembered in the virtual environment, so later runs
+# without the variable (every in-app update) keep it; ``auto`` forgets it.
 
 # This script deliberately does not install NVIDIA drivers or CUDA system
 # libraries. Install and verify those at the OS level first, then use the GPU
@@ -38,11 +40,23 @@ case "${GPU_REQUIREMENT_SUFFIX}" in
     exit 1
     ;;
 esac
-DEFAULT_VARIANT='auto'
-VARIANT="${DAYGLE_ONNXRUNTIME_VARIANT:-${DEFAULT_VARIANT}}"
+VENV_DIR="$(dirname "$(dirname "${VENV_BIN}")")"
+VARIANT_FILE="${VENV_DIR}/daygle-onnxruntime-variant"
+REQUESTED_VARIANT="${DAYGLE_ONNXRUNTIME_VARIANT:-}"
+VARIANT="${REQUESTED_VARIANT:-auto}"
+if [[ -z "${REQUESTED_VARIANT}" && -f "${VARIANT_FILE}" ]]; then
+  remembered="$(tr -d '[:space:]' < "${VARIANT_FILE}")"
+  case "${remembered}" in cpu|gpu) VARIANT="${remembered}" ;; esac
+fi
 case "${VARIANT}" in
   auto)
     if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+      VARIANT='gpu'
+    elif command -v nvidia-smi >/dev/null 2>&1 \
+        && "${VENV_BIN}" -m pip show onnxruntime-gpu >/dev/null 2>&1; then
+      # Typically a driver package upgrade waiting for its reboot. Switching to
+      # the CPU wheel now would leave detection on the CPU after that reboot.
+      echo "WARNING: nvidia-smi cannot reach the GPU; keeping the installed GPU runtime. Use DAYGLE_ONNXRUNTIME_VARIANT=cpu to switch." >&2
       VARIANT='gpu'
     else
       VARIANT='cpu'
@@ -65,7 +79,7 @@ echo "Resolved ONNX Runtime dependency variant: ${VARIANT}"
 # download continues from where it stopped instead of restarting from zero.
 # All three knobs are overridable via the environment.
 PIP_NET_OPTS=(--retries "${DAYGLE_PIP_RETRIES:-5}" --timeout "${DAYGLE_PIP_TIMEOUT:-120}")
-if "${VENV_BIN}" -m pip install --help 2>/dev/null | grep -q -- '--resume-retries'; then
+if [[ "$("${VENV_BIN}" -m pip install --help 2>/dev/null)" == *--resume-retries* ]]; then
   PIP_NET_OPTS+=(--resume-retries "${DAYGLE_PIP_RESUME_RETRIES:-5}")
 fi
 
@@ -102,8 +116,10 @@ _remove_conflicting_runtime() {
 
 # Older full installs contained both OpenCV wheels. Uninstalling the headless
 # wheel can remove shared cv2 files, so stage the replacement before touching it.
+# (Not ``pip show | grep -q``: pip fails when grep closes the pipe early, which
+# under pipefail read as "not installed".)
 _migrate_opencv() (
-  if ! "${VENV_BIN}" -m pip show opencv-python-headless 2>/dev/null | grep -qi '^Name: opencv-python-headless'; then
+  if ! "${VENV_BIN}" -m pip show opencv-python-headless >/dev/null 2>&1; then
     return 0
   fi
   local work_dir download_opts=()
@@ -132,6 +148,15 @@ _verify_runtime() {
     echo "       Verify the NVIDIA driver and CUDA/cuDNN compatibility, or rerun with DAYGLE_ONNXRUNTIME_VARIANT=cpu." >&2
     exit 1
   fi
+}
+
+_remember_variant() {
+  # Only inside a virtual environment this script manages, not a system Python.
+  [[ -f "${VENV_DIR}/pyvenv.cfg" ]] || return 0
+  case "${REQUESTED_VARIANT}" in
+    cpu|gpu) printf '%s\n' "${REQUESTED_VARIANT}" > "${VARIANT_FILE}" ;;
+    auto) rm -f "${VARIANT_FILE}" ;;
+  esac
 }
 
 # Pascal (e.g. Tesla P4) hosts run on the pinned CUDA 12.4 / cuDNN 9.1 wheels in
@@ -335,6 +360,7 @@ if [[ -f "${LOCK_FILE}" ]]; then
   _migrate_opencv "${LOCK_FILE}"
   _repair_pascal_cuda_stack
   _verify_runtime
+  _remember_variant
   exit 0
 fi
 
@@ -377,3 +403,4 @@ fi
 _migrate_opencv "${REQUIREMENTS_VARIANT}"
 _repair_pascal_cuda_stack
 _verify_runtime
+_remember_variant
