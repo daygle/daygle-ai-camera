@@ -469,7 +469,7 @@ gates with zero warnings and no `--max-warnings` pin.
 - `MODEL MISSING`: no detection model is installed. Open `/models`, press **Download** on a model, then **Use** to activate it. This is the normal state on a fresh install - nothing is downloaded automatically.
 - ONNX fails to load: verify model and label paths and confirm the expected ONNX Runtime wheel is installed. For GPU, check that `CUDAExecutionProvider` appears in `ort.get_available_providers()` and that the NVIDIA driver/CUDA/cuDNN versions match the ONNX Runtime release.
 - Email alerts fail: verify SMTP settings under `/settings`, and confirm email notifications are enabled for the rule.
-- Push notifications fail: verify ntfy settings and use the test notification action.
+- Push notifications fail: verify ntfy settings and use the test notification action. The server URL must be the final address (for example `https://`, not an `http://` address that redirects to it): redirects are not followed.
 - Camera connection issues: check stream URL or ONVIF credentials in `/cameras` and use camera test connection.
 - Offline camera reports: review `/camera-log` and camera offline settings.
 - Sound detection unavailable: confirm `ffmpeg` is installed, the RTSP stream includes audio, and TensorFlow Lite runtime is present.

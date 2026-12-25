@@ -90,7 +90,6 @@ def test_push_notification_title_lists_all_triggered_labels(monkeypatch):
     "Daygle AI Camera Alert: Cat, Person Detected (Front Door)" and a body that
     lists every triggered label."""
     from app.push_notifications import PushNotificationService
-    import urllib.request
 
     captured: list[dict] = []
 
@@ -108,7 +107,7 @@ def test_push_notification_title_lists_all_triggered_labels(monkeypatch):
         })
         return FakeResponse()
 
-    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setattr('app.push_notifications.urlopen_no_redirect', fake_urlopen)
 
     service = PushNotificationService({
         'enabled': True,
@@ -145,7 +144,6 @@ def test_push_notification_title_lists_all_triggered_labels(monkeypatch):
 
 def test_push_notification_basic_auth_preserves_password_whitespace(monkeypatch):
     import base64
-    import urllib.request
     from app.push_notifications import PushNotificationService
 
     captured = []
@@ -158,7 +156,7 @@ def test_push_notification_basic_auth_preserves_password_whitespace(monkeypatch)
         captured.append(request.get_header('Authorization'))
         return FakeResponse()
 
-    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setattr('app.push_notifications.urlopen_no_redirect', fake_urlopen)
     service = PushNotificationService({
         'enabled': True, 'server_url': 'https://ntfy.sh', 'topic': 'daygle-test',
         'username': 'user', 'password': '  pass word  ',

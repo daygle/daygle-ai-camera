@@ -17,6 +17,8 @@ import weakref
 from dataclasses import dataclass
 from html import escape as _xml_escape
 
+from app.http_client import NoRedirectHandler
+
 logger = logging.getLogger('daygle.ai.ptz')
 
 VALID_COMMANDS = frozenset({
@@ -148,19 +150,8 @@ def _read_onvif_response(resp) -> str:
     return data.decode('utf-8', errors='replace')
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Report a redirect as the HTTP error it is instead of following it.
-
-    The camera must not choose which other host this server contacts. Following
-    one cannot work anyway: urllib repeats the request as a GET without the SOAP
-    body, and a login page answering 200 would pass for a successful command.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_onvif_opener = urllib.request.build_opener(_NoRedirect)
+# The camera must not choose which other host this server contacts.
+_onvif_opener = urllib.request.build_opener(NoRedirectHandler)
 
 
 def _soap(url: str, body: str, username: str, password: str) -> str:
