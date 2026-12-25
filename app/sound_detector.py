@@ -861,6 +861,10 @@ class SoundDetector:
         now = time.time()
         for class_id, (due, attempts, name, confidence) in list(self._failed_callbacks.items()):
             if now >= due:
+                # Restart the cooldown, or a sound that is still going could
+                # alert a second time below when it has just run out.
+                with self._status_lock:
+                    self._last_triggered[class_id] = now
                 self._notify_detected(class_id, name, confidence, now, attempts + 1)
 
         # Run YAMNet TFLite once for all classes. If the CPU-only runtime or

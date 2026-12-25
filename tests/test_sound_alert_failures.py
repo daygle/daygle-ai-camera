@@ -58,11 +58,19 @@ def test_a_failed_sound_alert_is_retried_after_the_sound_has_ended(monkeypatch):
     heard.at(1000.5)
     heard.at(1000.0 + sound_detector.CALLBACK_RETRY_SECONDS)
     assert heard.calls == [(1000.0, 'Front door', 0.9), (1005.0, 'Front door', 0.9)]
-    # Delivered: nothing is retried again, and the cooldown still applies.
-    heard.at(1020.0, score=0.9)
+    # Delivered: nothing is retried again, and the cooldown runs from the alert.
+    heard.at(1034.0, score=0.9)
     assert len(heard.calls) == 2
-    heard.at(1031.0, score=0.9)
+    heard.at(1036.0, score=0.9)
     assert len(heard.calls) == 3
+
+
+def test_a_retry_and_a_fresh_detection_do_not_both_alert(monkeypatch):
+    """The cooldown can end just as the retry is due, with the sound still going."""
+    heard = _Heard(monkeypatch, failures=1, cooldown=sound_detector.CALLBACK_RETRY_SECONDS)
+    for step in range(12):
+        heard.at(1000.0 + step * 0.5, score=0.9)
+    assert [now for now, *_ in heard.calls] == [1000.0, 1005.0]
 
 
 def test_a_continuing_sound_does_not_hammer_a_failing_callback(monkeypatch):
