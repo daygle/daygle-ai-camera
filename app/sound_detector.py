@@ -660,10 +660,18 @@ class _YamnetBackend:
 _yamnet = _YamnetBackend()
 
 
+# A detection whose callback raised is handed over again this much later, up to
+# this many times in all: the sound itself (a doorbell, breaking glass) is
+# usually over by then, so waiting to hear it again would lose the alert.
+CALLBACK_RETRY_SECONDS = 5.0
+CALLBACK_MAX_ATTEMPTS = 3
+
+
 class SoundDetector:
     """
     Continuously listens for sounds matching configurable rules and fires a
-    callback for each matching rule.
+    callback for each matching rule. A callback that raises is retried, so it
+    must only raise while nothing has been recorded for the detection yet.
 
     Classification pipeline:
       1. YAMNet TFLite (Google's pretrained neural audio classifier, 521
@@ -726,6 +734,9 @@ class SoundDetector:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_triggered: dict[str, float] = {}
+        # Class -> (due time, attempts so far, rule name, confidence) for a
+        # detection whose callback failed. Only the detector thread uses it.
+        self._failed_callbacks: dict[str, tuple[float, int, str, float]] = {}
         self._last_confidences: dict[str, float] = {}
         self._status: str = 'stopped'
         self._status_lock = threading.Lock()
@@ -819,10 +830,38 @@ class SoundDetector:
         with self._status_lock:
             self._status = status
 
+    def _notify_detected(
+        self, class_id: str, name: str, confidence: float, now: float, attempt: int = 1,
+    ) -> None:
+        """Hand one detection to the callback, keeping it for a retry if that fails.
+
+        Once the attempts are used up the class's cooldown is lifted, so the
+        next time it is heard can alert straight away.
+        """
+        self._failed_callbacks.pop(class_id, None)
+        try:
+            self.on_detect(
+                class_id, name, confidence,
+                {'source': self.source, 'backend': _yamnet.backend_name},
+            )
+        except Exception as exc:  # noqa: BLE001 - a callback failure must not stop the monitor
+            logger.error(
+                'Sound detection callback failed for %s (attempt %d of %d): %s',
+                class_id, attempt, CALLBACK_MAX_ATTEMPTS, exc,
+            )
+            if attempt < CALLBACK_MAX_ATTEMPTS:
+                self._failed_callbacks[class_id] = (now + CALLBACK_RETRY_SECONDS, attempt, name, confidence)
+            else:
+                with self._status_lock:
+                    self._last_triggered.pop(class_id, None)
+
     def _handle_chunk(self, audio: np.ndarray) -> None:
         if not self.rules:
             return
         now = time.time()
+        for class_id, (due, attempts, name, confidence) in list(self._failed_callbacks.items()):
+            if now >= due:
+                self._notify_detected(class_id, name, confidence, now, attempts + 1)
 
         # Run YAMNet TFLite once for all classes. If the CPU-only runtime or
         # model is unavailable, do not emit detections from a noisy fallback.
@@ -852,18 +891,8 @@ class SoundDetector:
             with self._status_lock:
                 self._last_triggered[class_id] = now
             self._set_status(f'detected:{class_id}')
-            try:
-                self.on_detect(
-                    class_id,
-                    str(rule.get('name') or SOUND_CLASSES[class_id]['label']),
-                    confidence,
-                    {
-                        'source': self.source,
-                        'backend': _yamnet.backend_name,
-                    },
-                )
-            except Exception as exc:  # noqa: BLE001 - a callback failure must not stop the monitor
-                logger.error('Sound detection callback failed for %s: %s', class_id, exc)
+            name = str(rule.get('name') or SOUND_CLASSES[class_id]['label'])
+            self._notify_detected(class_id, name, confidence, now)
         if new_confidences:
             with self._status_lock:
                 self._last_confidences.update(new_confidences)

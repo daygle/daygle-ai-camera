@@ -101,13 +101,18 @@ def _on_sound_detected(camera_id: str, class_id: str, rule_name: str, confidence
     sound_detection = {'label': class_id, 'confidence': confidence, 'alert_triggered': True}
     should_record = normalize_bool_setting(fired_rule.get('record_on_detect'), True)
     if should_record and cam_settings:
-        stream_url = build_stream_url(cam_settings)
-        if stream_url:
-            cam_rec_config = _state.camera_event_recording_config(cam_settings)
-            _state.recording_service.prime_rtsp_prebuffer(stream_url=stream_url, camera_id=camera_id, recording_config=cam_rec_config)
-            rid = attach_event_recording(event_id, now_iso, 'rtsp', [sound_detection], camera_id=camera_id, recording_config=cam_rec_config)
-            if rid is not None:
-                logger.debug('Sound event %s linked to recording %s (camera %s)', event_id, rid, camera_id)
+        try:
+            stream_url = build_stream_url(cam_settings)
+            if stream_url:
+                cam_rec_config = _state.camera_event_recording_config(cam_settings)
+                _state.recording_service.prime_rtsp_prebuffer(stream_url=stream_url, camera_id=camera_id, recording_config=cam_rec_config)
+                rid = attach_event_recording(event_id, now_iso, 'rtsp', [sound_detection], camera_id=camera_id, recording_config=cam_rec_config)
+                if rid is not None:
+                    logger.debug('Sound event %s linked to recording %s (camera %s)', event_id, rid, camera_id)
+        except Exception:  # noqa: BLE001 - see below
+            # The event is stored: raising would lose its notification and make
+            # the detector store it a second time.
+            logger.exception('Could not start the recording for sound event %s (camera %s)', event_id, camera_id)
     alert_payload = {'rule_name': rule_name, 'label': class_id, 'confidence': confidence, 'message': message}
     notify_rule = {'name': rule_name, 'email_enabled': email_enabled, 'push_enabled': push_enabled, 'email_recipients': email_recipients, 'push_recipients': push_recipients, 'notify_start': str(fired_rule.get('notify_start') or '').strip() or None, 'notify_end': str(fired_rule.get('notify_end') or '').strip() or None}
     # Outside the rule's notify window no alert row was written and delivery
