@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import sqlite3
 import stat
 from collections.abc import Callable, Iterable
@@ -14,6 +15,8 @@ from app.db.library_filters import recording_face_condition, recording_query_con
 from app.detection_status import GENERIC_TRIGGER_LABELS
 from app.media_utils import recording_playback_sidecar_path, safe_storage_path
 from app.utils import _normalize_iso_to_utc, parse_json_object
+
+logger = logging.getLogger('daygle.ai.recording')
 
 
 def _recording_false_positive(recording: dict[str, Any]) -> dict[str, Any] | None:
@@ -50,6 +53,9 @@ class RecordingsMixin:
     Python's MRO when the host class inherits both mixins, so the public API is
     preserved.
     """
+
+    # Keeps the repeating retention sweep from logging the same warning each run.
+    _unavailable_media_reported = False
 
     def add_recording(
         self,
@@ -637,6 +643,7 @@ class RecordingsMixin:
                 with contextlib.suppress(OSError):
                     retained_bytes += _recording_media_size(row['file_path'])
             storage_limit_crossed = retained_bytes > max_storage_bytes
+            unavailable_count = 0
             last_started_at: str | None = None
             last_id: int | None = None
             while True:
@@ -665,27 +672,27 @@ class RecordingsMixin:
                         continue
                     created_at = str(row["created_at"] or "")
                     is_within_grace = created_at >= bound_grace_cutoff
-                    if storage_limit_crossed:
-                        # Older rows are over-cap and should be removed
-                        # without stats. A row created inside the grace
-                        # window is left for a later sweep even when its
-                        # file already exists: an event capture inserts its
-                        # row at trigger time and writes the media only
-                        # after the post-event wait, so an existing file can
-                        # still be the clip ffmpeg is growing. Requiring
-                        # ``stat`` to fail protected only captures that had
-                        # not written a byte yet, and deleted a file
-                        # mid-render as soon as it appeared.
-                        if is_within_grace:
-                            continue
-                        page_purge_ids.append(recording_id)
+                    if storage_limit_crossed and is_within_grace:
+                        # A row created inside the grace window is left for a
+                        # later sweep even when its file already exists: an
+                        # event capture inserts its row at trigger time and
+                        # writes the media only after the post-event wait, so
+                        # an existing file can still be the clip ffmpeg is
+                        # growing.
                         continue
-                    # Grace period: don't treat a recent missing file as an orphan.
                     try:
                         size = _recording_media_size(row["file_path"])
                     except OSError:
+                        # A missing file is indistinguishable from an unmounted
+                        # drive, and it frees no space either way. Keep the row
+                        # (also past the cap, where recordings written to the
+                        # bare mount directory can fill it) and leave it to the
+                        # age limit.
                         if not is_within_grace:
-                            page_purge_ids.append(recording_id)
+                            unavailable_count += 1
+                        continue
+                    if storage_limit_crossed:
+                        page_purge_ids.append(recording_id)
                         continue
                     if size <= 0:
                         # A chunk row registered before its first byte
@@ -719,6 +726,7 @@ class RecordingsMixin:
                 last_id = int(last["id"])
                 if len(candidates) < batch_size:
                     break
+            self._report_unavailable_media(unavailable_count)
         else:
             # No active retention limits; preserve the previous no-op behavior.
             return []
@@ -726,6 +734,15 @@ class RecordingsMixin:
             return []
         rows.sort(key=lambda row: (str(row.get("started_at") or ""), int(row["id"])))
         return rows
+
+    def _report_unavailable_media(self, count: int) -> None:
+        """Warn once when size retention starts finding recordings without files."""
+        if count and not self._unavailable_media_reported:
+            logger.warning(
+                'Storage-limit cleanup kept %d recording(s) whose files cannot be read. '
+                'Check that the recordings drive is mounted.', count,
+            )
+        self._unavailable_media_reported = bool(count)
 
     def _purge_recording_batch(
         self,
