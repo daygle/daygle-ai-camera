@@ -198,6 +198,136 @@ def test_a_camera_left_off_home_is_brought_home_after_a_restart(monkeypatch):
     assert _step(camera, 11.0, mover=mover)['state'] != 'returning'
 
 
+class _FailingHomeMover(_Mover):
+    """Fails the first ``failures`` home commands, like a camera offline for a while."""
+
+    def __init__(self, failures):
+        super().__init__()
+        self.failures = failures
+
+    def __call__(self, action, camera_id, conn, *args):
+        super().__call__(action, camera_id, conn, *args)
+        if action == 'home' and self.failures:
+            self.failures -= 1
+            raise OSError('camera offline')
+
+    @property
+    def homes(self):
+        return sum(call[0] == 'home' for call in self.calls)
+
+
+def test_a_failed_return_home_is_retried_until_it_succeeds(monkeypatch):
+    database = _fake_settings_db({})
+    monkeypatch.setattr(pt._state, 'database', database)
+    logged = []
+    monkeypatch.setattr(pt, 'log_camera_diagnostic', lambda _camera, event, *_a, **_k: logged.append(event))
+    mover = _FailingHomeMover(failures=2)
+    camera = _camera(lost_seconds=2, return_home_seconds=10)
+    _step(camera, 10.0, candidates=[_det('cat', 0.9, 0.5)], mover=mover)
+    _step(camera, 12.5, mover=mover)
+    _step(camera, 21.0, mover=mover)
+    assert mover.homes == 1
+    assert database.settings['ptz_off_home'] == ['cam']  # a restart would still bring it home
+    _step(camera, 21.0 + pt.HOME_RETRY_SECONDS - 1, mover=mover)
+    assert mover.homes == 1
+    second = 21.0 + pt.HOME_RETRY_SECONDS
+    _step(camera, second, mover=mover)
+    assert mover.homes == 2
+    _step(camera, second + 2 * pt.HOME_RETRY_SECONDS - 1, mover=mover)
+    assert mover.homes == 2  # waits longer after each failure
+    _step(camera, second + 2 * pt.HOME_RETRY_SECONDS, mover=mover)
+    assert mover.homes == 3
+    assert database.settings['ptz_off_home'] == []
+    _step(camera, 1000.0, mover=mover)
+    assert mover.homes == 3
+    assert logged.count('ptz_move_failed') == 1
+
+
+def test_manual_use_cancels_a_return_home_retry():
+    mover = _FailingHomeMover(failures=1)
+    camera = _camera(lost_seconds=2, return_home_seconds=10)
+    _step(camera, 10.0, candidates=[_det('cat', 0.9, 0.5)], mover=mover)
+    _step(camera, 12.5, mover=mover)
+    _step(camera, 21.0, mover=mover)
+    pt.note_manual_ptz('cam', now=25.0)
+    for at in (56.0, 200.0, 1000.0):
+        _step(camera, at, mover=mover)
+    assert mover.homes == 1
+
+
+def test_manual_use_during_a_failing_return_home_cancels_the_retry(monkeypatch):
+    submitted = []
+
+    class _Deferred:
+        def submit(self, fn):
+            submitted.append(fn)
+
+    mover = _FailingHomeMover(failures=1)
+    camera = _camera(lost_seconds=2, return_home_seconds=10)
+    _step(camera, 10.0, candidates=[_det('cat', 0.9, 0.5)], mover=mover)
+    _step(camera, 12.5, mover=mover)
+    monkeypatch.setattr(pt, '_get_executor', lambda: _Deferred())
+    _step(camera, 21.0, mover=mover)
+    pt.note_manual_ptz('cam', now=22.0)
+    submitted.pop()()
+    for at in (53.0, 1000.0):
+        _step(camera, at, mover=mover)
+    assert mover.homes == 1 and submitted == []
+    assert pt._states['cam'].home_failures == 0
+
+
+def test_a_return_home_dropped_as_stale_is_sent_again(monkeypatch):
+    submitted = []
+
+    class _Deferred:
+        def submit(self, fn):
+            submitted.append(fn)
+
+    clock = {'now': 1000.0}
+
+    class _Clock:
+        monotonic = staticmethod(lambda: clock['now'])
+        strftime = staticmethod(pt.time.strftime)
+        gmtime = staticmethod(pt.time.gmtime)
+
+    mover = _FailingHomeMover(failures=0)
+    camera = _camera(lost_seconds=2, return_home_seconds=10)
+    _step(camera, 10.0, candidates=[_det('cat', 0.9, 0.5)], mover=mover)
+    _step(camera, 12.5, mover=mover)
+    monkeypatch.setattr(pt, '_get_executor', lambda: _Deferred())
+    monkeypatch.setattr(pt, 'time', _Clock)
+    _step(camera, 21.0, mover=mover)
+    clock['now'] += pt.STALE_COMMAND_SECONDS + 1.0
+    submitted.pop()()
+    assert mover.homes == 0
+    _step(camera, 30.0, mover=mover)
+    submitted.pop()()
+    assert mover.homes == 1
+    _step(camera, 1000.0, mover=mover)
+    assert submitted == []
+
+
+def test_a_failed_startup_homing_is_retried(monkeypatch):
+    database = _fake_settings_db({'ptz_off_home': ['cam']})
+    monkeypatch.setattr(pt._state, 'database', database)
+    mover = _FailingHomeMover(failures=1)
+    camera = _camera(return_home_seconds=10)
+    _step(camera, 10.0, mover=mover)
+    assert mover.homes == 1 and database.settings['ptz_off_home'] == ['cam']
+    _step(camera, 10.0 + pt.HOME_RETRY_SECONDS, mover=mover)
+    assert mover.homes == 2 and database.settings['ptz_off_home'] == []
+
+
+def test_startup_homing_does_not_interrupt_a_target_followed_since(monkeypatch):
+    """One empty frame while following must not send the camera home."""
+    monkeypatch.setattr(pt._state, 'database', _fake_settings_db({'ptz_off_home': ['cam']}))
+    mover = _FailingHomeMover(failures=0)
+    camera = _camera(lost_seconds=5, return_home_seconds=30)
+    _step(camera, 10.0, candidates=[_det('cat', 0.9, 0.5)], mover=mover)
+    assert _step(camera, 13.0, mover=mover)['state'] == 'tracking'
+    assert mover.homes == 0
+
+
 def test_startup_homing_waits_while_something_is_in_view(monkeypatch):
     database = _fake_settings_db({'ptz_off_home': ['cam']})
     monkeypatch.setattr(pt._state, 'database', database)
