@@ -206,7 +206,7 @@ Go to **Intelligence → AI** (admin only). The page is split into tabs. **Model
 
 | Setting | Default | Notes |
 |---|---|---|
-| Server URL | `http://127.0.0.1:11434/v1` | The OpenAI-compatible base URL. |
+| Server URL | `http://127.0.0.1:11434/v1` | The OpenAI-compatible base URL. Enter the final address: redirects are not followed. |
 | Model | `gemma3:4b` | Must be a model that can read images. |
 | API Key | (none) | Only if the server requires one. Ollama doesn't. |
 | Timeout (seconds) | 20 | Per question for alerts, including any wait for another request to finish. On timeout the alert is sent unverified. Background descriptions (Other Events, catch-up, Describe Past Events) wait up to 90 s, because the model keeps working on a request the app gives up on. |

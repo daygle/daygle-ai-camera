@@ -604,9 +604,8 @@ def test_background_descriptions_wait_longer_and_timeouts_cool_down(monkeypatch)
     assert timeouts == [20.0, av.BACKGROUND_DESCRIBE_TIMEOUT_SECONDS]
 
     # A timed-out request marks the model busy, so background work holds off.
-    import urllib.request
     monkeypatch.setattr(av, '_model_cooldown_until', 0.0)
-    monkeypatch.setattr(urllib.request, 'urlopen', lambda *_a, **_k: (_ for _ in ()).throw(TimeoutError('timed out')))
+    monkeypatch.setattr(av, 'urlopen_no_redirect', lambda *_a, **_k: (_ for _ in ()).throw(TimeoutError('timed out')))
     with pytest.raises(av.VerificationError, match='did not answer within 20s'):
         av.VisionVerifier(settings)._request('/chat/completions', {})
     assert av.model_cooling_down()

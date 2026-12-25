@@ -71,7 +71,7 @@ class PushTopicEncodingTests(unittest.TestCase):
             urls.append(request.full_url)
             return FakeResponse()
 
-        with patch('app.push_notifications.urllib.request.urlopen', side_effect=fake_urlopen):
+        with patch('app.push_notifications.urlopen_no_redirect', side_effect=fake_urlopen):
             svc._deliver('Title', 'Body')
         self.assertEqual(urls, ['https://ntfy.example.invalid/daygle%20alerts'])
 
@@ -137,7 +137,7 @@ class PushNotificationsNarrowExceptTests(unittest.TestCase):
     def test_http_error_wraps_with_status_and_reason(self) -> None:
         import urllib.error
         svc = self._service()
-        with patch('app.push_notifications.urllib.request.urlopen',
+        with patch('app.push_notifications.urlopen_no_redirect',
                    side_effect=urllib.error.HTTPError(
                        'https://ntfy.example.invalid/x', 401, 'Unauthorized', {}, None)):
             with self.assertRaises(Exception) as cm:
@@ -157,7 +157,7 @@ class PushNotificationsNarrowExceptTests(unittest.TestCase):
             sent.append(request.headers.get('Tags'))
             return FakeResponse()
 
-        with patch('app.push_notifications.urllib.request.urlopen', side_effect=fake_urlopen):
+        with patch('app.push_notifications.urlopen_no_redirect', side_effect=fake_urlopen):
             svc._deliver('Camera Offline: Gate', 'Body')
             svc._deliver('Title', 'Body', tags=['daygle-event-7'])
         self.assertEqual(sent, [None, 'daygle-event-7'])
@@ -166,7 +166,7 @@ class PushNotificationsNarrowExceptTests(unittest.TestCase):
         import urllib.error
         svc = self._service()
         url_err = urllib.error.URLError('Name or service not known')
-        with patch('app.push_notifications.urllib.request.urlopen',
+        with patch('app.push_notifications.urlopen_no_redirect',
                    side_effect=url_err):
             from app.push_notifications import PushNotificationError
             with self.assertRaises(PushNotificationError):
@@ -174,7 +174,7 @@ class PushNotificationsNarrowExceptTests(unittest.TestCase):
 
     def test_os_error_wraps_as_push_notification_error(self) -> None:
         svc = self._service()
-        with patch('app.push_notifications.urllib.request.urlopen',
+        with patch('app.push_notifications.urlopen_no_redirect',
                    side_effect=OSError('Connection refused')):
             from app.push_notifications import PushNotificationError
             with self.assertRaises(PushNotificationError):
@@ -182,7 +182,7 @@ class PushNotificationsNarrowExceptTests(unittest.TestCase):
 
     def test_timeout_error_wraps_as_push_notification_error(self) -> None:
         svc = self._service()
-        with patch('app.push_notifications.urllib.request.urlopen',
+        with patch('app.push_notifications.urlopen_no_redirect',
                    side_effect=TimeoutError('timed out')):
             from app.push_notifications import PushNotificationError
             with self.assertRaises(PushNotificationError):
@@ -193,7 +193,7 @@ class PushNotificationsNarrowExceptTests(unittest.TestCase):
         # failure; the narrow-exception fix rejects it. It should
         # propagate up unchanged so regression tests catch real bugs.
         svc = self._service()
-        with patch('app.push_notifications.urllib.request.urlopen',
+        with patch('app.push_notifications.urlopen_no_redirect',
                    side_effect=ValueError('malformed payload')):
             with self.assertRaises(ValueError):
                 svc._deliver('Title', 'Body')

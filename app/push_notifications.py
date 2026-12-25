@@ -10,6 +10,7 @@ from typing import Any
 
 from app import alert_retry
 from app.alert_formatting import build_alert_content
+from app.http_client import REDIRECT_HINT, is_redirect, urlopen_no_redirect
 
 
 class PushNotificationError(Exception):
@@ -176,12 +177,12 @@ class PushNotificationService:
         attempts = max(1, int(alert_retry.ALERT_DELIVERY_ATTEMPTS))
         for attempt in range(1, attempts + 1):
             try:
-                with urllib.request.urlopen(request, timeout=10):
+                with urlopen_no_redirect(request, timeout=10):
                     return
             except urllib.error.HTTPError as exc:
                 # 5xx (server temporarily unable) and 429 (rate limited) are
-                # worth another try; any other 4xx is a configuration problem
-                # a retry would only repeat.
+                # worth another try; a redirect or any other 4xx is a
+                # configuration problem a retry would only repeat.
                 retryable = exc.code == 429 or exc.code >= 500
                 if retryable and attempt < attempts:
                     delay = alert_retry.retry_backoff_seconds(attempt)
@@ -203,6 +204,8 @@ class PushNotificationService:
                     status += f' {HTTPStatus(exc.code).phrase}'
                 except ValueError:
                     pass
+                if is_redirect(exc.code):
+                    status += f'. {REDIRECT_HINT}'
                 raise error_type(f'ntfy server returned {status}') from None
             # Network-layer failures only (DNS, connect, timeout, TLS), so
             # programming errors are not reported as "ntfy delivery failed".

@@ -143,7 +143,7 @@ def test_push_retries_a_transient_network_failure(monkeypatch, slept):
             raise urllib.error.URLError('Name or service not known')
         return _FakeResponse()
 
-    monkeypatch.setattr(push.urllib.request, 'urlopen', urlopen)
+    monkeypatch.setattr(push, 'urlopen_no_redirect', urlopen)
     _push_service()._deliver('Title', 'Body')
     assert len(calls) == 3
     assert slept == [1, 2]
@@ -158,7 +158,7 @@ def test_push_gives_up_after_the_bounded_attempts(monkeypatch):
         calls.append(1)
         raise OSError('Network is unreachable')
 
-    monkeypatch.setattr(push.urllib.request, 'urlopen', urlopen)
+    monkeypatch.setattr(push, 'urlopen_no_redirect', urlopen)
     from app.push_notifications import PushNotificationError
     with pytest.raises(PushNotificationError):
         _push_service()._deliver('Title', 'Body')
@@ -177,7 +177,7 @@ def test_push_retries_a_503_but_not_a_401(monkeypatch):
             return _FakeResponse()
         raise urllib.error.HTTPError(request.full_url, code, 'unavailable', {}, None)
 
-    monkeypatch.setattr(push.urllib.request, 'urlopen', urlopen)
+    monkeypatch.setattr(push, 'urlopen_no_redirect', urlopen)
     _push_service()._deliver('Title', 'Body')
     assert len(calls) == 3
 
@@ -187,7 +187,7 @@ def test_push_retries_a_503_but_not_a_401(monkeypatch):
         calls.append(1)
         raise urllib.error.HTTPError(request.full_url, 401, 'Unauthorized', {}, None)
 
-    monkeypatch.setattr(push.urllib.request, 'urlopen', unauthorized)
+    monkeypatch.setattr(push, 'urlopen_no_redirect', unauthorized)
     from app.push_notifications import PushNotificationError
     with pytest.raises(PushNotificationError):
         _push_service()._deliver('Title', 'Body')
@@ -206,7 +206,7 @@ def test_push_failure_redacts_topics_and_url_credentials(monkeypatch, caplog, st
             raise urllib.error.HTTPError(request.full_url, status, request.full_url, {}, None)
         raise urllib.error.URLError(request.full_url)
 
-    monkeypatch.setattr(push.urllib.request, 'urlopen', fail)
+    monkeypatch.setattr(push, 'urlopen_no_redirect', fail)
     with pytest.raises(push.PushNotificationUnavailable, match='Recipient 1:') as caught:
         service.send_test([topic])
 

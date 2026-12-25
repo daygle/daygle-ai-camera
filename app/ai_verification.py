@@ -41,6 +41,7 @@ from fastapi import HTTPException
 
 import app.state as _state
 from app.diagnostics import log_ai_diagnostic
+from app.http_client import REDIRECT_HINT, is_redirect, urlopen_no_redirect
 from app.runtime_config import cached_snapshot
 from app.zone_schema import label_matches
 from app.ai_verify_labels import (
@@ -394,9 +395,11 @@ class VisionVerifier:
             method='POST' if body is not None else 'GET',
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - admin-configured http(s) URL
+            with urlopen_no_redirect(request, timeout=timeout) as response:
                 raw = response.read(_MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
+            if is_redirect(exc.code):
+                raise VerificationError(f'HTTP {exc.code} from model server. {REDIRECT_HINT}') from exc
             detail = ''
             with contextlib.suppress(Exception):
                 detail = exc.read(500).decode('utf-8', 'replace')
