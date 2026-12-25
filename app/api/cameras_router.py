@@ -10,6 +10,7 @@ import subprocess
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import utc_now
 from app.auth_gates import require_admin, require_user
@@ -50,7 +51,7 @@ from app.profile_presets import (
     list_presets,
     normalize_preset,
 )
-from app.request_helpers import admin_json_body, admin_json_object, write_audit_log
+from app.request_helpers import admin_json_body, admin_json_object, read_json_object, write_audit_log
 
 logger = logging.getLogger('daygle.ai.cameras')
 
@@ -331,12 +332,9 @@ def camera_profile_schedule_suggestion(
 
 
 @router.post('/api/cameras/test-connection')
-def test_camera_connection(
-    request: Request,
-    recording_service=Depends(get_recording_service),
-    payload: dict[str, Any] = Depends(admin_json_object),
-):
+async def test_camera_connection(request: Request, recording_service=Depends(get_recording_service)):
     require_admin(request)
+    payload = await read_json_object(request)
     # The connection test hands this straight to ffprobe; apply the same
     # network-scheme / host rules a saved camera must pass.
     validate_camera_stream_source(payload)
@@ -351,15 +349,18 @@ def test_camera_connection(
     # report a redirected internal service as "reachable").
     broker = None
     try:
-        broker = start_camera_broker(stream_url)
+        # Starting and closing the broker block briefly (closing joins a thread).
+        broker = await run_in_threadpool(start_camera_broker, stream_url)
         input_url = broker.url if broker is not None else stream_url
         try:
             command = [ffprobe, '-v', 'error', *camera_stream_input_options(input_url), '-i', input_url,
                        '-show_entries', 'stream=codec_type,codec_name', '-of', 'json']
-            result = subprocess.run(command, capture_output=True, timeout=8, check=False)
+            result = await run_in_threadpool(
+                subprocess.run, command, capture_output=True, timeout=8, check=False
+            )
         finally:
             if broker is not None:
-                broker.close()
+                await run_in_threadpool(broker.close)
         broker_error = broker.last_error if broker is not None else None
         if result.returncode == 0:
             video_codec = None
@@ -372,7 +373,10 @@ def test_camera_connection(
                 # unusual/incomplete ffprobe JSON.
                 video_codec = None
             codec_label = video_codec_label(video_codec)
-            decoder_available = ffmpeg_decoder_available(video_codec) if video_codec else None
+            decoder_available = (
+                await run_in_threadpool(ffmpeg_decoder_available, video_codec)
+                if video_codec else None
+            )
             message = 'Stream is reachable.'
             if codec_label:
                 message = f'Stream is reachable ({codec_label}).'
