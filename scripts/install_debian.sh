@@ -28,7 +28,6 @@ apt-get install -y --no-install-recommends \
   ca-certificates \
   rsync \
   ffmpeg \
-  v4l-utils \
   libgl1 \
   libglib2.0-0 \
   wget \

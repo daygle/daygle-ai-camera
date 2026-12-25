@@ -15,9 +15,10 @@ Daygle AI Camera can monitor RTSP audio streams and create alerts or recordings 
 6. Matching rules can create alert history entries, send email, send push notifications, and start recordings.
 
 > **Audio source:** The web UI always uses the shared ingest (`source='ingest'`).
-> The `SoundDetector` class also implements `'microphone'` (system audio input via
-> `sounddevice`) and `'rtsp'` (its own ffmpeg pipe) sources for programmatic use,
-> but they are not wired to the web UI.
+> The `SoundDetector` class also implements `'microphone'` (system audio input) and
+> `'rtsp'` (its own ffmpeg pipe) sources for programmatic use, but they are not
+> wired to the web UI. The microphone source needs the `sounddevice` package,
+> which is not installed by default: `pip install sounddevice`.
 
 ## Supported sound classes
 

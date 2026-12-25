@@ -126,7 +126,12 @@ onnxscript>=0.7.2,<1.0
 # (quantize=16) export needs a CUDA host and was not A/B-checked. The
 # Pascal-sensitive pins (onnxruntime <1.21, the nvidia-*-cu12 wheels) are
 # untouched.
-# Pinned at 8.4.237; re-run the A/B export check before bumping this exact pin.
+# Bumped to 8.4.246 on 2026-12-21; checked on 2026-12-25 with the same A/B
+# export (yolo11n nms=None and yolo26n nms=False) under 8.4.237 vs 8.4.246 on
+# torch 2.15.0 / numpy 2.2.6 / onnx 1.24.0: byte-identical graphs (metadata
+# stripped), equal initializer hashes and bit-identical ORT 1.20.1 CPU output.
+# As before, the fp16 (quantize=16) export needs a CUDA host and was not checked.
+# Re-run that check, and regenerate the lock, whenever this exact pin moves.
 ultralytics==8.4.246
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
@@ -142,7 +147,6 @@ ultralytics==8.4.246
 # Ultralytics requires this wheel. Install only one provider of the cv2 package.
 opencv-python>=5.1.0.95,<6.0
 python-multipart>=0.0.37,<1.0
-sounddevice>=0.5.6,<1.0
 # CPU-only YAMNet sound classifier runtime.
 ai-edge-litert>=2.5.0,<3.0
 # PEP 615 IANA tzdata for zoneinfo. Windows hosts ship no IANA database, so
