@@ -641,6 +641,9 @@ def test_recording_retention_purge_deletes_metadata_and_files(tmp_path, monkeypa
     app, database_path = _load_app(tmp_path, monkeypatch)
     state = _m().state
     import app.recording_extension as _re
+    # Adding a recording also starts the automatic purge in the background; run
+    # late, it would delete the back-dated clip before the request below does.
+    monkeypatch.setattr('app.backup.schedule_recordings_retention', lambda: False)
 
     class FakeDetector:
         backend = 'onnx'
