@@ -3,10 +3,12 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import sqlite3
 import stat
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta, UTC
+from pathlib import Path
 from typing import Any
 
 from app.db.batching import _SQLITE_BATCH_SIZE, batched as _batched
@@ -734,6 +736,49 @@ class RecordingsMixin:
             return []
         rows.sort(key=lambda row: (str(row.get("started_at") or ""), int(row["id"])))
         return rows
+
+    def purge_oldest_recordings_to_free(
+        self,
+        needed_bytes: int,
+        *,
+        drive: str | Path,
+        _linked_event_ids: list[int],
+        _on_purged_batch: Callable[[list[dict[str, Any]]], None],
+    ) -> None:
+        """Delete the oldest unsaved recordings until ``needed_bytes`` are freed.
+
+        Only files on the same drive as ``drive`` count, and only they are
+        deleted: removing clips from another drive would not make room here.
+        Recordings of the last ten minutes may still be written and are kept.
+        """
+        device = os.stat(drive).st_dev
+        grace_cutoff = _normalize_iso_to_utc((datetime.now(UTC) - timedelta(minutes=10)).isoformat())
+        freed = 0
+        last: tuple[str, int] = ('', 0)
+        while freed < needed_bytes:
+            with self.connect() as db:
+                rows = db.execute(
+                    "SELECT id, started_at, file_path FROM recordings "
+                    "WHERE (started_at, id) > (?, ?) AND is_saved = 0 AND created_at < ? "
+                    "ORDER BY started_at ASC, id ASC LIMIT ?",
+                    (*last, grace_cutoff, _SQLITE_BATCH_SIZE),
+                ).fetchall()
+            if not rows:
+                return
+            last = (str(rows[-1]['started_at']), int(rows[-1]['id']))
+            purge_ids: list[int] = []
+            for row in rows:
+                if freed >= needed_bytes:
+                    break
+                with contextlib.suppress(OSError):
+                    size = _recording_media_size(row['file_path'])
+                    if size > 0 and os.stat(row['file_path']).st_dev == device:
+                        purge_ids.append(int(row['id']))
+                        freed += size
+            if purge_ids:
+                with self.write_slot(), self.connect() as db:
+                    purged = self._purge_recording_batch(db, purge_ids, _linked_event_ids)
+                _on_purged_batch(purged)
 
     def _report_unavailable_media(self, count: int) -> None:
         """Warn once when size retention starts finding recordings without files."""

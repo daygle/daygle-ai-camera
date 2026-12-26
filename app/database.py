@@ -138,12 +138,17 @@ class EventDatabase(
             while not self._maintenance_stop.wait(interval):
                 try:
                     self.maintain()
-                    if callback is not None:
-                        callback()
                 except Exception:
                     # Maintenance is best effort and must never take down the
                     # capture service; the next tick retries from a clean state.
                     logger.warning('Periodic database maintenance failed', exc_info=True)
+                # Also after a failure: on a full drive the maintenance itself
+                # fails, and the callback is the clean-up that frees space.
+                if callback is not None:
+                    try:
+                        callback()
+                    except Exception:
+                        logger.warning('Periodic clean-up failed', exc_info=True)
 
         self._maintenance_thread = threading.Thread(
             target=_run, name='sqlite-maintenance', daemon=True,

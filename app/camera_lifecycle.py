@@ -193,7 +193,9 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
     with _state._motion_confirm_lock:
         for cam_id in removed_ids:
             _state._motion_confirm_streaks.pop(cam_id, None)
+    from app.live_frame_source import forget_camera as forget_frame_source
     for cam_id in removed_ids:
+        forget_frame_source(cam_id)
         forget_motion_levels(cam_id)
         forget_motion_follow(cam_id)
     # Held motion and object sightings (self-locking): a deleted and re-added

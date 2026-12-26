@@ -908,7 +908,8 @@ class AuthService:
                 try:
                     db.execute(
                         "INSERT INTO login_attempts (username, ip_address, success, created_at) VALUES (?, ?, ?, ?)",
-                        (username, ip_address, int(success), now),
+                        # The typed name, cut short: see AUDIT_USERNAME_MAX_LENGTH.
+                        (str(username)[:256], ip_address, int(success), now),
                     )
                     db.commit()
                 except Exception as audit_write_exc:  # noqa: BLE001 - a login-attempt row is best-effort

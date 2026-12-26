@@ -57,6 +57,11 @@ def effective_camera_offline_alert_settings() -> dict[str, Any]:
     return settings
 
 
+# How long a due retry may take to report a picture (it queues behind the other
+# cameras) before the camera stops counting as offline.
+RETRY_RESULT_GRACE_SECONDS = 60.0
+
+
 def _update_camera_health(camera_id: str, online: bool) -> None:
     with _state._camera_health_lock:
         state = _state._camera_health_state.get(camera_id, {'online': True, 'offline_since': None, 'offline_notified': False, 'recovery_notified': False, 'recovery_pending': False})
@@ -260,7 +265,10 @@ def _check_cameras_health() -> None:
             continue
         retry_after = _state.live_detection_retry_after.get(cam_id, 0)
         now = time.time()
-        camera_online = not (retry_after and now < retry_after)
+        # A due retry has not succeeded yet: a picture clears ``retry_after``.
+        # Calling the camera online as soon as the timer ran out reported a dead
+        # one as recovered, then as offline again, on every retry.
+        camera_online = not (retry_after and now < retry_after + RETRY_RESULT_GRACE_SECONDS)
         _update_camera_health(cam_id, camera_online)
         if _camera_offline_notification_eligible(cam_id):
             _submit_camera_notification(cam_id, cam_name, 'offline')

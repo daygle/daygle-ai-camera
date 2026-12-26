@@ -119,15 +119,23 @@ For headless deployments, prefer a protected systemd environment/drop-in for `DA
 
 Open **Settings → Notifications → Camera Offline Notifications** to configure offline alert behavior. Offline alerts are useful when cameras are deployed remotely or when recordings are expected to be continuous. They can be delivered over both email and push channels, and the offline delay avoids alerts from brief connection blips.
 
+A camera counts as offline about 30 to 90 seconds after its last picture, also while Daygle keeps reconnecting to it, and as back online when a picture arrives. The offline delay starts from there. One camera that does not answer does not hold up detection or the dashboard for the others.
+
+## Clock changes
+
+If the system clock is set back while Daygle is running, it logs a warning and reconnects the cameras, and detection carries on within a few seconds. An event clip that is being recorded at that moment ends early.
+
 ## Application log
 
 Open **Application Log** (`/application-log`) to follow the service journal in the browser. The viewer filters benign noise such as successful access requests and repeated sound detection notifications so the displayed entries stay focused on warnings, errors, and administrative events.
 
 ## Audit log
 
-Open **Audit Log** (`/audit`) to review admin actions, including user creation, settings changes, login events, and system updates. The audit log is append-only and preserves a tamper-evident record of administrative activity.
+Open **Audit Log** (`/audit`) to review admin actions, including user creation, settings changes, login events, and system updates. The audit log is append-only and preserves a tamper-evident record of administrative activity. Sign-in attempts that are blocked for coming too fast are listed once per minute for each address.
 
 ## Events and recordings
+
+**When the drive fills up.** With Auto Purge on, retention also keeps a little of the recordings drive free: 5% of it, at most 2 GB. When less is left, it deletes the oldest recordings on that drive, even below **Max Storage** and **Retention Days**, and logs a warning. Saved recordings and those of the last ten minutes are kept. Set **Max Storage** below the size of the drive to stay in control of what is deleted.
 
 Use **Events** (`/events`) as the single activity feed for object, motion, and sound detections. Filter by event type and time range. Alerted events show a notification badge; when available, **Snapshot** opens an annotated still image and **Recording** opens the linked clip. The recording retention/auto-purge policy removes expired recording media and events that are no longer backed by retained media; a frameless sound event is removed when it ages out as well.
 

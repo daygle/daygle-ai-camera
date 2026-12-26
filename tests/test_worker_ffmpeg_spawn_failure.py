@@ -145,7 +145,7 @@ def test_prebuffer_worker_survives_a_full_disk_without_leaking_pipes(tmp_path, m
     monkeypatch.setattr(recordings_module, 'stream_frame_stats_supported', lambda _ffmpeg: True)
     monkeypatch.setattr(recordings_module, 'start_camera_broker', lambda _url: broker)
     monkeypatch.setattr(recordings_module.os, 'pipe', recording_pipe)
-    monkeypatch.setattr(recordings_module.tempfile, 'NamedTemporaryFile', disk_full)
+    monkeypatch.setattr(recordings_module.tempfile, 'mkstemp', disk_full)
     monkeypatch.setattr(service, 'PREBUFFER_RECONNECT_BACKOFF_BASE_SECONDS', 0.01)
 
     service._run_prebuffer_worker('cam', 'rtsp://example/stream', {'stop_event': stop_event, 'buffer_seconds': 15})

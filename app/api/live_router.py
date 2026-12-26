@@ -13,6 +13,7 @@ from app.config_facades import get_camera_config
 from app.deps import get_recording_service
 from app.detection_status import live_detection_status_payload
 from app.detection_telemetry import detection_telemetry_payload
+from app.live_frame_source import direct_frames
 from app.pipeline_timing import pipeline_timing_payload
 from app.postprocess_pool import pool_stats as postprocess_pool_stats
 from app.utils import build_stream_url
@@ -196,7 +197,10 @@ def live_snapshot(
         raise
     if hasattr(selected_camera, 'read_jpeg'):
         try:
-            image_bytes, frame = selected_camera.read_jpeg()
+            # Waits briefly at most: a camera that connects but sends nothing
+            # blocks this read for half a minute, and a few of those requests
+            # used to occupy every web server thread.
+            image_bytes, frame = direct_frames.read(resolved_id, selected_camera)
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         _queue_detection_snapshot(

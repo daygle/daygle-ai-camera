@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth import CSRF_COOKIE, CSRF_HEADER, AuthError, utc_now
 from app.auth_gates import _request_ip, require_session
 from app.auth_helpers import _session_cookie_name, clear_auth_cookies, delete_csrf_cookie, set_session_cookie
-from app.rate_limiter import login_limiter, setup_limiter
+from app.rate_limiter import login_limiter, setup_limiter, should_audit_blocked_attempt
 from app.deps import get_auth, get_auth_enabled, get_database, get_logger
 from app.request_helpers import form_data
 from app.api.web_router import _safe_return_to, login_page, setup_page
@@ -79,21 +79,22 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
     # ── Rate-limit check ─────────────────────────────────────────────
     # Exponential backoff per IP before reaching the auth service.
     # Prevents brute-force attackers from getting immediate feedback
-    # (a timing oracle) and logs every rate-limited attempt to the
+    # (a timing oracle) and logs the first blocked attempt per minute to the
     # immutable audit trail.
     wait = login_limiter.get_wait_seconds(ip)
     if wait > 0:
         retry_after = str(int(wait) + 1)
-        await _record_login_audit(lambda: db.add_audit_log(
-            created_at=utc_now(),
-            user_id=None,
-            username=username or 'unknown',
-            action='login',
-            resource='rate_limit',
-            ip_address=ip,
-            status='failed',
-            details={'reason': f'Rate limited - retry after {retry_after}s.'},
-        ), logger)
+        if should_audit_blocked_attempt(f'login:{ip}'):
+            await _record_login_audit(lambda: db.add_audit_log(
+                created_at=utc_now(),
+                user_id=None,
+                username=username or 'unknown',
+                action='login',
+                resource='rate_limit',
+                ip_address=ip,
+                status='failed',
+                details={'reason': f'Rate limited - retry after {retry_after}s.'},
+            ), logger)
         error_msg = f'Too many login attempts. Please wait {retry_after} seconds before trying again.'
         response = await run_in_threadpool(
             login_page, request, error_msg, return_to=data.get('return_to'),
@@ -190,7 +191,8 @@ async def setup(request: Request, auth=Depends(get_auth)):
                 details={'ip': setup_ip},
             )
         try:
-            await run_in_threadpool(_audit_setup_rate_limit)
+            if should_audit_blocked_attempt(f'setup:{setup_ip}'):
+                await run_in_threadpool(_audit_setup_rate_limit)
         except Exception as exc:  # noqa: BLE001 - an audit write must never fail the request
             logger.warning('Setup audit-log write failed (%s): %s', type(exc).__name__, exc)
         raise HTTPException(
