@@ -409,7 +409,8 @@ gap: it splits the whole frame into an overlapping grid (**2×2**, **3×3**, or
 motion**, so a distant subject in any tile is detected at that tile's higher
 resolution - moving or not. Tile detections are mapped back and merged with the
 full-frame pass (IoU de-dup); tile detections that come out large are dropped
-(a big object is already caught full-frame, and this avoids fragmenting it).
+(a big object is already caught full-frame, and this avoids fragmenting it), and
+so are objects cut off by a tile's edge (the next tile shows them whole).
 
 Cost is one inference per tile (3×3 = 9× per cycle), so it's off by default and
 best on cameras covering a **large or deep area**. On a tight/doorway view where
@@ -440,7 +441,9 @@ the original picture, and boxes map back unchanged.
 The cost is a few milliseconds per cycle on a 1080p frame. CLAHE can also lift
 sensor noise into texture, so compare a night clip with it on and off before
 leaving it on (see `docs/detection-benchmarking.md`). Setting it in a camera's
-**Night Profile** only is a good way to try it.
+**Night Profile** only is a good way to try it. On labelled photos darkened to
+look like night it did not find more: no difference on grey IR frames, and a few
+percent fewer objects on dark colour frames. Real night footage can differ.
 
 Default: `Off`
 

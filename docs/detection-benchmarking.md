@@ -285,6 +285,25 @@ Two caveats worth knowing before you trust a number:
   windows and zone rules; a size that scores well raw can still lose
   detections to N-of-M confirmation.
 
+## Reference measurements
+
+Measured in December 2026 on labelled COCO photos, for people, vehicles and
+common animals at the default confidence of 0.45. Use them to choose what to try
+first; your own cameras decide.
+
+| Change | Subjects found | Detections that are right | Cost |
+| --- | --- | --- | --- |
+| YOLO26n, 768 px (400 photos) | 46% | 92% | 1x |
+| YOLO26s, 768 px (400 photos) | 55% | 93% | about 2x |
+| YOLO26n at confidence 0.35 (400 photos) | 51% | 90% | none |
+| Small subjects in a 1080p frame, YOLO26n | 26% | 93% | 1x |
+| ... with Second Look | 29% | 93% | up to 4 extra runs, near-misses only |
+| ... with Tiling 2x2 | 39% | 91% | 5x |
+| ... with Tiling 3x3 | 45% | 91% | 10x |
+
+These photos hold many tiny and half-hidden subjects, so the share found is
+lower than on a normal camera view. Compare the rows, not the absolute numbers.
+
 ## 7. Make it a regression check
 
 Keep a small, deterministic, non-sensitive fixture in the repository and a

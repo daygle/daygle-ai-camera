@@ -181,7 +181,10 @@ touch these. Change one at a time so you can attribute any per-frame impact.
     with a CPU-only torch keeps FP32 inputs and outputs around FP16 weights;
     the Status panel still reports it as FP16.
   - *INT8* - CPU-only quantization with automatic calibration. ~4x smaller
-    model, ~1-2 mAP cost, and the biggest CPU performance win.
+    model, ~1-2 mAP cost, and the biggest CPU performance win. Calibration uses
+    a few frames from your cameras and two sample photos. The arithmetic after
+    the last convolutions stays at full precision. An INT8 model made by an
+    older version is rebuilt once on the next start.
 - **IoU Threshold** - intersection-over-union threshold for merging overlapping
   detections. Only applies when the class-aware NMS dedupe actually runs.
   Default: 0.45. Independently of this threshold, the dedupe also drops a
@@ -191,7 +194,10 @@ touch these. Change one at a time so you can attribute any per-frame impact.
   It also drops the other half of a top/bottom split: two same-label boxes
   in the same column (nearly the same horizontal span and width) that overlap
   by at least half the shorter box's height, such as a head-to-waist box and a
-  chest-to-feet box on one person. People side by side are not affected.
+  chest-to-feet box on one person. People side by side are not affected, and
+  neither is a much smaller box (a quarter of the size or less) that scores 60%
+  or more and ends above the nearer subject's feet: that is someone further
+  back, not a part of the nearer one.
 - **Inference Threads** - CPU threads used per inference run. Leave blank to
   auto-detect (up to 4). More threads speed up each inference but use more CPU
   per camera.
@@ -303,6 +309,11 @@ logged at debug level with the tile coordinates and measured area. Detector
 failures in either region boost or tiling are also logged at debug level with
 normalized and pixel coordinates plus a stack trace; the failed crop/tile is
 still skipped so the existing per-frame failure isolation is unchanged.
+
+An object cut off by the edge of a tile is dropped too: tiles overlap, so a
+small object is whole in the next tile, and the cut-off half would add a second
+box. Region-boost crops do not overlap, so there a cut-off box is kept unless
+another box of the same label already covers that object.
 
 ## Object size and shape limits
 

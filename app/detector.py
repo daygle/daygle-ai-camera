@@ -30,6 +30,7 @@ from app.detector_nms import (
     COLUMN_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
     SMALL_PART_CONTAINMENT_THRESHOLD,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
     SMALL_PART_AREA_RATIO,  # noqa: F401 -- re-exported for reads; patch app.detector_nms.<name> instead
+    is_farther_subject,  # noqa: F401 -- re-exported: app.region_detection imports it from here
     is_stacked_split,  # noqa: F401 -- re-exported: app.region_detection imports it from here
     is_column_part,  # noqa: F401 -- re-exported: app.region_detection imports it from here
     is_small_part,  # noqa: F401 -- re-exported: app.region_detection imports it from here

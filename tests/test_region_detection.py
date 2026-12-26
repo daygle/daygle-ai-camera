@@ -283,3 +283,61 @@ def test_boost_looks_at_small_moving_subjects_with_context():
 def test_min_size_grows_around_the_centre_inside_the_frame():
     assert rd._with_min_size(0.5, 0.5, 0.02, 0.4, 0.15) == pytest.approx((0.435, 0.5, 0.15, 0.4))
     assert rd._with_min_size(0.0, 0.95, 0.02, 0.02, 0.15) == pytest.approx((0.0, 0.85, 0.15, 0.15))
+
+
+class _CropDetector:
+    """Returns the prepared detections of each crop in turn."""
+
+    def __init__(self, *per_crop):
+        self._per_crop = iter(per_crop)
+
+    def detect_frame(self, image, confidence=None):
+        return next(self._per_crop, [])
+
+
+def _person(x, y, width, height, confidence=0.8):
+    return {'label': 'person', 'confidence': confidence, 'box': {'x': x, 'y': y, 'width': width, 'height': height}}
+
+
+def test_tiling_drops_an_object_cut_off_by_a_tile_edge():
+    """The left tile sees half a person at its right edge, the right tile all of them."""
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    out = rd.detect_with_tiling(
+        _CropDetector([_person(0.93, 0.4, 0.07, 0.2, 0.9)], [_person(0.3, 0.4, 0.1, 0.2, 0.7)]),
+        frame, [], cols=2, rows=1, confidence=0.3,
+    )
+    assert [det['confidence'] for det in out] == [0.7]
+
+
+def test_tiling_keeps_an_object_at_the_edge_of_the_frame():
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    out = rd.detect_with_tiling(
+        _CropDetector([_person(0.0, 0.8, 0.07, 0.2)], [_person(0.93, 0.0, 0.07, 0.2)]),
+        frame, [], cols=2, rows=1, confidence=0.3,
+    )
+    assert len(out) == 2
+
+
+def test_boost_keeps_a_cut_off_object_only_when_nothing_else_shows_it():
+    frame = np.zeros((1000, 1000, 3), dtype=np.uint8)
+    mask = np.zeros((100, 100), dtype=bool)
+    mask[40:60, 40:60] = True
+    legs = _person(0.3, 0.0, 0.3, 0.5)
+    alone = rd.detect_with_region_boost(_CropDetector([legs]), frame, mask, [], confidence=0.3)
+    assert len(alone) == 1 and alone[0]['region_boost'] is True
+
+    # The full frame saw the whole person: the legs add nothing.
+    whole = _person(0.42, 0.2, 0.12, 0.32, 0.5)
+    assert rd.detect_with_region_boost(_CropDetector([legs]), frame, mask, [whole], confidence=0.3) == [whole]
+    # Someone elsewhere, or something else in the same place, does not explain them.
+    elsewhere = _person(0.05, 0.1, 0.1, 0.3)
+    assert len(rd.detect_with_region_boost(_CropDetector([legs]), frame, mask, [elsewhere], confidence=0.3)) == 2
+    dog = {**whole, 'label': 'dog'}
+    assert len(rd.detect_with_region_boost(_CropDetector([legs]), frame, mask, [dog], confidence=0.3)) == 2
+
+
+def test_dedup_keeps_a_person_standing_further_back():
+    near, far = _person(0.1, 0.1, 0.3, 0.8, 0.9), _person(0.2, 0.15, 0.06, 0.3, 0.7)
+    assert rd._dedup_by_iou([near, far], 0.5) == [near, far]
+    unsure = {**far, 'confidence': 0.5}
+    assert rd._dedup_by_iou([near, unsure], 0.5) == [near]
