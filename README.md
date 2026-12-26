@@ -21,7 +21,7 @@ Daygle AI Camera is a self-hosted AI camera platform for Linux servers and local
 - Email alerts and ntfy-compatible push notifications, including camera offline and recovery alerts
 - A single Events feed for object, motion, and sound detections, with alerted-event badges, linked recordings, and annotated snapshots
 - Recording, timeline playback, retention, and manual purge
-- User roles: `admin` and `viewer`
+- User roles: `admin` and `viewer`. Viewers can watch every camera and clip, mark false positives and edit their own profile; everything else is admin only
 - Audit log of admin actions, camera diagnostics, and an in-browser application log viewer
 - Database backup / restore (database-only or full with media and model assets) and over-the-air updates
 - Optional local vision model (alert verification, event descriptions, plain-English search), with one-click Ollama install and model downloads on the AI page
@@ -333,7 +333,7 @@ The web UI has a left sidebar (a slide-in menu on phones). Pages that belong tog
 
 Daygle uses the **Events** page as its activity feed, while the **Alerts** page manages notification policies. Each event row represents one object, motion, or sound detection. Events that triggered a notification show an alert badge, and event rows can link to the recording containing that scene and to an annotated snapshot with detection boxes when an image is available.
 
-One recording can contain multiple event rows. Use **Recordings** or **Recordings → Timeline** to review the complete clip, while the event row provides the specific detection context. Access-controlled viewers only see events and recordings they are allowed to view.
+One recording can contain multiple event rows. Use **Recordings** or **Recordings → Timeline** to review the complete clip, while the event row provides the specific detection context. Every signed-in user can see all cameras, events and recordings; there is no per-camera access.
 
 Email and push notifications use the same alert title/body format. Configure delivery channels under **Settings → Notifications**, then create one or more policies under **Alerts** for each camera/zone/object or camera/sound combination. Multiple policies for the same object are independent, so daytime and overnight thresholds or schedules can coexist. Each object's **Detect From/Until** hours are set on **Zones** and gate both recording and alerts; each alert schedule's **Alert From/Until** window then narrows when email and push go out. Camera offline and recovery notifications use the same channels when enabled.
 

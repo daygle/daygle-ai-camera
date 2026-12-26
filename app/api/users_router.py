@@ -40,7 +40,7 @@ def _account_id(user: dict[str, Any]) -> int:
 
 
 @router.put('/api/profile')
-async def update_profile(request: Request, auth=Depends(get_auth)):
+async def update_profile(request: Request, db=Depends(get_database), auth=Depends(get_auth)):
     user = require_user(request)
     user_id = _account_id(user)
     payload = await read_json_object(request)
@@ -67,12 +67,20 @@ async def update_profile(request: Request, auth=Depends(get_auth)):
         )
     except AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Logged before the session user is swapped, so a rename is recorded under
+    # the old name. Display preferences are not worth an audit row.
+    changes = {
+        key: updated[key] for key in ('username', 'email', 'ntfy_topic')
+        if updated.get(key) != user.get(key)
+    }
+    if changes:
+        await run_in_threadpool(write_audit_log, request, db, 'update', 'profile', user_id, changes)
     request.state.user = updated
     return updated
 
 
 @router.post('/api/profile/password')
-async def change_profile_password(request: Request, auth=Depends(get_auth)):
+async def change_profile_password(request: Request, db=Depends(get_database), auth=Depends(get_auth)):
     user = require_user(request)
     user_id = _account_id(user)
     payload = await read_json_object(request)
@@ -91,6 +99,7 @@ async def change_profile_password(request: Request, auth=Depends(get_auth)):
         )
     except AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await run_in_threadpool(write_audit_log, request, db, 'update', 'profile', user_id, {'changed': 'password'})
     return {'ok': True}
 
 

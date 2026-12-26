@@ -72,7 +72,8 @@ logger = logging.getLogger('daygle.ai.detection')
 
 def get_camera_instance(camera_id: str | None = None):
     configured = get_camera_config(camera_id)
-    instance = _state.camera_instances.get(str(configured['id']))
+    # ``configured`` is empty while no camera is set up.
+    instance = _state.camera_instances.get(str(configured.get('id') or ''))
     if instance is None:
         raise HTTPException(status_code=404, detail='Camera not found')
     return instance

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.ai_settings import ai_status_payload
 from app.auth_gates import require_admin, require_session, require_user
-from app.camera_config import redact_camera_secrets
+from app.camera_config import redact_camera_secrets, viewer_camera_settings
 from app.config_facades import (
     effective_ai_config,
     effective_auth_config,
@@ -134,16 +134,14 @@ def runtime_config(
     auth_enabled: bool = Depends(get_auth_enabled),
     db=Depends(get_database),
 ):
-    require_user(request)
+    user = require_user(request)
     ai_state = ai_status_payload()
     ai_cfg = effective_ai_config()
-    return {
+    payload = {
         'server': {'host': _state.config.get('server', {}).get('host'), 'port': _state.config.get('server', {}).get('port')},
-        # ``runtime_config`` is served to every signed-in user (viewer role
-        # included). Camera records carry ONVIF/stream credentials and the
-        # alerts block carries SMTP/ntfy credentials, so both are redacted
-        # here regardless of the caller's role -- admins read the raw values
-        # through the admin-gated /api/settings/system endpoint instead.
+        # Credentials are redacted even for admins, who read the raw values
+        # through the admin-gated /api/settings/system endpoint. Viewers get
+        # less still: see the end of this function.
         'camera': redact_camera_secrets(get_camera_config(None)),
         'cameras': [redact_camera_secrets(camera) for camera in effective_cameras_config()],
         'ai': {
@@ -180,6 +178,17 @@ def runtime_config(
         # admin-gated /api/settings/system endpoint.
         'profile_presets': list_presets(db.get_setting('camera_profile_presets')),
     }
+    if user.get('role') != 'admin':
+        # Server paths, mail and push settings and the lockout policy are of no
+        # use to a viewer's pages.
+        for section in ('server', 'storage', 'alerts'):
+            del payload[section]
+        for key in ('model_path', 'labels_path'):
+            del payload['ai'][key]
+        payload['auth'] = {'enabled': auth_enabled}
+        payload['camera'] = viewer_camera_settings(get_camera_config(None))
+        payload['cameras'] = [viewer_camera_settings(camera) for camera in effective_cameras_config()]
+    return payload
 
 
 @router.post('/api/detect/frame')
