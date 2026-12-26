@@ -6,6 +6,9 @@ from typing import Any
 from app.utils import parse_json_object
 
 
+AUDIT_USERNAME_MAX_LENGTH = 256
+
+
 class AuditLogMixin:
     """Append-only audit log.
 
@@ -31,6 +34,9 @@ class AuditLogMixin:
         ip_address: str | None = None,
         status: str = 'success',
     ) -> None:
+        # Rows can never be deleted, and a sign-in attempt stores whatever name
+        # was typed, so an unauthenticated client must not choose their size.
+        username = str(username)[:AUDIT_USERNAME_MAX_LENGTH]
         with self.write_slot(), self.connect() as db:
             db.execute(
                 """

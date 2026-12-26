@@ -363,6 +363,21 @@ setup_limiter = SlidingWindowRateLimiter(
     max_requests=10, window_seconds=300,
 )
 
+# Blocked sign-in and setup attempts are recorded in the audit log, whose rows
+# can never be deleted. One row per address per minute shows the attack; one
+# per request let anyone who can reach the page fill the disk.
+blocked_attempt_audit_limiter = SlidingWindowRateLimiter(
+    max_requests=1, window_seconds=60,
+)
+
+
+def should_audit_blocked_attempt(key: str) -> bool:
+    """Whether this blocked attempt gets an audit row (the first per minute does)."""
+    if blocked_attempt_audit_limiter.is_rate_limited(key):
+        return False  # not recorded, or a steady attack would never show up again
+    blocked_attempt_audit_limiter.record(key)
+    return True
+
 
 def _monotonic_to_iso(ts: float, now_mono: float, wall_now: float) -> str:
     """Format a stored monotonic timestamp as a wall-clock ISO-8601 string.

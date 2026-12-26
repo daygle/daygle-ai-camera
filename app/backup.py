@@ -973,9 +973,44 @@ def schedule_recordings_retention() -> bool:
     return True
 
 
+# Free space automatic retention keeps on the recordings drive. A drive that
+# fills up completely stops recording, and the database (normally on the same
+# drive) then cannot be written, so nobody can even sign in to make room.
+_FREE_SPACE_RESERVE_BYTES = 2 * 1024 ** 3
+_FREE_SPACE_RESERVE_FRACTION = 0.05
+
+
+def free_space_shortfall(path: str | os.PathLike[str]) -> int:
+    """How many bytes the drive holding ``path`` is below its free-space reserve."""
+    from app.storage_metrics import volume_usage
+
+    usage = volume_usage(path)
+    if usage is None:
+        return 0
+    reserve = min(_FREE_SPACE_RESERVE_BYTES, int(usage['total_bytes'] * _FREE_SPACE_RESERVE_FRACTION))
+    return max(0, reserve - int(usage['free_bytes']))
+
+
 def purge_recordings_by_policy(
     *, force: bool = False, include_recordings: bool | None = None,
 ) -> dict[str, Any]:
+    """Delete recordings past the age limit, over the size limit, or, for the
+    automatic sweep, the oldest ones on a drive that is almost full."""
+    try:
+        return _purge_recordings_by_policy(force=force, include_recordings=include_recordings)
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_FULL:
+            raise
+        # The drive is completely full, and deleting rows needs a little space
+        # itself. The rolling segments are expendable: make room and try again.
+        service = _state.recording_service
+        if service is None or not service.release_scratch_space():
+            raise
+        logger.warning('The drive is full; removed the rolling camera segments so old recordings can be deleted.')
+        return _purge_recordings_by_policy(force=force, include_recordings=include_recordings)
+
+
+def _purge_recordings_by_policy(*, force: bool, include_recordings: bool | None) -> dict[str, Any]:
     # Manual purges historically returned the deleted recording rows. Automatic
     # sweeps stream batches and keep no row copies in memory.
     if include_recordings is None:
@@ -1081,6 +1116,20 @@ def purge_recordings_by_policy(
             _linked_event_ids=linked_event_ids,
             _on_purged_batch=handle_purged_batch,
         )
+        service = _state.recording_service
+        shortfall = 0 if force or service is None else free_space_shortfall(service.recordings_dir)
+        if shortfall:
+            before = purged_count
+            _state.database.purge_oldest_recordings_to_free(
+                shortfall,
+                drive=service.recordings_dir,
+                _linked_event_ids=linked_event_ids,
+                _on_purged_batch=handle_purged_batch,
+            )
+            logger.warning(
+                'The recordings drive is almost full; deleted the %d oldest unsaved recording(s) to keep '
+                'recording. Lower Max Storage or free up space on the drive.', purged_count - before,
+            )
     except BaseException:
         # If a later batch fails after an earlier batch committed, remove the
         # events linked only to the committed batches before the retry runs.

@@ -55,7 +55,7 @@ def clear_live_camera_backoff(camera_id: str) -> None:
     _state._periodic_scan_last_ts.pop(camera_id, None)
 
 
-def schedule_live_camera_backoff(camera_id: str, message: str) -> float:
+def schedule_live_camera_backoff(camera_id: str, message: str, *, max_seconds: float = 300.0) -> float:
     """Record a per-camera detection failure + apply exponential backoff (max 300s).
 
     Mirror of ``clear_live_camera_backoff`` but writes the state instead of
@@ -72,7 +72,7 @@ def schedule_live_camera_backoff(camera_id: str, message: str) -> float:
     with _state._live_backoff_lock:
         failure_count = _state.live_detection_failure_count.get(camera_id, 0) + 1
         _state.live_detection_failure_count[camera_id] = failure_count
-        backoff_seconds = min(300.0, max(10.0, 5.0 * 2 ** min(failure_count - 1, 5)))
+        backoff_seconds = min(max_seconds, max(10.0, 5.0 * 2 ** min(failure_count - 1, 5)))
         retry_after = time.time() + backoff_seconds
         _state.live_detection_retry_after[camera_id] = retry_after
     update_live_detection_status(

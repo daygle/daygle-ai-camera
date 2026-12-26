@@ -26,6 +26,7 @@ from app.alert_dispatch import (
 )
 from app.camera_health import _check_cameras_health
 from app.camera_instance import read_ingest_frame
+from app.clock_step import ClockStepWatch, recover_from_clock_step
 from app.config_facades import effective_ai_config, effective_email_alert_settings, effective_face_recognition_config, effective_live_config
 from app.live_snapshot import build_event_thumbnail
 from app.live_detection_reasons import (
@@ -36,6 +37,7 @@ from app.live_detection_reasons import (
     _split_faint_detections,
     _faint_log_entries,
 )
+from app.live_frame_source import direct_frames, note_frame, note_no_frame
 from app.live_face_alerts import _new_known_face_alerts, _new_unknown_face_alerts
 from app.detection_state import (
     clear_frame_motion_state,
@@ -341,8 +343,8 @@ def _get_live_inference_scheduler_locked() -> LiveInferenceScheduler:
             max_workers=_scheduler_max_workers(),
         )
         _state.live_inference_scheduler = scheduler
-        _scheduler_workers_refreshed_at = time.time()
-    now = time.time()
+        _scheduler_workers_refreshed_at = time.monotonic()
+    now = time.monotonic()
     if now - _scheduler_workers_refreshed_at >= _SCHEDULER_WORKERS_REFRESH_SECONDS:
         _scheduler_workers_refreshed_at = now
         scheduler.set_max_workers(_scheduler_max_workers())
@@ -368,9 +370,17 @@ def read_live_detection_frame(camera_id: str) -> tuple[Any, dict[str, Any]] | No
         record_frame_read(camera_id, (time.perf_counter() - read_started) * 1000.0)
 
 
+# A camera without a single frame for this long is reported offline, and then
+# checked again this often. The check only looks for a new frame, so it stays
+# frequent and detection resumes soon after the camera does.
+NO_FRAME_GRACE_SECONDS = 30.0
+NO_FRAME_RETRY_SECONDS = 15.0
+
+
 def _read_live_detection_frame(camera_id: str) -> tuple[Any, dict[str, Any]] | None:
     sample = read_ingest_frame(camera_id)
     if sample is not None:
+        note_frame(camera_id)
         return sample
     # Prefer a direct camera frame when the shared ingest has not produced one
     # yet. The previous early return here made this fallback unreachable for
@@ -381,16 +391,25 @@ def _read_live_detection_frame(camera_id: str) -> tuple[Any, dict[str, Any]] | N
         try:
             import cv2
             import numpy as np
-            jpeg_bytes, _frame_meta = cam_instance.read_jpeg()
+            # Never on this thread: the read can block for half a minute on a
+            # dead camera, and every camera shares the detection workers.
+            jpeg_bytes, _frame_meta = direct_frames.read(camera_id, cam_instance)
             img = cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
             if img is not None:
                 h, w = img.shape[:2]
+                note_frame(camera_id)
                 return img, {'frame_number': 0, 'timestamp': time.time(), 'width': w, 'height': h}
         except Exception as exc:  # noqa: BLE001 - the direct-frame fallback is optional
             logger.debug('Direct frame fallback failed for camera %s: %s', camera_id, exc)
-    if not _state.recording_service.ingest_has_produced_frame(camera_id):
+    # An ingest that has just (re)connected gets time to deliver its first
+    # frame. Not for ever: each reconnect starts over, so a dead camera would
+    # stay "starting up" and never be reported offline.
+    silent_seconds = note_no_frame(camera_id)
+    if not _state.recording_service.ingest_has_produced_frame(camera_id) and silent_seconds < NO_FRAME_GRACE_SECONDS:
         return None
-    schedule_live_camera_backoff(camera_id, 'No fresh frame available from the camera ingest.')
+    schedule_live_camera_backoff(
+        camera_id, 'No fresh frame available from the camera ingest.', max_seconds=NO_FRAME_RETRY_SECONDS,
+    )
     return None
 
 
@@ -548,13 +567,17 @@ def live_alert_monitor_loop() -> None:
     # start_live_alert_monitor) instead of clearing this one, so re-reading the
     # published event here would let a restart keep this loop running forever.
     stop = _state.live_alert_monitor_stop
-    _last_prune = 0.0
+    _last_prune = -math.inf
+    clock_watch = ClockStepWatch()
     while not stop.is_set():
         try:
+            clock_set_back = clock_watch.seconds_set_back()
+            if clock_set_back:
+                recover_from_clock_step(clock_set_back)
             live_settings = effective_live_config()
             run_live_alert_monitor_once(live_settings)
             _check_cameras_health()
-            now = time.time()
+            now = time.monotonic()
             if now - _last_prune > 300:
                 _prune_frame_motion_state()
                 purge_camera_diagnostics_by_policy()

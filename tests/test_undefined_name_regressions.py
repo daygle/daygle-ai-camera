@@ -133,7 +133,8 @@ def test_setup_rate_limited_writes_audit_row_without_spurious_warning(
         "method": "POST",
         "path": "/setup",
         "headers": [],
-        "client": ("203.0.113.7", 12345),
+        # Its own address: blocked attempts get one audit row per minute each.
+        "client": ("203.0.113.8", 12345),
         "query_string": b"",
     }
     request = Request(scope)

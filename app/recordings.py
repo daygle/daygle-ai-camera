@@ -120,6 +120,8 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
     # camera stays down: log the first failure in a streak, then at most once
     # per this interval, then a single recovery line when it comes back.
     PREBUFFER_FAILURE_LOG_INTERVAL_SECONDS = 60.0
+    # A running ingest's ffmpeg error log is emptied past this size.
+    INGEST_LOG_MAX_BYTES = 1024 * 1024
     # Continuous chunk recorder: an ffmpeg whose output has not grown for this
     # long is stalled (camera stopped sending data, half-open TCP connection)
     # and is restarted, mirroring the prebuffer worker's dead-stream check.
@@ -1113,7 +1115,9 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             return self._live_capture(stream_url, file_path, max_duration_seconds)
 
         end_capture_at = triggered_at.timestamp() + post_seconds
-        delay = end_capture_at - time.time()
+        # Never longer than the post-roll itself, also when the system clock is
+        # set back during the capture.
+        delay = min(end_capture_at - time.time(), post_seconds)
         if delay > 0:
             time.sleep(delay)
 
@@ -1761,8 +1765,11 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             stderr_file: IO[str] | None = None
             self._ingest_started_at[camera_key] = time.time()
             try:
-                stderr_file = tempfile.NamedTemporaryFile(mode='w+', suffix='.log', delete=False, dir=str(self.prebuffer_dir))
-                stderr_path = Path(stderr_file.name)
+                log_fd, log_name = tempfile.mkstemp(suffix='.log', dir=str(self.prebuffer_dir))
+                os.close(log_fd)
+                stderr_path = Path(log_name)
+                # Append mode, so ffmpeg goes on at the start after _trim_ingest_log.
+                stderr_file = open(log_name, 'a', encoding='utf-8')  # noqa: SIM115 - closed right after Popen
                 # Publish this iteration's log so the stale-log sweep cannot unlink
                 # it while this worker is alive (see _prune_stale_ingest_logs).
                 worker_state['ingest_log'] = str(stderr_path)
@@ -1832,6 +1839,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                     if prune_tick % 5 == 0:
                         self._prune_prebuffer_segments(camera_dir, keep_seconds)
                         self._prune_audio_segments(audio_camera_dir, keep_seconds)
+                        self._trim_ingest_log(stderr_path)
                         if not gpu_decode_failed and resolve_video_decode(_elc().get('video_decode')) != decode:
                             restart_reason = 'video_decode_changed'
                             planned_restart = True
@@ -2081,6 +2089,51 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                     log_path.unlink(missing_ok=True)
             except OSError:
                 continue
+
+    def _trim_ingest_log(self, log_path: Path) -> None:
+        """Empty a running ingest's error log once it is large.
+
+        A camera link that keeps damaging frames makes ffmpeg report every one,
+        for as long as the connection lasts. The log is only used to explain an
+        exit, so the lines before a trim are not needed.
+        """
+        with contextlib.suppress(OSError):
+            if log_path.stat().st_size > self.INGEST_LOG_MAX_BYTES:
+                os.truncate(log_path, 0)
+
+    def restart_ingest_after_clock_step(self) -> None:
+        """Stop every ingest and drop rolling files dated in the future.
+
+        Used after the system clock was set back. The live monitor starts the
+        workers again on its next pass. Old files would otherwise pass as the
+        newest ones, and hide a stalled camera, until the clock caught up.
+        """
+        self.stop_all_continuous_recordings()
+        self.stop_prebuffer_workers()
+        self._remove_scratch(newer_than=time.time() + 1.0)
+
+    def release_scratch_space(self) -> int:
+        """Delete the rolling segments to make room on a full drive; bytes freed.
+
+        They only hold the last moments before a possible event, while the
+        database needs a little free space before retention can delete anything.
+        """
+        return self._remove_scratch()
+
+    def _remove_scratch(self, *, newer_than: float = 0.0) -> int:
+        freed = 0
+        patterns = (
+            (self.prebuffer_dir, 'segment-*'), (self.audio_dir, 'aud-*.wav'), (self.frames_dir, 'latest.jpg'),
+        )
+        for root, pattern in patterns:
+            for path in root.glob(f'*/{pattern}'):
+                with contextlib.suppress(OSError):
+                    info = path.stat()
+                    if info.st_mtime > newer_than:
+                        path.unlink()
+                        freed += info.st_size
+        self._invalidate_segment_timeline_cache()
+        return freed
 
     def _prune_audio_segments(self, audio_camera_dir: Path, keep_seconds: int | None = None) -> None:
         # Retain audio for the video prebuffer window (pre + max_clip) PLUS a

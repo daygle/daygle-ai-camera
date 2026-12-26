@@ -183,10 +183,14 @@ def zone_tripwire_crossings(detections: Any, zones: Any) -> list[dict[str, Any]]
     return results
 
 
+CLOCK_STEP_TOLERANCE_SECONDS = 5.0
+
+
 def cooldown_passed(last_fired: float | None, now: float, cooldown_seconds: float) -> bool:
     """True when a crossing may fire again: no prior fire, a non-positive
-    cooldown, or at least ``cooldown_seconds`` since ``last_fired``."""
-    if cooldown_seconds <= 0 or last_fired is None:
+    cooldown, or at least ``cooldown_seconds`` since ``last_fired``. A fire in
+    the future (the system clock was set back since) does not count."""
+    if cooldown_seconds <= 0 or last_fired is None or last_fired > now + CLOCK_STEP_TOLERANCE_SECONDS:
         return True
     return (now - last_fired) >= cooldown_seconds
 
