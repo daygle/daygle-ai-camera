@@ -149,7 +149,8 @@ docker compose up -d --build
 
 # or without compose
 docker build -t daygle-ai-camera .
-docker run -d --name daygle-ai-camera -p 8080:8080 -v daygle-data:/data daygle-ai-camera
+docker run -d --name daygle-ai-camera -p 8080:8080 \
+  -v daygle-data:/data -v daygle-models:/app/models daygle-ai-camera
 
 # GPU (Tesla P4 / Pascal) build
 docker compose build --build-arg ORT_VARIANT=gpu
@@ -158,9 +159,9 @@ docker compose up -d
 
 Notes:
 
-- All runtime state (config.yaml, SQLite database, recordings, snapshots,
-  downloaded models) lives in the `daygle-data` volume and survives container
-  replacement.
+- All runtime state (config.yaml, SQLite database, recordings, snapshots) lives
+  in the `daygle-data` volume and downloaded models in `daygle-models`, so both
+  survive container replacement.
 - The image runs as a non-root user and uses the same `python -m app.server`
   entrypoint as the systemd service; `DAYGLE_CONFIG` points at
   `/data/config.yaml`.
@@ -187,7 +188,8 @@ The installer will:
 - create a `daygle` maintenance user
 - copy the app into `/opt/daygle-ai-camera`
 - create `/etc/daygle-ai-camera/config.yaml`
-- create `/opt/daygle-ai-camera/data` and `/opt/daygle-ai-camera/models`
+- create `/opt/daygle-ai-camera/data` (readable only by root and the `daygle`
+  group) and `/opt/daygle-ai-camera/models`
 - install `daygle-ai-camera.service`
 - start the service automatically
 
@@ -197,6 +199,10 @@ To force a deterministic choice, set the variable before running the installer:
 DAYGLE_ONNXRUNTIME_VARIANT=cpu ./scripts/install_debian.sh
 DAYGLE_ONNXRUNTIME_VARIANT=gpu ./scripts/install_debian.sh
 ```
+
+The choice is remembered in the virtual environment, so later updates keep it.
+Run the installer or `scripts/update.sh` with `DAYGLE_ONNXRUNTIME_VARIANT=auto`
+to go back to automatic detection.
 
 The installer does not install NVIDIA kernel drivers or CUDA system libraries;
 those are distribution-, kernel-, and Secure-Boot-dependent. For GPU installs,

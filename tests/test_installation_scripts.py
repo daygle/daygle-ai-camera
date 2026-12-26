@@ -46,8 +46,14 @@ if [[ "$*" == *" uninstall "* ]]; then
 fi
 if [[ "$*" == *" show opencv-python-headless" ]]; then
   [[ "${DAYGLE_TEST_LEGACY_OPENCV:-0}" == "1" ]] || exit 1
+  # Like the real pip, fail when the reader closes the pipe early.
   printf '%s\n' 'Name: opencv-python-headless'
+  sleep 0.2
+  printf '%s\n' 'Version: 4.10.0.84' 2>/dev/null || exit 120
   exit 0
+fi
+if [[ "$*" == *" show "* ]]; then
+  exit 1
 fi
 if [[ "$*" == *" download "* ]]; then
   printf '%s\n' "$*" >> "${DAYGLE_TEST_CAPTURE_ARGS}.migration"

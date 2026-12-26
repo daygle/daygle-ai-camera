@@ -1,13 +1,16 @@
-"""Regression tests for Docker model metadata seeding."""
+"""Regression tests for the container entrypoint."""
 
 from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,3 +80,28 @@ def test_dockerfile_keeps_unshadowed_model_seed_copy():
     content = DOCKERFILE.read_text(encoding="utf-8")
     assert "COPY models/ /app/models/" in content
     assert "COPY models/ /app/model-seeds/" in content
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs /bin/sh - Windows cannot exec it directly")
+@pytest.mark.parametrize("volume", ["empty", "from an image that made the database a directory"])
+def test_the_database_can_be_created_on_the_data_volume(tmp_path, volume):
+    app, _, _, config = _stage_entrypoint(tmp_path)
+    data = tmp_path / "volume"
+    data.mkdir()
+    database = data / "daygle_ai_camera.sqlite3"
+    if volume == "empty":
+        config.unlink()
+    else:
+        database.mkdir()
+    script = app / "scripts" / "docker-entrypoint.sh"
+    text = script.read_text(encoding="utf-8").replace("/opt/venv/bin/python", sys.executable)
+    script.write_text(text.replace("/data", str(data)), encoding="utf-8")
+
+    result = _run_entrypoint(app, config)
+
+    assert result.returncode == 0, result.stderr
+    sqlite3.connect(database).close()
+    if volume == "empty":
+        storage = yaml.safe_load(config.read_text(encoding="utf-8"))["storage"]
+        assert storage.pop("database") == str(database)
+        assert all(Path(path).is_dir() for path in storage.values())

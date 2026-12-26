@@ -74,13 +74,21 @@ storage_paths = {
 storage.update(storage_paths)
 
 destination.parent.mkdir(parents=True, exist_ok=True)
-for path in storage_paths.values():
-    pathlib.Path(path).mkdir(parents=True, exist_ok=True)
+for key, path in storage_paths.items():
+    # Every entry is a directory except the database, a file SQLite creates.
+    if key != "database":
+        pathlib.Path(path).mkdir(parents=True, exist_ok=True)
 
 destination.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 PY
 else
     echo "[entrypoint] Using existing config at ${CONFIG_FILE}"
+fi
+
+# Earlier images created a directory at the database path, so the app could
+# never start. rmdir only removes it while it is empty.
+if [ -d /data/daygle_ai_camera.sqlite3 ]; then
+    rmdir /data/daygle_ai_camera.sqlite3
 fi
 
 mkdir -p "${MODELS_DIR}"
