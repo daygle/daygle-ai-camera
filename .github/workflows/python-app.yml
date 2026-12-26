@@ -178,3 +178,35 @@ jobs:
           tests/test_security_web_regressions.py \
           tests/test_page_url_moves.py \
           tests/test_xss_static_guards.py
+
+  # The container image, built and started with the commands the README gives.
+  # The pytest jobs run the app from the checkout, so they cannot see a broken
+  # Dockerfile, compose file or entrypoint. CPU image only: the runner has no
+  # GPU to start the other one with.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Build the image
+      run: docker compose build
+    - name: Start on empty volumes
+      # --wait succeeds only once the image's own health check passes.
+      run: docker compose up -d --wait --wait-timeout 120
+    - name: Check the running container
+      run: |
+        docker compose exec -T daygle-ai-camera sh -ec '
+          cloudflared --version
+          ffmpeg -hide_banner -version | head -n 1
+          test -f /data/daygle_ai_camera.sqlite3
+          touch /app/models/kept.onnx'
+    - name: Replace the container and keep its data
+      run: |
+        docker compose down
+        docker compose up -d --wait --wait-timeout 120
+        docker compose exec -T daygle-ai-camera sh -ec '
+          test -f /data/daygle_ai_camera.sqlite3
+          test -f /app/models/kept.onnx'
+    - name: Show container logs
+      if: failure()
+      run: docker compose logs --tail 100

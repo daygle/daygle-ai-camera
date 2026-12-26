@@ -93,6 +93,10 @@ The repository carries two independent suites and CI (`.github/workflows/python-
 | Backend | `ruff check app/ scripts/ tests/ && python -m pytest` | `app/` + `scripts/` behaviour, security, and API regression tests |
 | Frontend | `npm run lint && npm test` | `web/` dashboard scripts via ESLint + Node's test runner |
 
+CI also has a `docker` job. It builds the CPU image, starts it with
+`docker compose`, and replaces the container to check that its data survives.
+To run it locally, use the commands in that job.
+
 - Backend tests use the shared harness in `tests/support.py` (`_load_app`,
   `_server`, `LocalClient`, `_setup_admin`, `_login`). New API tests follow
   the same pattern: boot the app on a uvicorn thread against a tmpdir config,
@@ -146,7 +150,7 @@ The repository carries two independent suites and CI (`.github/workflows/python-
   `deps(ci):` …). Dependabot opens PRs with scoped prefixes - keep them.
 - Every behaviour change ships with a test. Bug fixes include a regression
   test that fails without the fix.
-- CI must be green: both suites, ruff, and the coverage floor.
+- CI must be green: both suites, ruff, the coverage floor, and the Docker image.
 
 ## Dependency policy (the two locks)
 
