@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from datetime import datetime, time as dtime, timedelta, timezone, UTC
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -34,6 +35,10 @@ from app.diagnostics import log_ai_diagnostic
 logger = logging.getLogger('daygle.ai.analysis')
 
 MAX_QUERY_CHARS = 300
+# Every signed-in user can search, and each search may wait on the model for
+# its whole timeout in one of the server's request threads. Past this many at
+# once a search uses keywords, so searches cannot tie up every thread.
+_model_search_slots = threading.BoundedSemaphore(2)
 MAX_GROUPS = 6
 MAX_TERMS_PER_GROUP = 8
 _TERM_RE = re.compile(r"^[a-z0-9][a-z0-9 '\-]{0,39}$")
@@ -251,7 +256,7 @@ def search_events(
         return {'items': [], 'interpretation': None}
     settings = effective_ai_verification_settings()
     plan = None
-    if model_available(settings):
+    if model_available(settings) and _model_search_slots.acquire(blocking=False):
         try:
             plan = plan_with_model(query, settings, now_utc)
         except VerificationError as exc:
@@ -262,6 +267,8 @@ def search_events(
             )
         except Exception:  # noqa: BLE001 - search must not fail on the model
             logger.exception('AI search interpretation failed; using keywords')
+        finally:
+            _model_search_slots.release()
     if plan is None:
         plan = plan_with_keywords(query, now_utc)
 

@@ -8,9 +8,10 @@
   the on-disk ingest directories when an operator renames a camera id.
 - ``_redact_camera`` -- strips ``password`` from a camera record and adds a
   ``has_password`` hint.
-- ``redact_camera_secrets`` -- stricter redaction for responses that cross a
-  role boundary to viewer accounts: ``_redact_camera`` plus masking of
-  credentials embedded in ``stream_url``.
+- ``redact_camera_secrets`` -- stricter redaction for ``/api/config``:
+  ``_redact_camera`` plus masking of credentials embedded in ``stream_url``.
+- ``viewer_camera_settings`` -- the only camera fields viewer accounts get.
+- ``without_recipients`` -- nested settings with alert recipients removed.
 """
 
 from __future__ import annotations
@@ -249,13 +250,10 @@ def _redact_camera(cam: dict[str, Any]) -> dict[str, Any]:
 
 
 def redact_camera_secrets(cam: dict[str, Any]) -> dict[str, Any]:
-    """Strict redaction for camera records served across role boundaries.
+    """Strict redaction for the camera records in an admin's ``/api/config``.
 
-    ``_redact_camera`` covers the operator-facing cameras endpoints where an
-    admin's own UI needs the stored fields back. This stricter variant is for
-    responses that reach **viewer-role** accounts (``/api/config``, the
-    viewer branch of ``GET /api/cameras``): on top of the password strip it
-    removes URL userinfo, query and fragment from ``stream_url`` because
+    ``_redact_camera`` covers the cameras endpoints, where the admin UI needs
+    the stored fields back. On top of the password strip this variant removes URL userinfo, query and fragment from ``stream_url`` because
     any of them may contain credentials. The masked URL keeps scheme, host,
     port and path; the stored configuration is never modified.
     """
@@ -282,3 +280,31 @@ def redact_camera_secrets(cam: dict[str, Any]) -> dict[str, Any]:
     else:
         out['has_stream_url_credentials'] = False
     return out
+
+
+# What the live page and the mobile app read. An allowlist, so a field added to
+# the camera settings later stays private until it is listed here.
+_VIEWER_CAMERA_FIELDS = (
+    'id', 'name', 'enabled', 'backend', 'timezone', 'width', 'height', 'fps', 'flip',
+    'detection', 'recording', 'ptz', 'detection_profiles',
+)
+_RECIPIENT_FIELDS = frozenset({'email_recipients', 'push_recipients'})
+
+
+def without_recipients(value: Any) -> Any:
+    """Copy nested settings with every alert recipient list emptied."""
+    if isinstance(value, dict):
+        return {k: [] if k in _RECIPIENT_FIELDS else without_recipients(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [without_recipients(item) for item in value]
+    return value
+
+
+def viewer_camera_settings(cam: dict[str, Any]) -> dict[str, Any]:
+    """The camera record a viewer account may read.
+
+    Leaves out how to reach the camera (address, username and stream URL: some
+    brands carry the password in the URL's path), where it is, and who gets
+    its alerts.
+    """
+    return {key: without_recipients(cam[key]) for key in _VIEWER_CAMERA_FIELDS if key in cam}

@@ -19,7 +19,7 @@ from app.camera_config import (
     _redact_camera,
     camera_id_renames,
     normalize_camera_id,
-    redact_camera_secrets,
+    viewer_camera_settings,
 )
 from app.config_facades import effective_cameras_config, get_camera_config
 from app.media_utils import ffmpeg_decoder_available, is_hevc_codec, video_codec_label
@@ -67,7 +67,7 @@ def list_cameras(request: Request):
     is_admin = str(user.get('role') or '').strip().lower() == 'admin'
     cameras = []
     for camera in effective_cameras_config():
-        redacted = _redact_camera(camera) if is_admin else redact_camera_secrets(camera)
+        redacted = _redact_camera(camera) if is_admin else viewer_camera_settings(camera)
         cameras.append(
             {**redacted, 'profile_status': profile_status(str(camera.get('id') or ''))}
         )

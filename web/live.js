@@ -1200,13 +1200,15 @@ const ptzWarmedCameras = new Set();
 
 function updatePtzVisibility() {
   if (!ptzOverlay) return;
-  const enabled = selectedCamera?.ptz?.enabled === true && !isAllCameraMode();
+  // Moving a camera is admin only; viewers would get buttons that always fail.
+  const enabled = selectedCamera?.ptz?.enabled === true && !isAllCameraMode()
+    && window.daygleAuth?.user?.role === 'admin';
   if (liveEls.livePtzToggleGroup) liveEls.livePtzToggleGroup.hidden = !enabled;
   const toggled = liveEls.livePtzToggle ? liveEls.livePtzToggle.checked : true;
   ptzOverlay.hidden = !enabled || !toggled;
   // Listing presets makes the server discover the camera's ONVIF services and
   // PTZ profile now, so the first button press does not pay for those extra
-  // round-trips. Fire-and-forget; viewers (no PTZ access) simply get a 403.
+  // round-trips. Fire-and-forget.
   if (enabled && !ptzWarmedCameras.has(selectedCamera.id)) {
     ptzWarmedCameras.add(selectedCamera.id);
     api(`/api/cameras/${encodeURIComponent(selectedCamera.id)}/ptz/presets`).catch(() => {});

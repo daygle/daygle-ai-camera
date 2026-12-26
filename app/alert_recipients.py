@@ -38,6 +38,24 @@ def _user_list(
     return list(users or [])
 
 
+def _deactivated_contacts(users: list[dict[str, Any]], field: str) -> set[str]:
+    """``field`` values that belong only to deactivated accounts.
+
+    Emails come back lower-cased; ntfy topics are case-sensitive.
+
+    Users set their own email and topic, and two accounts may share one, so a
+    contact an active account also uses must keep receiving.
+    """
+    contacts: dict[bool, set[str]] = {True: set(), False: set()}
+    for user in users:
+        contact = str(user.get(field) or '').strip()
+        if field == 'email':
+            contact = contact.lower()
+        if contact:
+            contacts[bool(user.get('is_active', 1))].add(contact)
+    return contacts[False] - contacts[True]
+
+
 def _users_by_id(
     entries: list[str], users: list[dict[str, Any]] | None,
 ) -> dict[int, dict[str, Any]]:
@@ -70,11 +88,7 @@ def resolve_email_recipients(
     # An address typed straight into a rule (rather than picked as
     # ``user:<id>``) still belongs to that account: once it is deactivated the
     # address must not keep receiving alerts.
-    inactive_addresses = {
-        str(user.get('email') or '').strip().lower()
-        for user in users_by_id.values()
-        if not user.get('is_active', 1) and '@' in str(user.get('email') or '')
-    }
+    inactive_addresses = _deactivated_contacts(list(users_by_id.values()), 'email')
     resolved: list[str] = []
     seen: set[str] = set()
     for entry in entries:
@@ -125,11 +139,7 @@ def filter_inactive_push_topics(
     Topics of active users and topics that match no account pass through.
     """
     entries = [str(topic or '').strip() for topic in topics or []]
-    inactive_topics = {
-        str(user.get('ntfy_topic') or '').strip()
-        for user in _user_list(entries, users)
-        if not user.get('is_active', 1) and str(user.get('ntfy_topic') or '').strip()
-    }
+    inactive_topics = _deactivated_contacts(_user_list(entries, users), 'ntfy_topic')
     kept: list[str] = []
     for topic in entries:
         if not topic or topic in inactive_topics or topic in kept:

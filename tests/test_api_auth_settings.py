@@ -1903,12 +1903,9 @@ def test_viewer_responses_redact_camera_and_alert_credentials(tmp_path, monkeypa
         assert "onvifsecret" not in serialized
         assert "streamsecret" not in serialized
         assert "smtpsecret" not in serialized
-        for camera_entry in config["cameras"]:
-            assert "password" not in camera_entry
-            assert "streamsecret" not in str(camera_entry.get("stream_url") or "")
-        assert "password" not in config["camera"]
-        assert config["alerts"]["email"]["password"] == ""
-        assert config["alerts"]["push_notification"]["password"] == ""
+        assert "onvifsvc" not in serialized
+        assert "127.0.0.1" not in serialized
+        assert not {"server", "storage", "alerts"} & config.keys()
         # The live tuning block (the only field the dashboard consumes) is intact.
         assert "live" in config
 
@@ -1917,7 +1914,7 @@ def test_viewer_responses_redact_camera_and_alert_credentials(tmp_path, monkeypa
         serialized = json.dumps(cameras)
         assert "onvifsecret" not in serialized
         assert "streamsecret" not in serialized
-        assert cameras["cameras"][0]["stream_url"] == "rtsp://127.0.0.1:554/stream1"
+        assert "127.0.0.1" not in serialized
 
         # The admin-facing cameras endpoint keeps its established contract:
         # username is visible, the password stays stripped.

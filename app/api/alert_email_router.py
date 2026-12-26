@@ -22,11 +22,9 @@ router = APIRouter()
 
 @router.get('/api/settings/alert-email')
 def get_alert_email_settings(settings=Depends(get_redacted_email_alert_settings)):
-    # The dep strips ``password`` for non-admin callers (see
-    # ``app.deps.get_redacted_email_alert_settings``) so viewer / future
-    # non-admin roles can read the SMTP configuration without seeing
-    # the credential. Admin still receives the full dict so the
-    # settings page can round-trip the password back to PUT.
+    # Non-admin callers get only ``enabled``; admins get the full dict so the
+    # settings page can round-trip the password back to PUT (see
+    # ``app.deps.get_redacted_email_alert_settings``).
     return settings
 
 

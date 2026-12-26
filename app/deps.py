@@ -113,9 +113,7 @@ def get_reload_face_recognition(request: Request):
 # Fields that hold credentials / secrets and must never be returned to a
 # non-admin caller via the settings read endpoints. Kept as a
 # module-level constant so future sensitive keys (token, api_key,
-# secret) can be added in one place without per-router updates --
-# ``get_redacted_email_alert_settings`` and
-# ``get_redacted_push_notification_settings`` both consume this list.
+# secret) can be added in one place without per-router updates.
 SENSITIVE_SETTING_FIELDS: tuple[str, ...] = ('password',)
 
 # Role string for an admin caller. Mirrors the bare string used by
@@ -170,24 +168,22 @@ def _request_role(request: Request) -> str | None:
 
 
 def get_redacted_email_alert_settings(request: Request) -> dict[str, Any]:
-    """Effective email alert settings, with ``password`` stripped for
-    non-admin callers.
+    """Effective email alert settings; only ``enabled`` for non-admin callers.
 
-    Reverse-closes the security gap the 40fc988 admin gate was reaching
-    for: the SMTP password used to be returned in plaintext to any
-    logged-in user on ``GET /api/settings/alert-email``. Admin still
-    sees the full dict (necessary for the settings page to round-trip
-    the password back to ``PUT``); viewer / future non-admin roles
-    see the same dict minus the ``password`` key.
+    Admins see the full dict, password included, so the settings page can
+    round-trip it back to ``PUT``. Nothing a viewer uses needs the mail
+    server, its login or the sender address.
     """
     settings = effective_email_alert_settings()
-    return _filter_sensitive_settings(settings, role=_request_role(request))
+    if _request_role(request) == ADMIN_ROLE:
+        return settings
+    return {'enabled': bool(settings.get('enabled'))}
 
 
 def get_redacted_push_notification_settings(request: Request) -> dict[str, Any]:
     """Effective push notification settings, with ``password`` stripped
-    for non-admin callers. See
-    :func:`get_redacted_email_alert_settings` for the rationale.
+    for non-admin callers. A viewer keeps the rest: the Android app needs the
+    server, topic and username to receive pushes for a viewer account.
     """
     settings = effective_push_notification_settings()
     return _filter_sensitive_settings(settings, role=_request_role(request))
