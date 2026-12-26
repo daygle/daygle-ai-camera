@@ -416,6 +416,23 @@ async def _versioned_html_body(request: Request, body: bytes, *, inject_nav: boo
     return text.encode(codec)
 
 
+# Scripts run only from this server's own files, never inline, so a value that
+# reached a page unescaped still could not run as code. Inline styles stay
+# allowed: the pages set positions, widths and colours in style attributes.
+CONTENT_SECURITY_POLICY = '; '.join((
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+))
+
+
 async def app_navigation_middleware(request: Request, call_next):
     response = await call_next(request)
     content_type = response.headers.get('content-type', '')
@@ -428,10 +445,8 @@ async def app_navigation_middleware(request: Request, call_next):
     # response. These protect against clickjacking (X-Frame-Options),
     # MIME-type sniffing (X-Content-Type-Options), referrer leakage
     # (Referrer-Policy), and legacy browser features (Permissions-Policy).
-    # CSP is omitted here because the application dynamically injects
-    # inline styles and scripts that would require a per-route policy;
-    # it can be added incrementally.
     security_headers: dict[str, str] = {
+        'Content-Security-Policy': CONTENT_SECURITY_POLICY,
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
         'Referrer-Policy': 'strict-origin-when-cross-origin',

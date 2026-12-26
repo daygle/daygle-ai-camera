@@ -2470,7 +2470,7 @@ function cameraLabel(cameraNameOrRecording, cameraId) {
 //   'system' → watches ``matchMedia('(prefers-color-scheme: light)')``
 //              and adds/removes ``light`` class reactively.
 // The resolved class is cached in localStorage["daygle.theme"] so the
-// inline script in each HTML <head> can apply it before paint.
+// script in each HTML <head> (web/theme-init.js) can apply it before paint.
 
 function applyDaygleTheme(themePref) {
   // themePref is one of 'system', 'light', 'dark'. Resolve to a boolean:
@@ -2485,7 +2485,7 @@ function applyDaygleTheme(themePref) {
 
   document.documentElement.classList.toggle('light', isLight);
 
-  // Cache the resolved theme for the inline flash-prevention script. We store
+  // Cache the resolved theme for web/theme-init.js, which runs before paint. Store
   // 'dark' explicitly (rather than an empty string) so the pre-paint script can
   // distinguish "user chose dark" from "no choice yet" - the latter now
   // defaults to light.

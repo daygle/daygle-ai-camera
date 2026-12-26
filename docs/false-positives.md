@@ -32,9 +32,6 @@ admin-only.
 - Marking a **recording** marks every event in that clip.
 - A snapshot is an event's frame, so marking either one marks both.
 
-Viewers see the badges but not the buttons. Every change is written to the
-audit log.
-
 ## The AI check
 
 With **AI Check All Object Events** on, the vision model from the

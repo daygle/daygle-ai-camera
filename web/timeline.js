@@ -98,6 +98,8 @@ function initTimelineCards() {
 }
 
 initTimelineCards();
+// Enter in the day picker must not submit the form and reload the page.
+document.getElementById('timelineFilterForm').addEventListener('submit', (event) => event.preventDefault());
 
 // CSRF token and current user live on window.daygleAuth (loaded by
 // web/utils.js) and are populated by each page's loadAuth() via

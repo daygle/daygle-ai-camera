@@ -266,7 +266,9 @@ async def app_lifespan(_app: FastAPI):
             state.cloudflare_tunnel_manager.stop()
 
 
-app = FastAPI(title='Daygle AI Camera', lifespan=app_lifespan)
+# No /docs or /redoc: FastAPI's API browsers run scripts from a public CDN, and
+# on this origin those could do anything the signed-in user can.
+app = FastAPI(title='Daygle AI Camera', lifespan=app_lifespan, docs_url=None, redoc_url=None)
 
 
 @app.exception_handler(json.JSONDecodeError)

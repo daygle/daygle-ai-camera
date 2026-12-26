@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <script>(function(){try{var t=localStorage.getItem("daygle.theme");if(t!=="dark")document.documentElement.classList.add("light");}catch(_error){document.documentElement.classList.add("light");}})()</script>
+  <script src="/static/theme-init.js"></script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Sound Detection - Daygle AI Camera</title>
@@ -98,7 +98,7 @@
         </div>
       </div>
 
-      <form class="form-grid" onsubmit="return false;">
+      <form id="soundSettingsForm" class="form-grid">
         <label>
           <span>Sound Detection <span class="info-tip" role="img" data-tip="Audio detection uses the camera's RTSP audio stream." title="Audio detection uses the camera's RTSP audio stream." tabindex="0" aria-label="Help: Audio detection uses the camera's RTSP audio stream."></span></span>
           <select id="soundEnabled" aria-label="Sound detection state">

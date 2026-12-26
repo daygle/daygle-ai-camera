@@ -45,15 +45,6 @@ def _get_cookie_domain(config: dict | None = None) -> str | None:
 
 def auth_page(title: str, body: str) -> HTMLResponse:
     """Build an HTMLResponse for a standalone auth page (login / setup)."""
-    # Detect theme: honour an explicit localStorage choice first, then fall
-    # back to the light theme (the site default) so the login page shows light
-    # on first visit unless the user has explicitly chosen dark.
-    theme_script = (
-        '<script>(function(){'
-        'var t=localStorage.getItem("daygle.theme");'
-        'if(t!=="dark")document.documentElement.classList.add("light");'
-        '})()</script>'
-    )
     # ``body`` is assembled from fixed templates; callers escape any user
     # supplied error text before interpolating it. This is not an exception
     # detail renderer.
@@ -63,7 +54,7 @@ def auth_page(title: str, body: str) -> HTMLResponse:
         f'<html lang="en"><head><meta charset="utf-8" />'
         f'<meta name="viewport" content="width=device-width, initial-scale=1" />\n'
         f'<title>{escape(title)} · Daygle AI Camera</title>'
-        f'{theme_script}'
+        f'<script src="/static/theme-init.js"></script>'
         f'<link rel="icon" href="/favicon.ico" type="image/svg+xml" />'
         f'<link rel="stylesheet" href="/static/styles.css" /></head>\n'
         f'<body><main class="auth-shell"><section class="card auth-card">'
