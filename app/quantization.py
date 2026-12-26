@@ -11,7 +11,7 @@ Cluster membership:
 
 - ``quantize_int8(model_path)`` -- quantize a FP32 ONNX to an INT8 QDQ
   model via ``onnxruntime.quantization.quantize_static`` (QDQ format with
-  camera-frame MinMax calibration plus synthetic fallback) and cache to disk.
+  MinMax calibration on camera frames and sample photos, or synthetic frames) and cache to disk.
   QDQ is the only format
   modern ONNX Runtime accelerates on CPU: the legacy ``quantize_dynamic``
   output (``ConvInteger``/``MatMulInteger`` nodes) no longer has CPU kernels
@@ -247,14 +247,17 @@ def _should_requantize(source: Path, cache: Path) -> bool:
 # INT8 is produced with ``quantize_static`` here. When cameras are configured,
 # a few frames are sampled from their active instances before quantization so
 # activation ranges resemble the deployment. Offline cameras contribute
-# deterministic synthetic frames instead; the same synthetic reader remains
-# the complete fallback when no real frame can be obtained. Calibration is a
+# nothing; two sample photos that ship with Ultralytics are added, and
+# deterministic synthetic frames are the fallback when there are no pictures. Calibration is a
 # one-time cost, cached to ``*.int8.onnx``.
 # Bump this whenever the quantized graph contract changes. Existing caches
 # produced before output-head exclusion can suppress real object scores and
 # must be regenerated rather than reused under the new runtime.
-_INT8_CACHE_FORMAT = 'int8-qdq-v3-output-fp32-camera-calibration'
+_INT8_CACHE_FORMAT = 'int8-qdq-v4-per-channel-decode-fp32'
 _CALIBRATION_SAMPLE_COUNT = 64
+# With this many real pictures the synthetic frames are left out: their noise
+# and hard-edged blobs widen the activation ranges and cost detections.
+_REAL_CALIBRATION_ENOUGH = 2
 _REAL_CALIBRATION_FRAMES_PER_CAMERA = 2
 _REAL_CALIBRATION_MAX_FRAMES = 16
 _REAL_CALIBRATION_TIMEOUT_SECONDS = 4.0
@@ -479,15 +482,18 @@ def _model_input_contract(model_path: Path) -> tuple[str, tuple[int, ...]]:
 
 
 def _model_output_nodes(model_path: Path) -> list[str]:
-    """Return named nodes that produce the final detection outputs.
+    """Return the named nodes to keep in FP32: the outputs and the arithmetic
+    that decodes them.
 
-    YOLO confidence/box heads commonly terminate at a ``Concat`` or similar
-    node, sometimes followed by transparent export wrappers such as
-    ``Transpose`` or ``Identity``. Static QDQ calibration can quantize that
-    final activation using only background calibration frames, clamping real
-    object scores to the tiny observed range before the detector's confidence
-    filter sees them. Keep the final producer and transparent wrapper chain in
-    FP32 while still quantizing the backbone and most of the detection head.
+    A YOLO grid head ends in a few cheap nodes (softmax box decoding, sigmoid
+    scores, scaling, concat) after its last convolutions. In INT8 they round
+    box corners in pixels and scores to one coarse shared scale, and clamp
+    scores to whatever the calibration frames showed. All of them stay FP32; the
+    convolutions, where the time goes, are still quantized. The walk therefore
+    goes back from the outputs and stops at the first convolutions, except the
+    fixed one that belongs to the softmax box decoding. A convolution that
+    produces an output directly (possibly through wrappers such as
+    ``Transpose``) is kept FP32 as well.
 
     If an output producer is unnamed, return an empty list. The caller then
     safely falls back to the source FP32 model instead of publishing an INT8
@@ -501,26 +507,62 @@ def _model_output_nodes(model_path: Path) -> list[str]:
         for output in node.output
         if output
     }
-    pending = [output.name for output in model.graph.output]
-    excluded: list[str] = []
     transparent = {'Cast', 'Identity', 'Reshape', 'Squeeze', 'Transpose', 'Unsqueeze'}
+    heavy = {'Conv', 'ConvTranspose', 'Gemm', 'MatMul'}
+
+    def decodes_softmax(node: Any) -> bool:
+        source = producers.get(node.input[0]) if node.input else None
+        while source is not None and source.op_type in transparent and source.input:
+            source = producers.get(source.input[0])
+        return source is not None and source.op_type == 'Softmax'
+
+    # Each entry: tensor, and whether only wrappers lie between it and an output.
+    pending = [(output.name, True) for output in model.graph.output]
+    excluded: list[str] = []
     seen_tensors: set[str] = set()
     while pending:
-        tensor_name = pending.pop()
+        tensor_name, is_output = pending.pop()
         if not tensor_name or tensor_name in seen_tensors:
             continue
         seen_tensors.add(tensor_name)
         node = producers.get(tensor_name)
         if node is None or not node.name:
-            return []
-        if node.name not in excluded:
+            if is_output:
+                return []
+            if node is None:
+                continue  # a constant or the model input
+        elif node.op_type in heavy and not is_output and not decodes_softmax(node):
+            continue
+        elif node.name not in excluded:
             excluded.append(node.name)
+        if node.op_type in heavy and not decodes_softmax(node):
+            continue
         if node.op_type in transparent:
-            # The first input is the data tensor; shape/axes inputs for
-            # Reshape/Squeeze/Unsqueeze are initializers and are not part of
-            # the detection-output producer chain.
-            pending.extend(node.input[:1])
+            # Only the first input is data; the others are shapes or axes.
+            pending.extend((name, is_output) for name in node.input[:1])
+        else:
+            pending.extend((name, False) for name in node.input)
     return excluded
+
+
+def _sample_calibration_frames() -> list[Any]:
+    """The street and people photos that ship with Ultralytics, when installed.
+
+    Real pictures give far better INT8 ranges than synthetic frames, and unlike
+    a quiet camera view they contain people and a vehicle.
+    """
+    from importlib.util import find_spec
+    try:
+        import cv2
+        spec = find_spec('ultralytics')
+        if spec is None or not spec.origin:
+            return []
+        folder = Path(spec.origin).parent / 'assets'
+        frames = [cv2.imread(str(folder / name)) for name in ('bus.jpg', 'zidane.jpg') if (folder / name).is_file()]
+        return [frame for frame in frames if frame is not None]
+    except Exception as exc:  # noqa: BLE001 - optional; calibration works without them
+        logger.debug('INT8 calibration sample photos unavailable: %s', exc)
+        return []
 
 
 class _SyntheticCalibrationReader:
@@ -750,14 +792,16 @@ def quantize_int8(model_path: Path) -> Path | None:
                 )
             if real_frames is None:
                 real_frames, configured_camera_count = _configured_camera_calibration_frames()
+            pictures = [*real_frames, *_sample_calibration_frames()]
             calibration_reader = _SyntheticCalibrationReader(
                 input_name,
                 input_shape,
-                real_frames=real_frames,
+                count=len(pictures) if len(pictures) >= _REAL_CALIBRATION_ENOUGH else _CALIBRATION_SAMPLE_COUNT,
+                real_frames=pictures,
             )
             log_ai_diagnostic(
                 'ai_int8_quantization',
-                f'INT8 QDQ quantization (MinMax calibration, {len(calibration_reader)} samples: {calibration_reader.real_frame_count} real camera, '
+                f'INT8 QDQ quantization (MinMax calibration, {len(calibration_reader)} samples: {len(real_frames)} real camera, {len(pictures) - len(real_frames)} sample photos, '
                 f'{calibration_reader.synthetic_frame_count} synthetic fallback; {configured_camera_count} configured cameras) for {source} ...',
                 details={'source': str(source)},
             )
@@ -787,10 +831,10 @@ def quantize_int8(model_path: Path) -> Path | None:
                 activation_type=QuantType.QUInt8,
                 weight_type=QuantType.QInt8,
                 calibrate_method=CalibrationMethod.MinMax,
-                # Keep the final YOLO head output in FP32. Background-only
-                # calibration can otherwise quantize a confidence activation
-                # to a very small range, making real objects fail the normal
-                # postprocess confidence threshold.
+                # One scale per filter instead of one per layer: a YOLO layer's
+                # filters differ too much in size to share one.
+                per_channel=True,
+                # See _model_output_nodes.
                 nodes_to_exclude=output_nodes,
             )
             if not temporary_path.is_file() or temporary_path.stat().st_size <= 0:
@@ -812,7 +856,7 @@ def quantize_int8(model_path: Path) -> Path | None:
             fd = None
             temporary_metadata = Path(metadata_name)
             temporary_metadata.write_text(
-                f'{source_signature}\n{_INT8_CACHE_FORMAT}\nreal_frames={calibration_reader.real_frame_count}\n',
+                f'{source_signature}\n{_INT8_CACHE_FORMAT}\nreal_frames={len(real_frames)}\n',
                 encoding='ascii',
             )
             temporary_path.replace(cache)

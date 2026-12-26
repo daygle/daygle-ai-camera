@@ -1129,6 +1129,24 @@ def test_nms_drops_a_small_part_poking_out_of_a_side():
     assert sorted(non_max_suppression(child, np.array([0.85, 0.8]), np.array([0, 0]), 0.45)) == [0, 1]
 
 
+@pytest.mark.parametrize(('small', 'small_score', 'kept'), [
+    ([150, 120, 190, 260], 0.70, True),    # a person further back, feet well above the near one's
+    ([150, 120, 190, 260], 0.55, False),   # the same box, but the model is unsure
+    ([130, 330, 170, 500], 0.90, False),   # legs: reaches down to the near person's feet
+    ([120, 110, 190, 400], 0.90, False),   # head and torso: too large to be someone further back
+])
+def test_nms_tells_a_person_further_back_from_a_part_of_the_near_one(small, small_score, kept):
+    from app.detector import non_max_suppression
+
+    boxes = np.array([[100, 100, 220, 500], small], dtype=np.float32)
+    classes = np.array([0, 0])
+    expected = [0, 1] if kept else [0]
+    assert sorted(non_max_suppression(boxes, np.array([0.95, small_score]), classes, 0.45)) == expected
+    # The same holds when the far person is the more certain of the two.
+    if kept:
+        assert sorted(non_max_suppression(boxes, np.array([small_score, 0.95]), classes, 0.45)) == [0, 1]
+
+
 def test_grid_postprocess_drops_non_finite_rows_that_pass_confidence():
     """The finite check now runs after thresholding; a confident row with a
     NaN coordinate must still be rejected and a clean row kept."""

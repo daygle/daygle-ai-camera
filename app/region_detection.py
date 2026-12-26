@@ -23,7 +23,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from app.box_geometry import box_tuple
-from app.detector import CONTAINMENT_THRESHOLD, is_column_part, is_small_part, is_stacked_split
+from app.detector import CONTAINMENT_THRESHOLD, is_column_part, is_farther_subject, is_small_part, is_stacked_split
 
 
 logger = logging.getLogger('daygle.ai.detection')
@@ -41,6 +41,11 @@ _MIN_REGION_CELLS = 20
 # input, has no context left to recognise it by (the same floor Second Look
 # uses for its re-check crops).
 _MIN_CROP_FRACTION = 0.15
+# A crop box this close to the crop's edge (share of the crop) was cut off by it.
+_CUT_EDGE = 0.01
+# A cut-off box is another view of a same-label box that covers this share of
+# the smaller of the two.
+_CUT_OVERLAP = 0.3
 
 
 def _motion_region_boxes(
@@ -104,7 +109,8 @@ def _dedup_by_iou(
     second box on the same object. A same-label box that is the other half of
     a top/bottom split of the same object (``is_stacked_split``), or a narrow
     part of it poking out of its top or bottom (``is_column_part``), is
-    dropped too.
+    dropped too. A confident small box standing further back is kept
+    (``is_farther_subject``).
 
     The region/tile default remains 0.5 deliberately: it only suppresses boxes
     with substantial overlap (roughly duplicate views of one object), while
@@ -112,7 +118,9 @@ def _dedup_by_iou(
     Lowering it would make duplicate crop/tile boxes more likely to leak into
     the event pipeline; changing it would require labeled evaluation.
     """
-    def _is_duplicate(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    def _is_duplicate(
+        a: tuple[float, float, float, float], b: tuple[float, float, float, float], confidence: float,
+    ) -> bool:
         ax1, ay1, aw, ah = a
         bx1, by1, bw, bh = b
         ax2, ay2 = ax1 + aw, ay1 + ah
@@ -127,10 +135,12 @@ def _dedup_by_iou(
         union = area_a + area_b - inter
         if union > 0 and inter / union >= iou_threshold:
             return True
+        if is_stacked_split(iw, ih, ax2 - ax1, ay2 - ay1, bx2 - bx1, by2 - by1):
+            return True
+        if is_farther_subject(confidence, ay1, ay2, area_a, by1, by2, area_b):
+            return False
         smaller = min(area_a, area_b)
         if smaller > 0 and inter / smaller >= containment_threshold:
-            return True
-        if is_stacked_split(iw, ih, ax2 - ax1, ay2 - ay1, bx2 - bx1, by2 - by1):
             return True
         if is_column_part(iw, inter, ax2 - ax1, area_a, bx2 - bx1, area_b):
             return True
@@ -144,7 +154,8 @@ def _dedup_by_iou(
         box = box_tuple(det.get("box"))
         if box is not None:
             same_label = boxes_by_label[label]
-            if any(_is_duplicate(box, prior) for prior in same_label):
+            confidence = float(det.get("confidence") or 0.0)
+            if any(_is_duplicate(box, prior, confidence) for prior in same_label):
                 continue
             same_label.append(box)
         kept.append(det)
@@ -153,8 +164,12 @@ def _dedup_by_iou(
 
 def _mapped_crop_boxes(
     detections: list[dict[str, Any]], region: tuple[float, float, float, float],
-) -> Iterator[tuple[dict[str, Any], dict[str, float]]]:
-    """Clip crop-local boxes and map them to the frame using the actual crop bounds."""
+) -> Iterator[tuple[dict[str, Any], dict[str, float], bool]]:
+    """Clip crop-local boxes and map them to the frame using the actual crop bounds.
+
+    The third value tells whether the crop cut the object off: its box touches a
+    crop edge that is not also the edge of the frame.
+    """
     rx, ry, rw, rh = region
     for detection in detections or []:
         if not isinstance(detection, dict):
@@ -171,10 +186,32 @@ def _mapped_crop_boxes(
         x2, y2 = min(1.0, x + width), min(1.0, y + height)
         if x2 <= x1 or y2 <= y1:
             continue
+        cut_off = (
+            (x1 <= _CUT_EDGE and rx > 0) or (y1 <= _CUT_EDGE and ry > 0)
+            or (x2 >= 1 - _CUT_EDGE and rx + rw < 1 - 1e-6) or (y2 >= 1 - _CUT_EDGE and ry + rh < 1 - 1e-6)
+        )
         yield detection, {
             'x': rx + x1 * rw, 'y': ry + y1 * rh,
             'width': (x2 - x1) * rw, 'height': (y2 - y1) * rh,
-        }
+        }, cut_off
+
+
+def _covered_by_another(detection: dict[str, Any], others: list[dict[str, Any]]) -> bool:
+    """Whether a same-label box overlaps ``_CUT_OVERLAP`` of either box."""
+    box = box_tuple(detection.get('box'))
+    label = str(detection.get('label') or '').strip().lower()
+    if box is None:
+        return False
+    x, y, w, h = box
+    for other in others:
+        other_box = box_tuple(other.get('box'))
+        if other_box is None or str(other.get('label') or '').strip().lower() != label:
+            continue
+        ox, oy, ow, oh = other_box
+        overlap = max(0.0, min(x + w, ox + ow) - max(x, ox)) * max(0.0, min(y + h, oy + oh) - max(y, oy))
+        if overlap > 0 and overlap >= _CUT_OVERLAP * min(w * h, ow * oh):
+            return True
+    return False
 
 
 def _with_min_size(x: float, y: float, w: float, h: float, minimum: float) -> tuple[float, float, float, float]:
@@ -224,6 +261,7 @@ def detect_with_region_boost(
 
     frame_h, frame_w = frame.shape[:2]
     merged = list(base_detections)
+    cut_off_detections: list[dict[str, Any]] = []
     for rx, ry, rw, rh in regions:
         rx, ry, rw, rh = _with_min_size(rx, ry, rw, rh, _MIN_CROP_FRACTION)
         x1 = int(rx * frame_w)
@@ -254,14 +292,20 @@ def detect_with_region_boost(
                 exc_info=True,
             )
             continue  # a bad crop must never break the whole detection cycle
-        for det, box in _mapped_crop_boxes(crop_detections, (rx, ry, rw, rh)):
-            merged.append({
+        for det, box, cut_off in _mapped_crop_boxes(crop_detections, (rx, ry, rw, rh)):
+            (cut_off_detections if cut_off else merged).append({
                 **det,
                 "box": {key: round(value, 4) for key, value in box.items()},
                 "region_boost": True,
                 "detector_pass": "region_boost",
             })
-    return _dedup_by_iou(merged, iou_dedup) if len(merged) > len(base_detections) else base_detections
+    result = _dedup_by_iou(merged, iou_dedup) if len(merged) > len(base_detections) else list(base_detections)
+    # Crops do not overlap like tiles do, so half an object can be all there is
+    # to see of it. Keep it unless another box already shows that object.
+    for det in sorted(cut_off_detections, key=lambda item: float(item.get("confidence") or 0.0), reverse=True):
+        if not _covered_by_another(det, result):
+            result.append(det)
+    return result if len(merged) > len(base_detections) or cut_off_detections else base_detections
 
 
 def region_boost_enabled(live_settings: dict[str, Any]) -> bool:
@@ -346,7 +390,8 @@ def detect_with_tiling(
     Unlike the motion-region boost, this covers the WHOLE frame every cycle, so
     it recovers small subjects that are stationary (or wherever motion never
     fired). Large tile detections are dropped (see ``_MAX_TILE_DET_AREA_FRAC``)
-    to avoid fragmenting an object the full-frame pass already caught. Safe to
+    to avoid fragmenting an object the full-frame pass already caught, and so
+    are objects cut off by a tile's edge. Safe to
     call unconditionally; a per-tile failure is skipped."""
     if frame is None or not hasattr(detector, "detect_frame"):
         return base_detections
@@ -383,7 +428,7 @@ def detect_with_tiling(
                 exc_info=True,
             )
             continue
-        for det, box in _mapped_crop_boxes(tile_detections, (tx, ty, tw, th)):
+        for det, box, cut_off in _mapped_crop_boxes(tile_detections, (tx, ty, tw, th)):
             tile_area_frac = box['width'] * box['height']
             if tile_area_frac > max_det_area_frac:
                 logger.debug(
@@ -398,6 +443,10 @@ def detect_with_tiling(
                     max_det_area_frac,
                 )
                 continue  # large object -> leave it to the full-frame pass
+            if cut_off:
+                # Tiles overlap, so a small object cut by one tile's edge is
+                # whole in its neighbour. The cut-off half is a poor box of it.
+                continue
             merged.append({
                 **det,
                 "box": {key: round(value, 4) for key, value in box.items()},

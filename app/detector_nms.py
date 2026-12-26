@@ -112,6 +112,39 @@ def is_small_part(intersection: Any, area_a: Any, area_b: Any) -> Any:
     )
 
 
+# A subject further back: standing behind the nearer one, so its whole box can
+# lie inside the nearer box. The containment and part rules above took it for a
+# part of the nearer subject: on 1300 labelled COCO photos they dropped 95
+# separate subjects (mostly people) to remove 16 false boxes. Perspective tells
+# the two apart: someone further back is drawn much smaller and their feet end
+# above the nearer subject's, while a "legs" box reaches down to the feet. The
+# score bar keeps out unsure part boxes such as the hands and leaf blower (53%).
+# With these limits 39-46 of those subjects are kept, for 2-3 false boxes.
+FARTHER_MIN_CONFIDENCE = 0.6
+FARTHER_AREA_RATIO = 0.25   # smaller area / larger area
+FARTHER_FEET_RATIO = 0.85   # small box's bottom, as a share of the large box's height
+
+
+def is_farther_subject(
+    weaker_score: Any, top_a: Any, bottom_a: Any, area_a: Any, top_b: Any, bottom_b: Any, area_b: Any,
+) -> Any:
+    """True where the smaller of two overlapping same-class boxes looks like a
+    separate subject further back (see ``FARTHER_*``), not a part of the larger.
+
+    ``weaker_score`` is the lower of the two scores. Works on scalars or numpy
+    arrays (elementwise).
+    """
+    a_smaller = area_a <= area_b
+    small_bottom = np.where(a_smaller, bottom_a, bottom_b)
+    large_top = np.where(a_smaller, top_b, top_a)
+    large_bottom = np.where(a_smaller, bottom_b, bottom_a)
+    return (
+        (weaker_score >= FARTHER_MIN_CONFIDENCE)
+        & (np.minimum(area_a, area_b) <= FARTHER_AREA_RATIO * np.maximum(area_a, area_b))
+        & (small_bottom - large_top <= FARTHER_FEET_RATIO * (large_bottom - large_top))
+    )
+
+
 def non_max_suppression(
     boxes: np.ndarray,
     scores: np.ndarray,
@@ -130,7 +163,8 @@ def non_max_suppression(
     half of a top/bottom split of the same object (see ``is_stacked_split``),
     or is a narrow part of it poking out of its top or bottom (see
     ``is_column_part``), or a small part of it poking out of a side (see
-    ``is_small_part``). Pass a ``containment_threshold`` above 1 to disable
+    ``is_small_part``). A confident small box standing further back is kept
+    (see ``is_farther_subject``). Pass a ``containment_threshold`` above 1 to disable
     the containment rule, ``suppress_stacked=False`` to disable the stacked
     rule and ``suppress_column_parts=False`` to disable both part rules.
     """
@@ -169,18 +203,23 @@ def non_max_suppression(
             ious = intersection / np.maximum(union, 1e-9)
             smaller_area = np.minimum(current_area, rest_areas)
             containment = intersection / np.maximum(smaller_area, 1e-9)
-            survivors = (ious <= iou_threshold) & (containment < containment_threshold)
+            part = containment >= containment_threshold
+            if suppress_column_parts:
+                part |= is_column_part(
+                    inter_w, intersection,
+                    widths[current], current_area, widths[rest], rest_areas,
+                )
+                part |= is_small_part(intersection, current_area, rest_areas)
+            part &= ~is_farther_subject(
+                scores[rest], boxes[current, 1], boxes[current, 3], current_area,
+                boxes[rest, 1], boxes[rest, 3], rest_areas,
+            )
+            survivors = (ious <= iou_threshold) & ~part
             if suppress_stacked:
                 survivors &= ~is_stacked_split(
                     inter_w, inter_h,
                     widths[current], heights[current], widths[rest], heights[rest],
                 )
-            if suppress_column_parts:
-                survivors &= ~is_column_part(
-                    inter_w, intersection,
-                    widths[current], current_area, widths[rest], rest_areas,
-                )
-                survivors &= ~is_small_part(intersection, current_area, rest_areas)
             ordered = rest[survivors]
             class_areas = rest_areas[survivors]
     return keep

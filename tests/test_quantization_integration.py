@@ -133,3 +133,84 @@ def test_legacy_quantize_dynamic_output_fails_on_modern_cpu_ort(tmp_path: Path):
         assert any(marker in error_text for marker in ('ConvInteger', 'NOT_IMPLEMENTED', 'no implementation'))
     else:
         pytest.skip('installed ONNX Runtime still ships the legacy ConvInteger kernel')
+
+
+def _yolo_like_model(path: Path) -> Path:
+    """A tiny grid head: box branch with softmax decoding, class branch with sigmoid."""
+    rng = np.random.default_rng(5)
+
+    def weights(name, shape):
+        return helper.make_tensor(name, TensorProto.FLOAT, shape, rng.normal(0, 0.1, int(np.prod(shape))).astype(np.float32).tolist())
+
+    def ints(name, values):
+        return helper.make_tensor(name, TensorProto.INT64, [len(values)], values)
+
+    node = helper.make_node
+    graph = helper.make_graph(
+        [
+            node('Conv', ['input', 'w0'], ['f'], name='backbone', strides=[4, 4]),
+            node('Relu', ['f'], ['fr'], name='act'),
+            node('Conv', ['fr', 'w1'], ['b'], name='box_conv'),
+            node('Conv', ['fr', 'w2'], ['c'], name='class_conv'),
+            node('Reshape', ['b', 'dfl_shape'], ['b1'], name='dfl_reshape'),
+            node('Transpose', ['b1'], ['b2'], name='dfl_transpose', perm=[0, 2, 1, 3]),
+            node('Softmax', ['b2'], ['b3'], name='dfl_softmax', axis=1),
+            node('Conv', ['b3', 'dfl_w'], ['b4'], name='dfl_conv'),
+            node('Reshape', ['b4', 'box_shape'], ['b5'], name='box_reshape'),
+            node('Mul', ['b5', 'stride'], ['boxes'], name='scale'),
+            node('Reshape', ['c', 'class_shape'], ['c1'], name='class_reshape'),
+            node('Sigmoid', ['c1'], ['scores'], name='sigmoid'),
+            node('Concat', ['boxes', 'scores'], ['out'], name='concat', axis=1),
+        ],
+        'tiny_yolo',
+        [helper.make_tensor_value_info('input', TensorProto.FLOAT, [1, 3, 64, 64])],
+        [helper.make_tensor_value_info('out', TensorProto.FLOAT, [1, 6, 256])],
+        [
+            weights('w0', [8, 3, 4, 4]), weights('w1', [16, 8, 1, 1]), weights('w2', [2, 8, 1, 1]),
+            helper.make_tensor('dfl_w', TensorProto.FLOAT, [1, 4, 1, 1], [0.0, 1.0, 2.0, 3.0]),
+            helper.make_tensor('stride', TensorProto.FLOAT, [1], [4.0]),
+            ints('dfl_shape', [1, 4, 4, 256]), ints('box_shape', [1, 4, 256]), ints('class_shape', [1, 2, 256]),
+        ],
+    )
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid('', 13)], ir_version=9), str(path))
+    return path
+
+
+def test_int8_keeps_the_box_and_score_arithmetic_in_full_precision(tmp_path: Path):
+    source = _yolo_like_model(tmp_path / 'yolo.onnx')
+    assert set(quantization._model_output_nodes(source)) == {
+        'concat', 'scale', 'sigmoid', 'box_reshape', 'class_reshape',
+        'dfl_conv', 'dfl_softmax', 'dfl_transpose', 'dfl_reshape',
+    }
+    quantized = quantize_int8(source)
+    assert quantized is not None
+    graph = onnx.load(str(quantized)).graph
+    # Still quantized where the time goes, with one weight scale per filter.
+    scales = {init.name: init for init in graph.initializer}
+    filters = {'w0': 8, 'w1': 16, 'w2': 2}
+    for name, count in filters.items():
+        assert list(scales[f'{name}_scale'].dims) == [count]
+    # The sigmoid's score range is not clamped to what calibration showed.
+    by_output = {output: node for node in graph.node for output in node.output}
+    sigmoid = next(node for node in graph.node if node.name == 'sigmoid')
+    concat = next(node for node in graph.node if node.name == 'concat')
+    assert by_output[concat.input[1]].name == sigmoid.name
+
+
+@pytest.mark.parametrize(('cameras', 'photos', 'samples'), [(0, 0, 64), (1, 0, 64), (0, 2, 2), (3, 2, 5)])
+def test_int8_calibrates_on_real_pictures_when_there_are_any(tmp_path, monkeypatch, cameras, photos, samples):
+    picture = np.full((40, 60, 3), 90, dtype=np.uint8)
+    monkeypatch.setattr(quantization, '_configured_camera_calibration_frames', lambda: ([picture] * cameras, cameras))
+    monkeypatch.setattr(quantization, '_sample_calibration_frames', lambda: [picture] * photos)
+    readers = []
+    real_reader = quantization._SyntheticCalibrationReader
+    monkeypatch.setattr(
+        quantization, '_SyntheticCalibrationReader',
+        lambda *args, **kwargs: readers.append(real_reader(*args, **kwargs)) or readers[-1],
+    )
+    source = _tiny_conv_model(tmp_path / 'tiny.onnx')
+    assert quantize_int8(source) is not None
+    assert len(readers[0]) == samples
+    # Only camera frames count as such: a model calibrated without any is
+    # rebuilt once a camera is online.
+    assert quantization._cached_real_frame_count(quantization._int8_cache_metadata_path(source)) == cameras
