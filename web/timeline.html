@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <script>(function(){try{var t=localStorage.getItem("daygle.theme");if(t!=="dark")document.documentElement.classList.add("light");}catch(_error){document.documentElement.classList.add("light");}})()</script>
+  <script src="/static/theme-init.js"></script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Timeline - Daygle AI Camera</title>
@@ -85,7 +85,7 @@
           </button>
         </div>
       </div>
-      <form id="timelineFilterForm" class="form-grid timeline-filter-grid" onsubmit="return false;">
+      <form id="timelineFilterForm" class="form-grid timeline-filter-grid">
         <label>
           <span>Camera <span class="info-tip" role="img" data-tip="All timeline data is scoped to the selected camera. Default: first camera" title="All timeline data is scoped to the selected camera. Default: first camera" tabindex="0" aria-label="Help: All timeline data is scoped to the selected camera. Default: first camera"></span></span>
           <select id="timelineCameraSelect" aria-label="Select camera"></select></label>

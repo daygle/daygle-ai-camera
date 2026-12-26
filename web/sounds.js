@@ -24,6 +24,8 @@ const soundClassEditor = document.getElementById('soundClassEditor');
 const soundEditorTitle = document.getElementById('soundEditorTitle');
 const soundColorsBody = document.getElementById('soundColorsBody');
 const saveSoundColorsBtn = document.getElementById('saveSoundColorsBtn');
+// Enter in the interval field must not submit the form and reload the page.
+document.getElementById('soundSettingsForm').addEventListener('submit', (event) => event.preventDefault());
 
 // Detection-scope defaults for a newly assigned class. Alert delivery fields
 // (email/push/record/schedule) start off and are configured on the Alerts page.

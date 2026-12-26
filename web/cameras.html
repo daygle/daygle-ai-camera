@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <script>(function(){try{var t=localStorage.getItem("daygle.theme");if(t!=="dark")document.documentElement.classList.add("light");}catch(_error){document.documentElement.classList.add("light");}})()</script>
+  <script src="/static/theme-init.js"></script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cameras - Daygle AI Camera</title>
@@ -38,7 +38,7 @@
         </div>
       </div>
 
-      <form id="camerasFilterForm" class="form-grid cameras-filter-grid" onsubmit="return false;">
+      <form id="camerasFilterForm" class="form-grid cameras-filter-grid">
         <label>
           <span>Search <span class="info-tip" role="img" data-tip="Type to filter by camera name or ID. Default: show all" title="Type to filter by camera name or ID. Default: show all" tabindex="0" aria-label="Help: Type to filter by camera name or ID. Default: show all"></span></span>
           <input id="cameraFilter" placeholder="Filter by name or ID" aria-label="Filter cameras" /></label>

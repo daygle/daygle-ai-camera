@@ -136,7 +136,7 @@ function snapshotRow(event) {
   return `
     <article class="snapshot-row ${typeClass}" data-snapshot-row="${escapeHtml(String(event.id))}">
       <a class="snapshot-row-thumb" href="${snapshotUrl}" target="_blank" rel="noopener" aria-label="Open snapshot for event ${escapeHtml(String(event.id))}">
-        <img class="lazy-media" src="${snapshotThumbUrl}" alt="Snapshot for event ${escapeHtml(String(event.id))} on ${escapeHtml(camera)}" loading="lazy" onerror="this.remove()" />
+        <img class="lazy-media" src="${snapshotThumbUrl}" alt="Snapshot for event ${escapeHtml(String(event.id))} on ${escapeHtml(camera)}" loading="lazy" />
       </a>
       <div class="snapshot-row-body">
         <div class="snapshot-row-head">
@@ -402,6 +402,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       else loadSnapshots();
     },
   });
+  // A thumbnail that cannot load is removed, leaving the plain tile. Image
+  // errors do not bubble, so listen in the capture phase.
+  els.gallery.addEventListener('error', (event) => {
+    if (event.target.matches?.('img.lazy-media')) event.target.remove();
+  }, true);
   bindFalsePositiveButtons(els.gallery, (_kind, id, _value, response) => {
     const event = allSnapshots.find((item) => String(item.id) === String(id));
     if (!event) return;

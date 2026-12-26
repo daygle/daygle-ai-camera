@@ -6,8 +6,8 @@ markup (``<strong>``, ``&rarr;``, ``<p>``). Every caller wraps all dynamic
 values through ``escapeHtml()`` before interpolation, so the innerHTML
 path is safe-by-construction.
 
-Structural tests pin the source line; behavioural tests assert that
-HTML passed through a safe-path call renders as markup (not escaped text).
+These tests pin the source; tests/test_hostile_page_values.test.js renders
+the real pages with hostile values.
 """
 from __future__ import annotations
 
@@ -60,54 +60,6 @@ class SettingsJSShowUpdateStatusTests(unittest.TestCase):
         """The helper still shows, styles, and classifies the status element."""
         self.assertIn('statusEl.style.display =', self.body)
         self.assertIn('statusEl.className =', self.body)
-
-
-# ─── Behavioural tests (innerHTML rendering) ───────────────────
-
-
-class InnerHtmlRenderTests(unittest.TestCase):
-    """Simulates ``showUpdateStatus`` to confirm HTML markup renders."""
-
-    def _render(self, message):
-        """Replicate the production assignment: innerHTML = String(message ?? '')"""
-        return str(message if message is not None else '')
-
-    def test_strong_markup_renders(self) -> None:
-        """HTML markup like <strong> should be present in the string (it
-        will be parsed as HTML by the browser)."""
-        html = self._render('<strong>Update available:</strong> v1.0.35 → v1.0.36')
-        self.assertIn('<strong>Update available:</strong>', html)
-
-    def test_pre_escaped_content_is_safe(self) -> None:
-        """When callers pre-escape with escapeHtml(), no XSS surface exists.
-        (This mirrors the production pattern where every dynamic value is
-        wrapped in escapeHtml() before string concatenation.)"""
-        malicious = '&lt;script&gt;alert(1)&lt;/script&gt;'
-        html = self._render(f'<strong>{malicious}</strong>')
-        # The pre-escaped form is already inert when innerHTML parses it
-        self.assertIn(malicious, html)
-
-    def test_image_onerror_in_pre_escaped_form(self) -> None:
-        """Pre-escaped payload remains inert even through innerHTML."""
-        escaped = '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'
-        html = self._render(escaped)
-        self.assertIn(escaped, html)
-
-    def test_null_message_yields_empty_string(self) -> None:
-        self.assertEqual(self._render(None), '')
-
-    def test_empty_message_yields_empty_string(self) -> None:
-        self.assertEqual(self._render(''), '')
-
-    def test_normal_status_string_passes_through(self) -> None:
-        for message in [
-            'Checking for updates...',
-            'You are running the latest version (v1.2.3).',
-        ]:
-            self.assertEqual(self._render(message), message)
-
-    def test_integer_coerced_to_string(self) -> None:
-        self.assertEqual(self._render(200), '200')
 
 
 # ─── Repository-wide regression guard ────────────────────────
