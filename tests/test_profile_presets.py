@@ -61,15 +61,15 @@ def test_adaptive_cadence_is_off_only_for_short_event_presets():
 
 @pytest.mark.parametrize(('preset_id', 'second_look', 'low_light', 'ai_near_miss'), [
     ('cat-small-animal-day', True, 'off', True),
-    ('cat-small-animal-night', True, 'auto', True),
+    ('cat-small-animal-night', True, 'off', True),
     ('balanced-day', False, 'off', False),
-    ('balanced-night', False, 'auto', False),
+    ('balanced-night', False, 'off', False),
     ('maximum-recall-day', True, 'off', True),
-    ('maximum-recall-night', True, 'auto', True),
+    ('maximum-recall-night', True, 'off', True),
     ('low-cpu-day', False, 'off', False),
     ('low-cpu-night', False, 'off', False),
     ('night-ir-day', False, 'off', False),
-    ('night-ir-night', True, 'auto', False),
+    ('night-ir-night', True, 'off', False),
     ('fast-motion-day', False, 'off', False),
     ('fast-motion-night', False, 'off', False),
 ])
@@ -275,6 +275,40 @@ def test_migration_keeps_what_each_camera_runs():
             assert after['detection_profiles'][mode] == before['detection_profiles'][mode], (before['name'], mode)
     # A second migration changes nothing.
     assert migrate_camera_profile_links(relinked, customs)[2] is False
+
+
+@pytest.mark.parametrize('preset_id', [
+    'cat-small-animal-night', 'balanced-night', 'maximum-recall-night', 'night-ir-night',
+])
+@pytest.mark.parametrize('linked', [True, False])
+def test_upgrade_turns_low_light_off_for_cameras_on_a_builtin_night_profile(preset_id, linked):
+    """These profiles used to set Low-Light Enhancement to Auto. A camera using
+    one stays on it and gets the new value, not a private copy with the old."""
+    now = profile_settings(None, preset_id, 'night')
+    saved = {**now, 'object_detection_low_light': 'auto'}
+    ids = {'night_preset_id': preset_id} if linked else {}
+    migrated, customs, _ = migrate_camera_profile_links([_camera('Drive', night=saved, **ids)], None)
+    [camera], changed = link_camera_profiles(migrated, customs)
+    assert changed and customs == []
+    assert camera['detection_profiles']['night_preset_id'] == preset_id
+    assert camera['detection_profiles']['night'] == now
+    assert now['object_detection_low_light'] == 'off'
+    # The next start changes nothing.
+    assert migrate_camera_profile_links([camera], customs)[2] is False
+
+
+def test_upgrade_leaves_low_light_on_where_the_user_chose_it():
+    own = create_preset({'name': 'Shed', 'mode': 'night', 'settings': {'object_detection_low_light': 'auto'}}, list_presets(None))
+    edited = {**profile_settings(None, 'night-ir-night', 'night'), 'object_detection_low_light': 'auto', 'ingest_frame_fps': 9}
+    always = {**profile_settings(None, 'balanced-night', 'night'), 'object_detection_low_light': 'on'}
+    cameras = [
+        _camera('Shed', night=dict(own['settings']), night_preset_id=own['id']),
+        _camera('Gate', night=edited, night_preset_id='night-ir-night'),
+        _camera('Yard', night=always, night_preset_id='balanced-night'),
+    ]
+    migrated, customs, _ = migrate_camera_profile_links(cameras, [own])
+    relinked, _ = link_camera_profiles(migrated, customs)
+    assert [camera['detection_profiles']['night'] for camera in relinked] == [own['settings'], edited, always]
 
 
 def test_two_cameras_with_the_same_custom_values_share_one_profile():

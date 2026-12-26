@@ -88,7 +88,7 @@ _BUILTIN_PRESET_GROUPS: tuple[dict[str, Any], ...] = (
             'motion_shadow_suppression': 'off',
             'adaptive_detection_enabled': False,
             'object_detection_second_look': True,
-            'object_detection_low_light': 'auto',
+            'object_detection_low_light': 'off',
             'object_detection_ai_near_miss': True,
             'detection_confirm_skip_confidence': 0.8,
         },
@@ -130,7 +130,7 @@ _BUILTIN_PRESET_GROUPS: tuple[dict[str, Any], ...] = (
             'motion_denoise': True,
             'motion_shadow_suppression': 'off',
             'object_detection_second_look': False,
-            'object_detection_low_light': 'auto',
+            'object_detection_low_light': 'off',
             'object_detection_ai_near_miss': False,
         },
     },
@@ -173,7 +173,7 @@ _BUILTIN_PRESET_GROUPS: tuple[dict[str, Any], ...] = (
             'motion_shadow_suppression': 'off',
             'adaptive_detection_enabled': False,
             'object_detection_second_look': True,
-            'object_detection_low_light': 'auto',
+            'object_detection_low_light': 'off',
             'object_detection_ai_near_miss': True,
         },
     },
@@ -257,7 +257,7 @@ _BUILTIN_PRESET_GROUPS: tuple[dict[str, Any], ...] = (
             'motion_denoise': True,
             'motion_shadow_suppression': 'off',
             'object_detection_second_look': True,
-            'object_detection_low_light': 'auto',
+            'object_detection_low_light': 'off',
             'object_detection_ai_near_miss': False,
         },
     },
@@ -324,6 +324,16 @@ BUILTIN_PRESETS: tuple[dict[str, Any], ...] = tuple(
     for group in _BUILTIN_PRESET_GROUPS
     for mode in ('day', 'night')
 )
+
+
+# Values a built-in had in an earlier release. A camera on that built-in still
+# stores them at the first start after the upgrade; without this the start-up
+# migration would take them for the user's own edits and give the camera a
+# private copy of the old profile instead of the new values.
+_SUPERSEDED_BUILTIN_VALUES: dict[str, dict[str, Any]] = {
+    preset_id: {'object_detection_low_light': 'auto'}
+    for preset_id in ('cat-small-animal-night', 'balanced-night', 'maximum-recall-night', 'night-ir-night')
+}
 
 
 def _copy_preset(preset: dict[str, Any]) -> dict[str, Any]:
@@ -485,6 +495,15 @@ def profile_settings(raw_presets: Any, preset_id: Any, mode: str) -> dict[str, A
     return _profile_values(preset.get('settings'))
 
 
+def _profile_holds(raw_presets: Any, preset_id: Any, mode: str, values: dict[str, Any]) -> bool:
+    """Whether ``values`` are the profile's settings, now or in an earlier release."""
+    settings = profile_settings(raw_presets, preset_id, mode)
+    if settings is None:
+        return False
+    superseded = _SUPERSEDED_BUILTIN_VALUES.get(str(preset_id).strip().lower())
+    return values == settings or (superseded is not None and values == {**settings, **superseded})
+
+
 def link_camera_profiles(cameras: list[dict[str, Any]], raw_presets: Any) -> tuple[list[dict[str, Any]], bool]:
     """Copy each camera's linked Day/Night profile into its mode dicts.
 
@@ -543,6 +562,9 @@ def migrate_camera_profile_links(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
     """Link every camera mode to a profile without changing what it runs.
 
+    The one exception is a built-in whose shipped values changed since: its
+    cameras stay on it and get the new values.
+
     - Its stored preset id is kept when that profile still holds the same
       values (it was applied and not edited since).
     - A mode with no values links to Global Default.
@@ -563,14 +585,14 @@ def migrate_camera_profile_links(
         for mode in ('day', 'night'):
             values = _profile_values(profiles.get(mode))
             stored_id = profiles.get(f'{mode}_preset_id')
-            if stored_id and profile_settings(customs, stored_id, mode) == values:
+            if stored_id and _profile_holds(customs, stored_id, mode, values):
                 continue
             if not values:
                 profile_id = global_default_profile_id(mode)
             else:
                 match = next(
                     (preset for preset in list_presets(customs)
-                     if preset['mode'] == mode and _profile_values(preset['settings']) == values),
+                     if _profile_holds(customs, preset['id'], mode, values)),
                     None,
                 )
                 if match is None:
