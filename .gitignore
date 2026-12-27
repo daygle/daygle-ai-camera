@@ -30,3 +30,23 @@ data/*
 temp_*/
 node_modules/
 coverage/
+
+# Secrets and private keys
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Build and test output
+venv/
+*.tsbuildinfo
+
+# Editor, system and log files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+*.log
