@@ -50,8 +50,8 @@ GitHub's **private vulnerability reporting** instead:
 1. Open <https://github.com/daygle/daygle-ai-camera/security/advisories/new>.
 2. Describe the vulnerability, including a proof of concept where possible.
 
-Reports are acknowledged within **2 business days**, triaged for severity, and
-you will be kept informed as a fix is prepared. We aim to release fixes as soon
+This is a small project, so there is no guaranteed response time. Reports are
+triaged for severity, and you will be kept informed as a fix is prepared. We aim to release fixes as soon
 as a patch is ready and to coordinate public disclosure with you.
 
 ### What to include
