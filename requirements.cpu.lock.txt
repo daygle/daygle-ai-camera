@@ -1385,9 +1385,9 @@ tzdata==2026.6 \
     --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec \
     --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d
     # via -r requirements.txt
-ultralytics==8.4.246 \
-    --hash=sha256:9cbc487cea4c11a3bb500d9f3fd51b4cc92c11a007b2c9f334a087682db76fec \
-    --hash=sha256:e44c5c6e535ee8042cd97c59ed55df65e1c234f9af1867e4f96f05c0b151d53b
+ultralytics==8.4.254 \
+    --hash=sha256:2de9917503b29038bb76d4e6fc4071baa2f7798bd421f33416fdb28d8aebb71b \
+    --hash=sha256:999e93e2a34fc456a66980ee6572502541b4e472a7c5c1a79016ca2a2af6a974
     # via -r requirements.txt
 ultralytics-platform==0.2.7 \
     --hash=sha256:ba9de018467c1f57ef7b06921b06191cd2351d7b84487469504a8f4137401078 \

@@ -131,8 +131,15 @@ onnxscript>=0.7.2,<1.0
 # torch 2.15.0 / numpy 2.2.6 / onnx 1.24.0: byte-identical graphs (metadata
 # stripped), equal initializer hashes and bit-identical ORT 1.20.1 CPU output.
 # As before, the fp16 (quantize=16) export needs a CUDA host and was not checked.
+# Bumped to 8.4.254 on 2026-12-27 after reading the 8.4.246 -> 8.4.254 wheel
+# diff of the export path (new AXERA/NXP targets, Core AI, TensorRT, TF
+# SavedModel and OCR changes - none on our ONNX path; base Requires-Dist
+# unchanged). Same A/B export (yolo11n nms=None and yolo26n nms=False) under
+# 8.4.246 vs 8.4.254 on torch 2.15.0+cpu / numpy 2.2.6 / onnx 1.24.0:
+# byte-identical graphs (metadata stripped), equal initializer hashes and
+# bit-identical ORT 1.20.1 CPU output. fp16 (quantize=16) again not checked.
 # Re-run that check, and regenerate the lock, whenever this exact pin moves.
-ultralytics==8.4.246
+ultralytics==8.4.254
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
 # putText/getTextSize, VideoWriter[_fourcc], VideoCapture + CAP_PROP_BUFFERSIZE,
