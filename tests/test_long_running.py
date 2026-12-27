@@ -28,7 +28,8 @@ class _Camera:
 
     def read_jpeg(self):
         self.reads += 1
-        self.release.wait(3)
+        # Longer than any test runs: a slow machine must not see a late frame.
+        self.release.wait(60)
         return JPEG, {'timestamp': time.time()}
 
 
