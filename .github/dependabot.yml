@@ -1,8 +1,8 @@
 # Dependabot configuration for daygle-ai-camera.
 #
-# Keeps `requirements.txt`, `requirements-gpu-pascal.txt`, package.json and
-# `.github/workflows/*.yml` up to date with a weekly scan. The hash lock is
-# excluded (see the pip entry below).
+# Keeps `requirements.txt`, `requirements-gpu-pascal.txt`, package.json, the
+# Dockerfile base image and `.github/workflows/*.yml` up to date with a weekly
+# scan. The hash lock is excluded (see the pip entry below).
 #
 # No `labels:` are set, on purpose: Dependabot's defaults (`dependencies` plus
 # an ecosystem label such as `python`) are created automatically when missing,
@@ -130,4 +130,23 @@ updates:
           - "*"
     commit-message:
       prefix: "deps(ci)"
+      include: "scope"
+
+  # --- Docker base image ---------------------------------------------------
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      # Thursday keeps this clear of the pip, github-actions and npm waves.
+      day: "thursday"
+    open-pull-requests-limit: 3
+    rebase-strategy: "auto"
+    ignore:
+      # requirements.cpu.lock.txt is compiled for Python 3.11, so only 3.11.x
+      # patch releases are proposed. Moving to a newer Python line is a manual
+      # change made together with a lock regeneration (see Dockerfile).
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    commit-message:
+      prefix: "deps(docker)"
       include: "scope"
