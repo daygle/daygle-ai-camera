@@ -310,9 +310,9 @@ cuda-pathfinder==1.9.1 \
 cuda-toolkit==13.2.2 \
     --hash=sha256:d12edc1aad1356236a2ee10c0d794b1aff5d3e79bfeca54867c3bb8e5afd87b0
     # via torch
-fastapi==0.168.3 \
-    --hash=sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb \
-    --hash=sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02
+fastapi==0.168.5 \
+    --hash=sha256:2abdef5085a70245d5e87ba742ef791abf14417879a9cd4471192712b967df64 \
+    --hash=sha256:7d3b4f4377ac398b9e5ccb4bce7aa51f59151b871c6589cb09d5f6ec13e49706
     # via -r requirements.txt
 filelock==4.3.3 \
     --hash=sha256:91d2427a74e2a5e78a1c94fc348dc8803b5f3f64dc5d6e6bab10bad29278650f \
