@@ -132,7 +132,7 @@ onnxscript>=0.7.2,<1.0
 # stripped), equal initializer hashes and bit-identical ORT 1.20.1 CPU output.
 # As before, the fp16 (quantize=16) export needs a CUDA host and was not checked.
 # Re-run that check, and regenerate the lock, whenever this exact pin moves.
-ultralytics==8.4.246
+ultralytics==8.4.254
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
 # putText/getTextSize, VideoWriter[_fourcc], VideoCapture + CAP_PROP_BUFFERSIZE,
