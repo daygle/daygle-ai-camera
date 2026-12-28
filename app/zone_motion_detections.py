@@ -170,11 +170,13 @@ def localize_playback_motion(
     detections: list[dict[str, Any]],
     detail_mask: Any,
     diff_mask: Any = None,
+    vehicle_mask: Any = None,
 ) -> list[dict[str, Any]]:
     """Box what moved in each motion zone, for playback, snapshots and events.
 
     ``detail_mask`` is ``diff_mask`` without the pixels where only the light
-    changed (see ``motion_localization_mask``). Only ``box`` changes; whether a
+    changed (see ``motion_localization_mask``), and ``vehicle_mask`` the vehicle
+    in it while headlights light the scene (see ``headlight_subject_mask``). Only ``box`` changes; whether a
     zone fired was decided before.
     """
     zones = {
@@ -186,7 +188,9 @@ def localize_playback_motion(
     for detection in detections:
         zone = zones.get(detection.get('zone_id'))
         box = None
-        if zone is not None and detail_mask is not None:
+        if zone is not None and vehicle_mask is not None:
+            box = zone_motion_subject_box(vehicle_mask, zone)
+        if zone is not None and box is None and detail_mask is not None:
             changed = 0
             if diff_mask is not None and (found := zone_motion_region(diff_mask, zone)) is not None:
                 changed = int(found[0].sum())

@@ -83,6 +83,7 @@ def clear_frame_motion_state(camera_id: str) -> None:
     with frame_motion_lock(camera_id):
         _state._frame_motion_prev.pop(camera_id, None)
         _state._frame_motion_last_frame.pop(camera_id, None)
+        _state._frame_motion_earlier_frame.pop(camera_id, None)
         _state._frame_motion_last_gray.pop(camera_id, None)
         _state._frame_motion_mog2.pop(camera_id, None)
         _state._frame_motion_mog2_meta.pop(camera_id, None)
@@ -242,19 +243,15 @@ def mark_light_only_changes(camera_id: str, detections: list[dict[str, Any]], di
 _LIGHT_WINDOW = 1 / 70           # how far around a pixel to compare, as a share of the picture width
 
 
-def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
-    """The raw motion mask without the pixels where only the light changed.
+def light_only_pixels(now: Any, before: Any) -> Any:
+    """Where two grey pictures show the same pattern, however bright it is.
 
     Headlights and torches brighten what is already there, so the background's
     own pattern still shows around such a pixel. A subject covers that pattern.
-    Where there is no pattern to compare, the pixel stays.
+    Where there is no pattern to compare, the pixel is not marked.
     """
     import numpy as np
 
-    pictures = current_and_background(camera_id, diff_mask)
-    if pictures is None:
-        return None
-    now, before = pictures
     size = max(5, round(now.shape[1] * _LIGHT_WINDOW)) | 1
 
     def around(picture: Any) -> Any:
@@ -267,8 +264,15 @@ def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
     before_var = np.maximum(around(before * before) - before_mean * before_mean, 0.0)
     shared = around(now * before) - now_mean * before_mean
     patterned = np.minimum(now_var, before_var) >= _LIGHT_MIN_CONTRAST ** 2
-    only_light = patterned & (shared >= _LIGHT_SAME_PATTERN * np.sqrt(now_var * before_var))
-    return _denoise_mask(diff_mask & ~only_light)
+    return patterned & (shared >= _LIGHT_SAME_PATTERN * np.sqrt(now_var * before_var))
+
+
+def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
+    """The raw motion mask without the pixels where only the light changed."""
+    pictures = current_and_background(camera_id, diff_mask)
+    if pictures is None:
+        return None
+    return _denoise_mask(diff_mask & ~light_only_pixels(*pictures))
 
 
 def _resolve_shadow_suppression(value: Any, thumbnail: Any) -> bool:
@@ -386,6 +390,14 @@ def _unlike_exposure_change(current: Any, previous: Any, background: Any) -> Any
     return np.abs(current - expected) > share * expected + floor
 
 
+def _keep_earlier_frame(camera_id: str, previous_frame: Any) -> None:
+    """Keep the check before the last one. Call with the camera's motion lock held."""
+    if previous_frame is None:
+        _state._frame_motion_earlier_frame.pop(camera_id, None)
+    else:
+        _state._frame_motion_earlier_frame[camera_id] = previous_frame
+
+
 def _detect_frame_motion_mog2(
     camera_id: str,
     image: Any,
@@ -459,6 +471,7 @@ def _detect_frame_motion_mog2(
         meta = _state._frame_motion_mog2_meta.get(camera_id)
         previous_frame = _state._frame_motion_last_frame.get(camera_id)
         _state._frame_motion_last_frame[camera_id] = resized
+        _keep_earlier_frame(camera_id, previous_frame)
         _state._frame_motion_shadow_mask.pop(camera_id, None)
         if subtractor is None or meta != signature:
             # First frame for this camera, or a tuning/size change: (re)build the
@@ -746,6 +759,7 @@ def _detect_frame_motion_diff(camera_id: str, image: Any, *, pixel_threshold: fl
                 diff_mask &= moved
             changed_fraction = float(np.mean(diff_mask))
             _state._frame_motion_last_frame[camera_id] = current
+            _keep_earlier_frame(camera_id, previous_frame)
             _state._frame_motion_last_gray[camera_id] = full_gray
             if changed_fraction >= 0.95 and _is_global_luminance_shift(previous_frame, current):
                 _state._frame_motion_prev[camera_id] = current

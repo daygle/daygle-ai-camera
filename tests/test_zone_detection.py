@@ -271,7 +271,7 @@ def test_a_rectangle_reads_the_same_with_and_without_corner_points(zd, bounds):
 
 @pytest.mark.parametrize('points', [
     'junk', [{}, {}, {}], [{'x': 'a', 'y': 0}] * 3, [{'x': float('nan'), 'y': 0}] * 3, [None, None, None],
-    [{'x': 0.5, 'y': 0.5}] * 3,
+    [{'x': 0.5, 'y': 0.5}] * 3, [{'x': 0.1, 'y': 0.1}, {'x': 0.5, 'y': 0.5}, {'x': 0.9, 'y': 0.9}],
 ])
 def test_an_unusable_outline_falls_back_to_the_rectangle(zd, points):
     np = pytest.importorskip('numpy')

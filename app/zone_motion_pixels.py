@@ -73,7 +73,7 @@ def _zone_pixel_bounds(diff_mask: Any, zone: dict[str, Any]) -> tuple[int, int, 
 @lru_cache(maxsize=128)
 def _drawn_shape(shape: tuple[int, int], points: tuple[tuple[float, float], ...]) -> Any:
     """Boolean mask of a zone drawn as ``points``, or ``None`` when they are a
-    plain rectangle (its pixel slice already is the zone) or hold no pixels."""
+    plain rectangle (its pixel slice already is the zone) or enclose nothing."""
     import cv2
 
     outline = np.array(points, dtype=np.float64)
@@ -81,8 +81,11 @@ def _drawn_shape(shape: tuple[int, int], points: tuple[tuple[float, float], ...]
         return None
     xs, ys = outline[:, 0], outline[:, 1]
     area = abs(np.dot(xs, np.roll(ys, -1)) - np.dot(ys, np.roll(xs, -1))) / 2
-    if area >= np.ptp(xs) * np.ptp(ys) * 0.999:
+    around = np.ptp(xs) * np.ptp(ys)
+    if area >= around * 0.999:
         return None
+    if np.linalg.matrix_rank(outline - outline[0], tol=1e-6) < 2:
+        return None  # every corner on one line: there is no shape
     height, width = shape
     # A pixel belongs to the shape when its centre does.
     corners = np.rint(outline * (width, height) - 0.5).astype(np.int32)
