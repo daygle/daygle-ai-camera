@@ -937,9 +937,12 @@ def start_rtsp_recording_capture(
     deadline_holder: dict[str, float] = {}
 
     def wait_for_deadline() -> float:
-        """Sleep until the (possibly extended) capture deadline passes."""
+        """Sleep until the (possibly extended) capture deadline has passed and
+        its footage is on disk."""
         final_deadline_ts = min(max_deadline_ts, initial_deadline_ts)
         if camera_id:
+            # The deadline whose footage the buffer was last waited for.
+            buffered_deadline_ts: float | None = None
             while True:
                 with _state.active_rtsp_recordings_lock:
                     # Read this capture's own record, not whatever holds the
@@ -956,7 +959,7 @@ def start_rtsp_recording_capture(
                         capture_session.get('capture_deadline_ts') or final_deadline_ts
                     )
                     remaining = final_deadline_ts - time.time()
-                    if remaining <= 0:
+                    if remaining <= 0 and buffered_deadline_ts == final_deadline_ts:
                         # Freeze in the same lock hold as the last deadline
                         # read: from here the render's window is decided, so no
                         # later extension may claim this clip (it would be
@@ -965,7 +968,21 @@ def start_rtsp_recording_capture(
                         # session and the event gets its own clip.
                         capture_session['deadline_frozen'] = True
                         break
-                time.sleep(min(0.5, max(0.05, remaining)))
+                if remaining > 0:
+                    time.sleep(min(0.5, max(0.05, remaining)))
+                    continue
+                # The last seconds are still being written. Wait for them here,
+                # not in a clip-pool worker, and before freezing: an extension
+                # that arrives meanwhile still grows this clip. The render
+                # rounds the post-event time to a whole second, hence the
+                # extra half.
+                wait_for_footage = getattr(_state.recording_service, 'wait_for_buffered_footage', None)
+                if wait_for_footage is not None:
+                    try:
+                        wait_for_footage(camera_id, final_deadline_ts + 0.5)
+                    except Exception as exc:  # noqa: BLE001 - render whatever the buffer holds
+                        logger.debug('Waiting for buffered footage failed for %s: %s', camera_id, exc)
+                buffered_deadline_ts = final_deadline_ts
         return final_deadline_ts
 
     def capture() -> None:
@@ -976,7 +993,12 @@ def start_rtsp_recording_capture(
         try:
             final_deadline_ts = deadline_holder.get('ts', min(max_deadline_ts, initial_deadline_ts))
             final_deadline_ts = min(final_deadline_ts, max_deadline_ts)
-            actual_end_ts = min(max(time.time(), final_deadline_ts), max_deadline_ts)
+            # The clip ends at its deadline, however long the wait for its last
+            # seconds or for a free clip worker took. Without a known deadline
+            # (the wait failed) it ends now.
+            actual_end_ts = final_deadline_ts if 'ts' in deadline_holder else min(
+                max(time.time(), final_deadline_ts), max_deadline_ts,
+            )
             final_duration_seconds = max(1.0, actual_end_ts - start_capture_ts)
             dynamic_post_seconds = max(0, int(round(actual_end_ts - triggered_at.timestamp())))
             # Every RTSP camera event renders from the rolling prebuffer, which

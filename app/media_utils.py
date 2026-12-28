@@ -531,10 +531,19 @@ _MP4_SCAN_BYTES = 256 * 1024
 def mp4_sample_entry_codec(file_path: Path) -> str | None:
     """``'hevc'`` / ``'h264'`` from an MP4's video sample entry, else None.
 
-    Reads the codec's four-character code (``hvc1``/``hev1``/``avc1``) from the
-    file's ``moov`` box at the start (fragmented or faststart files) or the end
-    (plain segment output) without starting an ffprobe process: it runs for
-    every recorded segment and chunk. Unknown -> None, i.e. no special tag.
+    Unknown -> None, i.e. no special tag (see ``mp4_video_layout``).
+    """
+    layout = mp4_video_layout(file_path)
+    return layout[0] if layout else None
+
+
+def mp4_video_layout(file_path: Path) -> tuple[str, int, int] | None:
+    """``(codec, width, height)`` from an MP4's video sample entry, else None.
+
+    Reads the codec's four-character code (``hvc1``/``hev1``/``avc1``) and the
+    picture size stored next to it from the file's ``moov`` box at the start
+    (fragmented or faststart files) or the end (plain segment output) without
+    starting an ffprobe process: it runs for every recorded segment and chunk.
     """
     try:
         size = file_path.stat().st_size
@@ -550,10 +559,16 @@ def mp4_sample_entry_codec(file_path: Path) -> str | None:
         stsd = chunk.find(b'stsd')
         if stsd < 0:
             continue
-        entry = chunk[stsd:stsd + 64]
         for code, codec in _MP4_CODEC_ENTRIES:
-            if code in entry:
-                return codec
+            at = chunk.find(code, stsd, stsd + 64)
+            if at < 0:
+                continue
+            # A visual sample entry holds 24 bytes of other fields between the
+            # code and its 16-bit width and height.
+            width, height = (
+                int.from_bytes(chunk[offset:offset + 2], 'big') for offset in (at + 28, at + 30)
+            )
+            return codec, width, height
     return None
 
 

@@ -57,6 +57,8 @@ Each camera has one ffmpeg ingest process holding a single RTSP connection. It f
 | 1-second 16 kHz audio segments | Sound detection |
 | Continuous-recording chunks (stream copy), only while continuous recording is on | Continuous recordings |
 
+An event clip is assembled once its post-event time is over **and** the segment holding its last seconds is finished, so it appears a few seconds later than it ends (up to 20 seconds on a camera that rarely sends keyframes). A clip that spans a change of camera stream, such as SUB to MAIN, keeps only the footage from the stream the event was seen on, because one file cannot hold both.
+
 Continuous recording used to open a second connection per camera; it now rides the same ingest. Switching it on or off, or changing the chunk length, reconnects the ingest once. A camera without a running ingest still falls back to a dedicated recorder.
 
 ### Video decoding on the GPU
