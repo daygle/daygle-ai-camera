@@ -2178,7 +2178,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         stream's own size, without decoding the picture. None until the current
         ingest has written a frame: one left by the previous ingest may be from
         another stream."""
-        if not self.ingest_has_produced_frame(camera_id):
+        if self._camera_key(camera_id) not in self._ingest_started_at or not self.ingest_has_produced_frame(camera_id):
             return None
         from PIL import Image
 

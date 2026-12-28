@@ -216,12 +216,16 @@ def test_status_reports_the_size_of_the_stream_not_the_configured_default(tmp_pa
     latest = main.recording_service.frames_dir / key / 'latest.jpg'
     latest.parent.mkdir(parents=True, exist_ok=True)
     Image.new('RGB', (3840, 2160)).save(latest)
+    # No ingest is running (stopped to change stream, or the app just started):
+    # the frame is left over from an earlier one.
+    assert shown() == default
+    monkeypatch.setitem(main.recording_service._ingest_started_at, key, time.time() - 5)
     assert shown() == ({'width': 3840, 'height': 2160}, 'detected')
 
     # Reconnected (e.g. to another stream): the old ingest's frame is no evidence.
     monkeypatch.setitem(main.recording_service._ingest_started_at, key, time.time() + 5)
     assert shown() == default
-    monkeypatch.setitem(main.recording_service._ingest_started_at, key, 0.0)
+    monkeypatch.setitem(main.recording_service._ingest_started_at, key, time.time() - 5)
     latest.write_bytes(b'not a jpeg')
     assert shown() == default
 
