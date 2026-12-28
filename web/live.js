@@ -81,6 +81,9 @@ let selectedCameraHasMotionZones = false;
 // may intentionally leave FPS on Auto, so never render the old 15 FPS fallback
 // when the backend has a better source-rate value.
 const cameraRuntimeFps = {};
+// The stream's measured size per camera, or null while it is not known. The
+// saved width and height are defaults, so they are never shown as the stream's.
+const cameraRuntimeResolution = {};
 
 let configuredLabels = null;
 // Labels the server says the selected camera watches, from the latest status
@@ -380,6 +383,17 @@ function cameraDisplayFps(camera) {
   return Number.isFinite(configuredFps) && configuredFps > 0 ? configuredFps : null;
 }
 
+function noteCameraResolution(cameraId, streamStatus) {
+  const { width, height } = streamStatus?.resolution || {};
+  const detected = streamStatus?.resolution_source === 'detected' && width > 0 && height > 0;
+  cameraRuntimeResolution[cameraId] = detected ? { width, height } : null;
+}
+
+function formatCameraResolution(camera, separator = '×') {
+  const size = cameraRuntimeResolution[camera?.id];
+  return size ? `${size.width}${separator}${size.height}` : 'Detecting resolution…';
+}
+
 function formatCameraFps(camera) {
   const fps = cameraDisplayFps(camera);
   if (fps == null) {
@@ -399,7 +413,7 @@ function renderCameraGrid() {
     .map((image) => image.dataset.cameraId);
   if (existingIds.length === cameras.length
       && existingIds.every((id, index) => id === String(cameras[index].id))) {
-    // Polls only change runtime FPS metadata: update tile text in place so
+    // Polls only change runtime resolution and FPS metadata: update tile text in place so
     // in-flight frames and the stalled-load guard keep their DOM nodes.
     liveEls.cameraGrid.querySelectorAll('.live-camera-tile').forEach((tile, index) => {
       const camera = cameras[index];
@@ -407,7 +421,7 @@ function renderCameraGrid() {
       if (nameEl) nameEl.textContent = camera.name || camera.id;
       const metaEl = tile.querySelector('.live-camera-tile-meta');
       if (metaEl) {
-        const res = `${camera.width || 1280}×${camera.height || 720}`;
+        const res = formatCameraResolution(camera);
         metaEl.textContent = `${res} · ${formatCameraFps(camera)}`;
       }
     });
@@ -415,7 +429,7 @@ function renderCameraGrid() {
     return;
   }
   liveEls.cameraGrid.innerHTML = cameras.map((camera) => {
-    const res = `${camera.width || 1280}×${camera.height || 720}`;
+    const res = formatCameraResolution(camera);
     const fps = formatCameraFps(camera);
     return `
       <article class="live-camera-tile">
@@ -458,7 +472,7 @@ function updateFrameHeader(camera) {
     liveEls.frameTitle.textContent = camera.name || camera.id || 'Camera';
   }
   const backend = camera.backend === 'rtsp' ? 'RTSP' : 'ONVIF';
-  const res = `${camera.width || 1280} × ${camera.height || 720}`;
+  const res = formatCameraResolution(camera, ' × ');
   const fps = formatCameraFps(camera);
   if (liveEls.streamDetailBackend) liveEls.streamDetailBackend.textContent = backend;
   if (liveEls.streamDetailResolution) liveEls.streamDetailResolution.textContent = res;
@@ -914,6 +928,7 @@ async function refreshDetectionStatus() {
       try {
         const streamStatus = await api(`/api/status?camera_id=${encodeURIComponent(camera.id)}`);
         if (streamStatus?.fps) cameraRuntimeFps[camera.id] = streamStatus.fps;
+        if (streamStatus) noteCameraResolution(camera.id, streamStatus);
       } catch {
         // A single offline camera should not prevent the other tiles updating.
       }
@@ -949,6 +964,7 @@ async function refreshDetectionStatus() {
       : null;
     if (streamStatus?.fps) {
       cameraRuntimeFps[requestedCamera.id] = streamStatus.fps;
+      noteCameraResolution(requestedCamera.id, streamStatus);
       updateFrameHeader(requestedCamera);
     }
     ingestServerTrackDetections(payload);

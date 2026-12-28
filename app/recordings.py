@@ -2171,6 +2171,24 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         except OSError:
             return False
 
+    def latest_frame_size(self, camera_id: str) -> tuple[int, int] | None:
+        """``(width, height)`` of the stream the running ingest is decoding.
+
+        Read from the header of the latest frame, which ffmpeg writes at the
+        stream's own size, without decoding the picture. None until the current
+        ingest has written a frame: one left by the previous ingest may be from
+        another stream."""
+        if self._camera_key(camera_id) not in self._ingest_started_at or not self.ingest_has_produced_frame(camera_id):
+            return None
+        from PIL import Image
+
+        try:
+            with Image.open(self.frames_dir / self._camera_key(camera_id) / 'latest.jpg') as frame:
+                width, height = frame.size
+        except (OSError, ValueError):
+            return None
+        return (width, height) if width > 0 and height > 0 else None
+
     def latest_frame_jpeg(self, camera_id: str, *, max_age_seconds: float = 30.0) -> tuple[bytes, float] | None:
         """Most recent decoded frame the ingest wrote for this camera, as
         (jpeg_bytes, captured_ts). ``captured_ts`` is the frame's place on the

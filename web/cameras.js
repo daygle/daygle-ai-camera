@@ -769,13 +769,11 @@ function formatCameraEndpoint(camera) {
   return host + port + (path ? path.charAt(0) === '/' ? path : '/' + path : '');
 }
 
-function formatCameraResolution(camera, runtimeResolution) {
-  var configured = camera.width && camera.height ? camera.width + ' × ' + camera.height : '';
-  if (runtimeResolution && runtimeResolution.width > 0 && runtimeResolution.height > 0) {
-    var live = runtimeResolution.width + ' × ' + runtimeResolution.height;
-    return live + (configured && live !== configured ? ' live' : '');
-  }
-  return configured ? configured + ' configured' : 'Automatic';
+// Only a size measured from the stream: the camera's saved width and height are
+// defaults (1280 × 720) that say nothing about the stream it sends.
+function formatCameraResolution(runtimeResolution) {
+  if (!runtimeResolution) return 'Not detected yet';
+  return runtimeResolution.width + ' × ' + runtimeResolution.height;
 }
 
 function renderCameraRow(camera, index) {
@@ -790,7 +788,7 @@ function renderCameraRow(camera, index) {
   var healthHtml = '<span class="camera-status-pill camera-status-' + healthState + '"><span class="health-dot ' + healthDotState + '"></span>' + healthLabel + '</span>';
   var endpoint = escapeHtml(formatCameraEndpoint(camera));
   var runtimeResolution = cameraResolutions[camera.id];
-  var resolution = escapeHtml(formatCameraResolution(camera, runtimeResolution));
+  var resolution = escapeHtml(formatCameraResolution(runtimeResolution));
   var fps = cameraFps[camera.id];
   var fpsText = camera.fps ? Math.round(Number(camera.fps)) + ' FPS configured' : 'FPS auto-detect';
   if (fps && fps.source === 'detected' && Number(fps.detected) > 0) fpsText = Math.round(Number(fps.detected)) + ' FPS Detected';
@@ -1087,7 +1085,7 @@ async function fetchCameraResolutions() {
     if (!camera.id) return;
     try {
       var status = await api('/api/status?camera_id=' + encodeURIComponent(camera.id));
-      if (status && status.resolution && status.resolution.width > 0 && status.resolution.height > 0) {
+      if (status && status.resolution_source === 'detected' && status.resolution && status.resolution.width > 0 && status.resolution.height > 0) {
         cameraResolutions[camera.id] = status.resolution;
       } else {
         cameraResolutions[camera.id] = null;
