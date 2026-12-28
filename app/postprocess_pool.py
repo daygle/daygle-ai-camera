@@ -238,7 +238,9 @@ CLIP_POOL_WORKERS = 2
 CLIP_POOL_MAX_PENDING = 32
 ENRICHMENT_POOL_WORKERS = 2
 ENRICHMENT_POOL_MAX_PENDING = 64
-NOTIFICATION_POOL_WORKERS = 2
+# Senders mostly wait on the network. Enough of them that a few emails stuck on
+# a mail server that does not answer do not hold up the next push.
+NOTIFICATION_POOL_WORKERS = 4
 NOTIFICATION_POOL_MAX_PENDING = 128
 # AI alert verification calls a local vision model that serialises on the GPU
 # anyway, so one worker; a short backlog so a slow model sheds load (callers

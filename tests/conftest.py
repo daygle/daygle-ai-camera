@@ -28,6 +28,16 @@ def _fast_bcrypt(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _alert_channels_up():
+    """A mail or ntfy server that did not answer in one test is not remembered
+    in the next, where alerts would go to the queue instead of being sent."""
+    from app import alert_outbox
+
+    alert_outbox._channel_down_until.clear()
+    yield
+
+
 # Every event recorded without a camera stream gets a placeholder clip that
 # ffmpeg encodes from a synthetic lavfi source (RecordingService.
 # _write_ffmpeg_placeholder_clip). The command, and so the clip, is the same

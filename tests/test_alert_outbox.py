@@ -3,8 +3,8 @@
 The transports retry a transient failure for a second or two
 (app.alert_retry); a longer relay/ntfy outage is queued in
 ``alert_delivery_outbox`` and a background worker re-sends it with a
-minutes-scale backoff. Only deliveries where nothing was accepted are queued,
-so a retry can never duplicate an alert.
+minutes-scale backoff. Only recipients the server has not taken an alert for are
+queued, so a retry does not send it to anyone twice.
 """
 
 from __future__ import annotations
@@ -153,29 +153,50 @@ def test_retry_delivers_then_deletes_the_row(db, monkeypatch):
     assert _due(db, time.time() + 10 ** 9) == []
 
 
-def test_retry_reschedules_with_backoff_then_gives_up(db, monkeypatch):
+def _drain(outbox, db, now):
+    """Run the retry pass whenever a row is due; returns the seconds it took."""
+    started = now
+    while rows := _due(db, now + 10 ** 7):
+        now = max(now, rows[0]['next_attempt_at'])
+        assert outbox.retry_due(now=now) == 1
+    return now - started
+
+
+def test_an_outage_is_retried_for_a_day(db, monkeypatch):
+    from app.push_notifications import PushNotificationUnavailable
+
     outbox = _outbox()
 
     def unreachable(_row):
-        raise OSError('Network is unreachable')
+        raise PushNotificationUnavailable('Network is unreachable')
 
     monkeypatch.setattr(outbox, '_deliver_row', unreachable)
-    outbox.enqueue('email', 11, _alert(), recipients=['ops@example.com'])
+    outbox.enqueue('push', 11, _alert())
     now = time.time()
+    outbox.retry_due(now=now)
+    row = _due(db, now + 10 ** 7)[0]
+    assert row['attempts'] == 1 and 'Network is unreachable' in row['last_error']
+    assert _due(db, now + 1) == []  # backs off before the next try
 
-    for attempt in range(1, outbox.OUTBOX_MAX_ATTEMPTS):
-        assert outbox.retry_due(now=now) == 1
-        rows = _due(db, now + 10 ** 7)
-        assert rows and rows[0]['attempts'] == attempt
-        assert 'Network is unreachable' in (rows[0]['last_error'] or '')
-        # The backoff must keep the row out of the next immediate pass.
-        assert _due(db, now + 1) == []
-        now += 10 ** 6
+    lasted = _drain(outbox, db, now)
+    assert outbox.OUTBOX_RETENTION_SECONDS <= lasted <= outbox.OUTBOX_RETENTION_SECONDS + 600
 
-    # The last allowed attempt drops the row: a permanently broken setup must
-    # not accumulate failures for the retention window.
-    assert outbox.retry_due(now=now) == 1
-    assert _due(db, now + 10 ** 9) == []
+
+def test_a_failure_waiting_cannot_fix_gets_a_few_tries(db, monkeypatch):
+    """A rejected password must not be tried for a day: that locks accounts."""
+    from app.email_alerts import EmailAlertError
+
+    outbox = _outbox()
+    tries = []
+
+    def rejected(row):
+        tries.append(row['id'])
+        raise EmailAlertError('535 authentication failed')
+
+    monkeypatch.setattr(outbox, '_deliver_row', rejected)
+    outbox.enqueue('email', 11, _alert(), recipients=['ops@example.com'])
+    _drain(outbox, db, time.time())
+    assert len(tries) == outbox.OUTBOX_MAX_ATTEMPTS
 
 
 def test_retry_drops_a_row_when_the_channel_was_disabled(db, monkeypatch):
@@ -381,6 +402,8 @@ def test_worker_starts_idempotently_and_stops(db):
 
 
 def test_email_dispatch_queues_an_unavailable_delivery(monkeypatch):
+    from app.email_alerts import EmailAlertUnavailable
+
     dispatch = importlib.import_module('app.alert_dispatch')
     queued: list[tuple] = []
 
@@ -389,7 +412,7 @@ def test_email_dispatch_queues_an_unavailable_delivery(monkeypatch):
             self.settings = settings
 
         def send_alert(self, *_args, **_kwargs):
-            raise dispatch.EmailAlertUnavailable('relay unreachable')
+            raise EmailAlertUnavailable('relay unreachable')
 
     monkeypatch.setattr(dispatch, 'EmailAlertService', FakeEmailAlertService)
     monkeypatch.setattr(
@@ -437,6 +460,8 @@ def test_email_dispatch_does_not_queue_a_permanent_failure(monkeypatch):
 
 
 def test_push_dispatch_queues_only_an_unavailable_delivery(monkeypatch):
+    from app.push_notifications import PushNotificationUnavailable
+
     dispatch = importlib.import_module('app.alert_dispatch')
     queued: list[tuple] = []
 
@@ -460,7 +485,7 @@ def test_push_dispatch_queues_only_an_unavailable_delivery(monkeypatch):
 
     monkeypatch.setattr(
         dispatch, 'PushNotificationService',
-        _service_raising(dispatch.PushNotificationUnavailable),
+        _service_raising(PushNotificationUnavailable),
     )
     dispatch.deliver_push_notifications([_alert()], 7, rules=rules, event=event)
     assert len(queued) == 1

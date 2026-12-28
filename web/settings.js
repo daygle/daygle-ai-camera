@@ -496,7 +496,9 @@ function renderAlertOutbox(payload) {
     const error = entry.last_error ? ` - last error: ${entry.last_error}` : '';
     return '<div class="alert-outbox-row">'
       + `<div><strong>${escapeHtml(entry.rule_name || 'Alert')}</strong>`
-      + ` &middot; ${escapeHtml(String(entry.channel || ''))} &middot; event #${Number(entry.event_id)}</div>`
+      + ` &middot; ${escapeHtml(String(entry.channel || ''))}`
+      // Camera offline notices have no event.
+      + `${Number(entry.event_id) ? ` &middot; event #${Number(entry.event_id)}` : ''}</div>`
       + `<div class="settings-section-subtitle">To: ${escapeHtml(target)} &middot; attempts ${Number(entry.attempts)}`
       + ` &middot; next try ${escapeHtml(formatOutboxTime(entry.next_attempt_at))}${escapeHtml(error)}</div>`
       + `<button type="button" class="btn-info" data-outbox-retry="${Number(entry.id)}">Retry</button>`

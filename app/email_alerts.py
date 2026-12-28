@@ -14,24 +14,60 @@ from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid
 from html import escape
 from typing import Any
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from app import alert_retry
 from app.alert_formatting import build_alert_content
 
 
 class EmailAlertError(Exception):
-    pass
+    """An email that was not sent.
+
+    The attributes tell ``app.alert_outbox`` what a later retry should repeat:
+    ``temporary`` when waiting may fix it, ``server_down`` when the server
+    could not be used at all, and ``unsent`` (set when recipients were tried
+    one by one) the recipients still worth trying. The rest of that batch was
+    delivered or permanently refused, so it must not be sent again.
+    """
+
+    temporary = False
+    server_down = False
+    unsent: list[str] | None = None
 
 
 class EmailAlertUnavailable(EmailAlertError):
-    """The SMTP server could not be reached; no recipient got the alert.
+    """The SMTP server could not be used right now; no recipient got the alert."""
 
-    Separate from ``EmailAlertError`` so the dispatcher can queue the rule's
-    email for a later retry (app.alert_outbox). Every other failure -- a
-    rejected login, a bad address, a certificate problem -- would only fail
-    again, so those stay plain ``EmailAlertError``.
+    temporary = True
+    server_down = True
+
+
+class EmailAlertDeferred(EmailAlertError):
+    """The server put off this one message, or the connection dropped during it."""
+
+    temporary = True
+
+
+def _is_temporary(exc: Exception) -> bool:
+    """True for a failure the server or the network may get over.
+
+    SMTP says so itself: 4xx replies ("greylisted", "too many messages") mean
+    try again later, 5xx mean never.
     """
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _reply in exc.recipients.values()]
+        return bool(codes) and all(400 <= code < 500 for code in codes)
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    # ``SMTPException`` is itself an ``OSError``; a plain one is the network.
+    return isinstance(exc, smtplib.SMTPServerDisconnected) or (
+        isinstance(exc, OSError) and not isinstance(exc, smtplib.SMTPException)
+    )
+
+
+def _send_error(exc: Exception) -> EmailAlertError:
+    kind = EmailAlertDeferred if _is_temporary(exc) else EmailAlertError
+    return kind(f'SMTP error: {exc}')
 
 
 logger = logging.getLogger('daygle.notifications')
@@ -200,104 +236,82 @@ class EmailAlertService:
             '</body></html>'
         )
 
-        # Send one envelope per recipient so each subscriber only sees their
-        # own address in the To: header. Loop inline (rather than reuse a
-        # shared Message) so every multipart structure gets its own boundary
-        # and the wires never carry a multi-address To.
-        #
-        # The whole broadcast reuses ONE SMTP session via
-        # ``_create_smtp_session`` so a 10-recipient fan-out performs one
-        # TLS handshake + one LOGIN instead of ten. The per-recipient loop
-        # routes through ``self._deliver(message, smtp=smtp)`` so existing
-        # tests that monkeypatch ``EmailAlertService._deliver`` to capture
-        # outbound messages still see each envelope (the lambda ignores the
-        # extra ``smtp=...`` kwarg). A single failing recipient does NOT
-        # abort the remaining batch -- smtplib can drop the underlying
-        # socket mid-loop, so we log each per-recipient failure.
         snapshot_image: MIMEImage | None = None
         if snapshot_bytes:
             snapshot_image = MIMEImage(snapshot_bytes, 'jpeg')
             snapshot_image.add_header('Content-ID', f'<{cid}>')
             snapshot_image.add_header('Content-Disposition', 'inline', filename=f'alert_{event_id}.jpg')
-        session_send_errors: list[str] = []
-        try:
-            with self._create_smtp_session() as smtp:
-                # ``active_smtp`` is the canonical reference for the
-                # per-recipient loop. If ``_send_via`` reconnects mid-batch
-                # on ``SMTPServerDisconnected`` it returns the FRESH
-                # handle; we swap it in here so subsequent recipients ride
-                # that fresh session instead of triggering one reconnect
-                # each. The outer ``with`` block's __exit__ only knows
-                # about the ORIGINAL handle (the one captured at session-
-                # open via ``_create_smtp_session``'s ``finally``). We
-                # therefore close ``active_smtp`` explicitly in the
-                # ``finally`` so the active socket -- the ORIGINAL handle
-                # when no reconnect happened, or the FRESH handle after
-                # a mid-batch reconnect -- is closed deterministically
-                # instead of leaking until GC eventually reclaims the
-                # suspended ``_create_smtp_session`` generator and
-                # surfaces ``GeneratorExit`` into its ``finally`` block.
-                # ``or active_smtp`` keeps the active reference when the
-                # test fake returns ``None`` (back-compat: previous
-                # callers assigned into ``smtp`` and relied on
-                # monkeypatched ``_deliver`` returning ``None``).
-                active_smtp: smtplib.SMTP = smtp
-                try:
-                    for recipient in recipients:
-                        if snapshot_bytes and snapshot_image is not None:
-                            related: Message = MIMEMultipart('related')
-                            related.attach(MIMEText(html_content, 'html', 'utf-8'))
-                            related.attach(snapshot_image)
-                            message: Message = MIMEMultipart('alternative')
-                            message.attach(MIMEText(plain_text, 'plain', 'utf-8'))
-                            message.attach(related)
-                        else:
-                            message = MIMEMultipart('alternative')
-                            message.attach(MIMEText(plain_text, 'plain', 'utf-8'))
-                            message.attach(MIMEText(html_content, 'html', 'utf-8'))
 
-                        # RFC 2047-encode non-ASCII Subjects (camera names like
-                        # "Héllo" / "Ворота"). Pure ASCII Subjects stay as raw
-                        # text so strict mail clients display them verbatim and
-                        # tests can assert exact strings without decoding.
-                        message['Subject'] = _encode_subject(subject)
-                        message['From'] = str(self.settings.get('from_address'))
-                        message['To'] = recipient
-                        _stamp_originator_headers(message, str(self.settings.get('from_address') or ''))
-                        try:
-                            # ``_deliver`` returns the smtp it ended up using;
-                            # swap ``active_smtp`` to the returned handle so
-                            # after a mid-batch ``SMTPServerDisconnected`` the
-                            # ``_send_via`` reconnect handle is the active one
-                            # for subsequent recipients. ``or active_smtp``
-                            # preserves the active reference when the test
-                            # fake returns ``None`` (back-compat).
-                            active_smtp = self._deliver(message, smtp=active_smtp) or active_smtp
-                        except EmailAlertError as exc:
-                            session_send_errors.append(f'{recipient}: {exc}')
-                finally:
-                    # Deterministic close of the LAST-recipient's SMTP
-                    # session. Wrapped in its own try/except so close
-                    # errors (already-closed socket, garbage fakes
-                    # returned by test mocks) never block the outer
-                    # ``with`` __exit__ from running. Same disconnect
-                    # graceful-teardown pattern as ``_send_via``'s
-                    # reconnect path. Idempotent w.r.t. the outer
-                    # ``with``-block's __exit__ (which also calls
-                    # ``smtp.quit()`` via ``_create_smtp_session``'s
-                    # ``finally``) -- double-quit() on the same handle
-                    # is harmless in smtplib.
-                    # SMTP cleanup is best-effort after delivery completes.
-                    with contextlib.suppress(Exception):
-                        active_smtp.quit()
-        except EmailAlertError:
-            # Session-level failure (connect / TLS / login / quit) -- propagate
-            # so the outer ``deliver_email_alerts`` exception handler logs it.
-            raise
-        if session_send_errors:
-            # Best-effort partial delivery: surface per-recipient failures so
-            # operators see which addresses bounced in this batch.
-            raise EmailAlertError('; '.join(session_send_errors))
+        # Built per recipient (not one shared Message) so every multipart
+        # structure gets its own boundary.
+        def build() -> Message:
+            message: Message = MIMEMultipart('alternative')
+            message.attach(MIMEText(plain_text, 'plain', 'utf-8'))
+            if snapshot_image is not None:
+                related: Message = MIMEMultipart('related')
+                related.attach(MIMEText(html_content, 'html', 'utf-8'))
+                related.attach(snapshot_image)
+                message.attach(related)
+            else:
+                message.attach(MIMEText(html_content, 'html', 'utf-8'))
+            return message
+
+        self.send_to_each(recipients, subject, build)
+
+    def send_to_each(self, recipients: list[str], subject: str, build: Callable[[], Message]) -> None:
+        """Send one message per recipient, so nobody sees another's address.
+
+        The whole batch shares ONE SMTP session: a 10-recipient fan-out costs
+        one TLS handshake and one LOGIN. A failing recipient does not stop the
+        rest; the failures are raised together at the end, with ``unsent``
+        naming the recipients a retry should still try.
+        """
+        from_address = str(self.settings.get('from_address') or '')
+        errors: list[str] = []
+        unsent: list[str] = []
+        server_down = False
+        # A session-level failure here (connect / TLS / login) means nobody
+        # was sent anything, and propagates as it is.
+        with self._create_smtp_session() as smtp:
+            # ``_deliver`` returns the session it ended up using. After a
+            # mid-batch disconnect that is a fresh one, which the remaining
+            # recipients then share instead of reconnecting once each. The
+            # ``with`` block only knows the original handle, so the active one
+            # is closed explicitly below. ``or active_smtp`` keeps the
+            # reference when a test fake returns ``None``.
+            active_smtp: smtplib.SMTP = smtp
+            try:
+                for index, recipient in enumerate(recipients):
+                    message = build()
+                    # RFC 2047-encode non-ASCII Subjects (camera names like
+                    # "Héllo" / "Ворота"). Pure ASCII ones stay raw text so
+                    # strict mail clients display them verbatim.
+                    message['Subject'] = _encode_subject(subject)
+                    message['From'] = from_address
+                    message['To'] = recipient
+                    _stamp_originator_headers(message, from_address)
+                    try:
+                        active_smtp = self._deliver(message, smtp=active_smtp) or active_smtp
+                    except EmailAlertError as exc:
+                        errors.append(f'{recipient}: {exc}')
+                        if exc.server_down:
+                            # Reconnecting failed: the rest would each wait
+                            # out the same timeouts.
+                            server_down = True
+                            unsent.extend(recipients[index:])
+                            break
+                        if exc.temporary:
+                            unsent.append(recipient)
+            finally:
+                # Quitting the same handle twice is harmless in smtplib.
+                with contextlib.suppress(Exception):
+                    active_smtp.quit()
+        if errors:
+            error = EmailAlertError('; '.join(errors))
+            error.temporary = bool(unsent)
+            error.server_down = server_down
+            error.unsent = unsent
+            raise error
 
     def send_test(self, recipient: str) -> None:
         recipient = recipient.strip()
@@ -424,6 +438,10 @@ class EmailAlertService:
                     'server certificate (or its CA), or turn off "Verify TLS Certificate" in '
                     'Settings > Email Delivery for a self-signed relay.'
                 ) from exc
+            except (ssl.SSLEOFError, ssl.SSLZeroReturnError) as exc:
+                # The connection was cut during the handshake.
+                self._discard(smtp)
+                self._retry_setup(attempt, attempts, exc, host, port)
             except ssl.SSLError as exc:
                 # TLS negotiation failure: not transient, a retry repeats it.
                 self._discard(smtp)
@@ -443,7 +461,10 @@ class EmailAlertService:
                         'SMTP session setup failed: host=%s port=%s exc=%s: %s',
                         host, port, type(exc).__name__, exc,
                     )
-                    raise EmailAlertError(str(exc)) from exc
+                    # A 4xx reply is the server asking for time, which the
+                    # quick retries here do not give it.
+                    kind = EmailAlertUnavailable if _is_temporary(exc) else EmailAlertError
+                    raise kind(str(exc)) from exc
                 self._retry_setup(attempt, attempts, exc, host, port)
             except OSError as exc:
                 # Socket-level failure: DNS, refused connection, timeout.
@@ -553,7 +574,7 @@ class EmailAlertService:
             # per-recipient loop and aborted delivery to everyone after it.
             # ``MessageError`` covers a header value the ``email`` package
             # refuses to serialise (see ``_is_header_safe_address``).
-            raise EmailAlertError(f'SMTP error: {exc}') from exc
+            raise _send_error(exc) from exc
         # Use explicit __enter__/__exit__ rather than ``with`` so we can
         # return the fresh session alive after a successful retry. This
         # keeps the reconnect cost at exactly one handshake+login per
@@ -590,7 +611,7 @@ class EmailAlertService:
             # because retry-time information is fresher and more
             # diagnostic for the per-recipient error capture.
             cm.__exit__(None, None, None)
-            raise EmailAlertError(f'SMTP disconnect during retry: {disconnect_exc}') from disconnect_exc
+            raise EmailAlertDeferred(f'SMTP disconnect during retry: {disconnect_exc}') from disconnect_exc
         except (smtplib.SMTPException, OSError, MessageError) as exc:
             # Other network-layer failure on the new session --
             # ``SMTPRecipientsRefused`` (recipient blocked but the
@@ -604,4 +625,4 @@ class EmailAlertService:
             # ``AttributeError`` or ``TypeError`` still surface raw
             # instead of being masked as SMTP drops.
             cm.__exit__(None, None, None)
-            raise EmailAlertError(f'SMTP error: {exc}') from exc
+            raise _send_error(exc) from exc

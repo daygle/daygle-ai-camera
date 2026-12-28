@@ -72,14 +72,16 @@ class AlertsMixin:
 
     # -- Alert delivery outbox -------------------------------------------
     # Rows are deliveries the mail relay or ntfy server never accepted (see
-    # app.alert_outbox). One row is one rule's batch for one channel, so a
-    # retry repeats exactly a delivery that delivered nothing.
+    # app.alert_outbox). One row is one rule's batch for one channel, holding
+    # only the recipients still waiting for it. Rows with channel 'pending'
+    # are whole notifications this process is still working on: they are only
+    # read back after a restart, so the admin view leaves them out.
 
     def enqueue_alert_delivery(
         self, *, created_at: str, event_id: int, channel: str,
         dedupe_key: str, payload: str, next_attempt_at: float,
-    ) -> bool:
-        """Insert one failed delivery; False when it is already queued."""
+    ) -> int | None:
+        """Insert one delivery; returns its id, or None when already queued."""
         with self.write_slot(), self.connect() as db:
             cursor = db.execute(
                 """
@@ -89,7 +91,7 @@ class AlertsMixin:
                 """,
                 (created_at, int(event_id), channel, dedupe_key, payload, float(next_attempt_at)),
             )
-            return cursor.rowcount > 0
+            return int(cursor.lastrowid) if cursor.rowcount > 0 else None
 
     def claim_due_alert_deliveries(
         self, now: float, limit: int = 20, *, lease_seconds: float = 120.0,
@@ -125,16 +127,24 @@ class AlertsMixin:
 
     def reschedule_alert_delivery(
         self, row_id: int, attempts: int, next_attempt_at: float, last_error: str,
+        *, payload: str | None = None,
     ) -> None:
+        """Set the next try; ``payload`` replaces the stored one when given."""
         with self.write_slot(), self.connect() as db:
             db.execute(
                 """
                 UPDATE alert_delivery_outbox
-                SET attempts = ?, next_attempt_at = ?, last_error = ?
+                SET attempts = ?, next_attempt_at = ?, last_error = ?, payload = COALESCE(?, payload)
                 WHERE id = ?
                 """,
-                (int(attempts), float(next_attempt_at), last_error, int(row_id)),
+                (int(attempts), float(next_attempt_at), last_error, payload, int(row_id)),
             )
+
+    def pending_alert_delivery_ids(self) -> list[int]:
+        """Ids of the 'pending' rows (see the section comment above)."""
+        with self.connect() as db:
+            rows = db.execute("SELECT id FROM alert_delivery_outbox WHERE channel = 'pending'").fetchall()
+            return [int(row['id']) for row in rows]
 
     def delete_alert_delivery(self, row_id: int) -> None:
         with self.write_slot(), self.connect() as db:
@@ -146,6 +156,7 @@ class AlertsMixin:
             rows = db.execute(
                 """
                 SELECT * FROM alert_delivery_outbox
+                WHERE channel != 'pending'
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
@@ -162,14 +173,14 @@ class AlertsMixin:
 
     def count_alert_deliveries(self) -> int:
         with self.connect() as db:
-            row = db.execute("SELECT COUNT(*) AS count FROM alert_delivery_outbox").fetchone()
+            row = db.execute("SELECT COUNT(*) AS count FROM alert_delivery_outbox WHERE channel != 'pending'").fetchone()
             return int(row["count"]) if row else 0
 
     def request_all_alert_delivery_retries(self, now: float) -> int:
         """Make every queued delivery due now; returns how many rows."""
         with self.write_slot(), self.connect() as db:
             cursor = db.execute(
-                "UPDATE alert_delivery_outbox SET next_attempt_at = ?",
+                "UPDATE alert_delivery_outbox SET next_attempt_at = ? WHERE channel != 'pending'",
                 (float(now),),
             )
             return int(cursor.rowcount or 0)
