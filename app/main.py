@@ -229,6 +229,12 @@ async def app_lifespan(_app: FastAPI):
     def _run_periodic_retention() -> None:
         from app.backup import purge_recordings_by_policy
         from app.false_positives import purge_false_positives_by_policy
+        # Clips copied over after the folder was changed. Not part of the
+        # retention policy: it must also run with Auto Purge off.
+        try:
+            state.database.relink_moved_recordings()
+        except Exception:
+            _logger.warning('Looking for moved recordings failed', exc_info=True)
         try:
             purge_recordings_by_policy()
         except Exception:

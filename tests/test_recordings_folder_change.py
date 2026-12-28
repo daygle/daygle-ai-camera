@@ -63,6 +63,7 @@ def test_recordings_copied_to_a_new_folder_are_kept_and_play(library, tmp_path):
     library.use(new)
 
     library.sweep()
+    library.database.relink_moved_recordings()
 
     assert library.database.cleanup_incomplete_recordings() == []
     for recording_id, name in zip(ids, (CLIP, CHUNK), strict=True):

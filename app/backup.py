@@ -905,7 +905,6 @@ def _sweep_orphans_after_retention() -> dict[str, int]:
     try:
         from app.recording_files import sweep_orphaned_recording_artifacts
 
-        _state.database.relink_moved_recordings()
         swept = sweep_orphaned_recording_artifacts(
             _state.recording_service.recordings_dir,
             referenced_paths=_state.database.recording_file_paths(),

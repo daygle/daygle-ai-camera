@@ -23,8 +23,10 @@ def test_maintenance_tick_runs_session_and_retention_cleanup(tmp_path, monkeypat
         calls = []
         monkeypatch.setattr(state.auth, 'cleanup_expired_sessions', lambda: calls.append('auth'))
         monkeypatch.setattr('app.backup.purge_recordings_by_policy', lambda: calls.append('recordings'))
+        # Outside the retention policy, which does nothing with Auto Purge off.
+        monkeypatch.setattr(state.database, 'relink_moved_recordings', lambda: calls.append('relink'))
         captured['callback']()
-        assert calls == ['recordings', 'auth']
+        assert calls == ['relink', 'recordings', 'auth']
     finally:
         server.should_exit = True
         thread.join(timeout=5)
@@ -208,9 +210,6 @@ def _stub_retention(monkeypatch, calls, *, record_paths=None):
     class _Database(_RecordingDatabase):
         def recording_file_paths(self):
             return record_paths or set()
-
-        def relink_moved_recordings(self):
-            return 0
 
     class _Service:
         recordings_dir = 'unused-root'
