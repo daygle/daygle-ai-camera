@@ -707,6 +707,9 @@ def update_object_tracks(
                     cycle_boxes[detection_index],
                     [b for i, b in enumerate(cycle_boxes) if b is not None and i != detection_index],
                 )
+                # How many boxes that was measured over (internal: the
+                # classifier trusts a short history less).
+                detection["_track_history"] = len(boxes_hist)
                 # This cycle's centre and the previous one, so a behavioural
                 # consumer (line-crossing) can test the ``prev -> curr`` step
                 # without reaching into tracker state. ``None`` prev on the

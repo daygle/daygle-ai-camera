@@ -73,7 +73,11 @@ object changes most of its box. It annotates each detection with `track_id`,
 classifier reads a track's age and movement: on a second sighting a box that grew
 or shrank reads *moving* (a size change under 0.5% of the frame is detector
 jitter, which matters for small, distant boxes), while a box that only shifted
-is judged by the motion mask, as a first sighting is. Each detection in a
+is judged by the motion mask, as a first sighting is. A small box that merely
+changed size by less than 3% of the frame is judged by the mask too, and so is
+an object seen fewer than 8 times that has moved less than half its own length:
+the detector redrawing its box around a parked car is not movement unless
+pixels inside it changed. Each detection in a
 recording's track also records why it was judged moving or still
 (`motion_basis`: `displacement`, `track_step`, `mask` or `no_mask`) with its
 `track_age` and `track_displacement`, so a wrong verdict can be traced. These ids flow into
