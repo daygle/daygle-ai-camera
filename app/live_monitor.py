@@ -95,6 +95,7 @@ from app.detection_telemetry import (
 )
 from app.object_settings import (
     annotate_motion_states,
+    detection_has_changed_pixels,
     effective_object_settings,
     filter_detections_by_motion_mode,
     motion_mode_for_label,
@@ -1063,9 +1064,18 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     _cam_ss = settings.get('motion_shadow_suppression')
     if _cam_ss is not None:
         _shadow_suppression = _cam_ss  # raw tri-state; resolved in the engine
+    # ``always_run_object_detection`` decouples object (YOLO) inference from the
+    # motion gate: when set, inference runs every cycle regardless of pixel
+    # motion, so a still/slow/low-contrast subject is never hidden from the
+    # detector. Motion detection itself is unchanged -- it still runs below and
+    # feeds motion-only zones/alerts. Default on; disable it to restore the
+    # CPU-saving motion gate (inference only when motion fires).
+    always_run_object_detection = normalize_bool_setting(live_settings.get('always_run_object_detection'), True)
     periodic_scan_interval = float(live_settings.get('periodic_scan_interval_seconds', 0))
+    # The scan gets a quiet frame past the motion gate; without a gate there is
+    # nothing to get past.
     force_scan = False
-    if periodic_scan_interval > 0 and now - _state._periodic_scan_last_ts.get(camera_id, 0) >= periodic_scan_interval:
+    if not always_run_object_detection and periodic_scan_interval > 0 and now - _state._periodic_scan_last_ts.get(camera_id, 0) >= periodic_scan_interval:
         force_scan = True
         _state._periodic_scan_last_ts[camera_id] = now
     _cycle_timer = StageTimer()
@@ -1169,15 +1179,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     )
     if not frame_has_motion:
         frame_motion_confidence = 0.0
-        # A periodic scan bypasses the gate but measured no pixel motion, so
-        # motion zone rules stay silent (matches the docs). On a normal
-        # sub-gate frame the diff mask is still valid: each zone scores its
-        # OWN rectangle, so motion confined to a small zone (a doorway, a
-        # distant subject) can clear that zone's rule without ever reaching
-        # the frame-wide gate fraction. Evaluate the zone rules before the
-        # bail below so those per-zone rules actually fire.
-        if force_scan:
-            diff_mask = None
     # Decoding can briefly start on a damaged reference frame. Suppress
     # nearly full-frame masks during the first three seconds of analysis,
     # while preserving pixel diagnostics and smaller zone-local movement.
@@ -1187,7 +1188,14 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         and 0 <= frame_capture_ts - ingest_window[1] < 3.0
         and raw_motion_fraction >= 0.95
     )
-    zone_diff_mask = None if ingest_settling else diff_mask
+    # A periodic scan of a quiet frame leaves the motion zone rules silent
+    # (matches the docs). On a normal sub-gate frame the diff mask is still
+    # valid for them: each zone scores its OWN rectangle, so motion confined to
+    # a small zone (a doorway, a distant subject) can clear that zone's rule
+    # without ever reaching the frame-wide gate fraction. Only the zone rules
+    # lose the mask: objects need it on a scan too, to zoom in on what moved
+    # and to tell a moving animal from a still one.
+    zone_diff_mask = None if ingest_settling or (force_scan and not frame_has_motion) else diff_mask
     zone_motion_confidence = 0.0 if ingest_settling else frame_motion_confidence
     # Per-zone motion rules score independently of the frame-wide gate.
     _motion_levels: list[dict[str, Any]] = []
@@ -1250,13 +1258,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         ))
     except Exception as exc:  # noqa: BLE001 - a status meter must never break a cycle
         logger.debug('Motion zone levels failed for %s: %s', camera_id, exc)
-    # ``always_run_object_detection`` decouples object (YOLO) inference from the
-    # motion gate: when set, inference runs every cycle regardless of pixel
-    # motion, so a still/slow/low-contrast subject is never hidden from the
-    # detector. Motion detection itself is unchanged -- it still runs above and
-    # feeds motion-only zones/alerts. Default on; disable it to restore the
-    # CPU-saving motion gate (inference only when motion fires).
-    always_run_object_detection = normalize_bool_setting(live_settings.get('always_run_object_detection'), True)
     # Motion held for object priority must still be resolved this cycle (an
     # object may now be visible, or the hold may expire), so it keeps the
     # cycle running even on a quiet frame.
@@ -1392,6 +1393,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
                 _boost_started = time.perf_counter()
                 detections = detect_with_region_boost(
                     detector, detector_frame, diff_mask, detections, confidence=min_conf,
+                    faint=_early_dropped, faint_floor=_diagnostic_floor,
                 )
                 _cycle_timer.add(STAGE_REGION_BOOST, (time.perf_counter() - _boost_started) * 1000.0)
             # Tiled / sliced inference (opt-in): re-run the detector on a grid of
@@ -1474,6 +1476,10 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     detections = update_object_tracks(
         camera_id, detections,
         hold_labels=frozenset() if _face_pass_ran else frozenset({'face'}),
+        # Changed pixels say nothing about an object while the camera moves.
+        has_changed_pixels=None if camera_motion['active'] or diff_mask is None else (
+            lambda det: detection_has_changed_pixels(det, diff_mask)
+        ),
     )
     # What the vision model already said a tracked object is (a "person" it
     # called a cat) holds for the rest of the visit (see note_ai_label).

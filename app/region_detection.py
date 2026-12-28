@@ -237,13 +237,20 @@ def detect_with_region_boost(
     min_area_frac: float = _MIN_REGION_AREA_FRAC,
     pad_frac: float = 0.25,
     iou_dedup: float = 0.5,
+    faint: list[dict[str, Any]] | None = None,
+    faint_floor: float = 0.0,
 ) -> list[dict[str, Any]]:
     """Augment ``base_detections`` (the full-frame pass) with detections from
     zoomed-in crops around motion, merged and de-duplicated.
 
     Falls back to ``base_detections`` unchanged when there is no usable mask,
     no detector ``detect_frame`` method, or no qualifying motion region - so it
-    is always safe to call. Never raises out; a per-crop failure is skipped."""
+    is always safe to call. Never raises out; a per-crop failure is skipped.
+
+    ``faint``, when given, receives what the crops showed between
+    ``faint_floor`` and ``confidence``, with a ``reason`` (diagnostics for the
+    recording's detection log): for a distant animal the crop is often the only
+    pass that sees anything."""
     if diff_mask is None or frame is None or not hasattr(detector, "detect_frame"):
         return base_detections
     if not (hasattr(frame, "shape") and getattr(frame, "ndim", 0) == 3):
@@ -262,6 +269,10 @@ def detect_with_region_boost(
     frame_h, frame_w = frame.shape[:2]
     merged = list(base_detections)
     cut_off_detections: list[dict[str, Any]] = []
+    faint_detections: list[dict[str, Any]] = []
+    crop_confidence = confidence
+    if faint is not None and confidence is not None:
+        crop_confidence = min(confidence, faint_floor)
     for rx, ry, rw, rh in regions:
         rx, ry, rw, rh = _with_min_size(rx, ry, rw, rh, _MIN_CROP_FRACTION)
         x1 = int(rx * frame_w)
@@ -275,7 +286,7 @@ def detect_with_region_boost(
         rx, ry = x1 / frame_w, y1 / frame_h
         rw, rh = (x2 - x1) / frame_w, (y2 - y1) / frame_h
         try:
-            crop_detections = detector.detect_frame(crop, confidence=confidence)
+            crop_detections = detector.detect_frame(crop, confidence=crop_confidence)
         except Exception:
             logger.debug(
                 "Region-boost detector failed for crop "
@@ -293,18 +304,30 @@ def detect_with_region_boost(
             )
             continue  # a bad crop must never break the whole detection cycle
         for det, box, cut_off in _mapped_crop_boxes(crop_detections, (rx, ry, rw, rh)):
-            (cut_off_detections if cut_off else merged).append({
+            found = {
                 **det,
                 "box": {key: round(value, 4) for key, value in box.items()},
                 "region_boost": True,
                 "detector_pass": "region_boost",
-            })
+            }
+            score = float(det.get("confidence") or 0.0)
+            if confidence is not None and crop_confidence != confidence and score < confidence:
+                faint_detections.append({
+                    **found, "reason": f"Below the detection minimum ({score:.2f} < {confidence:.2f})",
+                })
+            else:
+                (cut_off_detections if cut_off else merged).append(found)
     result = _dedup_by_iou(merged, iou_dedup) if len(merged) > len(base_detections) else list(base_detections)
     # Crops do not overlap like tiles do, so half an object can be all there is
     # to see of it. Keep it unless another box already shows that object.
     for det in sorted(cut_off_detections, key=lambda item: float(item.get("confidence") or 0.0), reverse=True):
         if not _covered_by_another(det, result):
             result.append(det)
+    if faint is not None:
+        # Not a weaker view of something already found or already listed.
+        for det in sorted(faint_detections, key=lambda item: float(item.get("confidence") or 0.0), reverse=True):
+            if not _covered_by_another(det, result + faint):
+                faint.append(det)
     return result if len(merged) > len(base_detections) or cut_off_detections else base_detections
 
 

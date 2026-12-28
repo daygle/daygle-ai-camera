@@ -1,0 +1,202 @@
+"""A small animal walking across a high-resolution camera at night.
+
+A cat on a 4K driveway camera covers more than its own length between two
+checks, and changes far too little of the picture for the frame-wide motion
+gate. Each test drives the real tracker or the real detection cycle through one
+way such a cat was recognised on every check and still never alerted.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+import app.main as app_main  # noqa: E402  -- break the circular-import gate
+assert app_main is sys.modules["app.main"]
+
+import tests.test_cat_detection_flow as flow  # noqa: E402
+
+CONFIRM = {'detection_confirm_frames': 2, 'detection_confirm_window': 3, 'detection_confirm_iou': 0.1}
+CAT_WIDTH = 0.029  # 112 of 3840 pixels
+STEP = 0.068       # 1.2 m/s with a check every 1.2 s: 2.3 body lengths
+
+
+def _cat(x, y=0.3, *, label='cat', confidence=0.85):
+    return {'label': label, 'confidence': confidence,
+            'box': {'x': x, 'y': y, 'width': CAT_WIDTH, 'height': 0.031}}
+
+
+@pytest.fixture
+def slow_checks(monkeypatch):
+    monkeypatch.setattr(flow, 'CYCLE_SECONDS', 1.2)
+    # As fine as the motion picture of the Cat / Small Animal profile.
+    monkeypatch.setattr(flow, 'MASK_W', 640)
+    monkeypatch.setattr(flow, 'MASK_H', 480)
+
+
+def _alerts(results):
+    return [index for index, result in enumerate(results) if result['event_id'] is not None]
+
+
+def _track(camera, sightings, *, changed=True, seconds=1.2):
+    """Track ids of one detection per cycle, ``seconds`` apart."""
+    import app.object_tracking as tracking
+    import app.state as state
+
+    state._object_tracks.pop(camera, None)
+    ids = []
+    clock = [1000.0]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tracking.time, 'time', lambda: clock[0])
+        for sighting in sightings:
+            found = tracking.update_object_tracks(
+                camera, [sighting] if sighting else [], has_changed_pixels=lambda _det: changed,
+            )
+            ids.append(found[0]['track_id'] if found else None)
+            clock[0] += seconds
+    return ids
+
+
+def test_a_cat_that_outruns_its_own_length_alerts_on_the_second_look(tmp_path, monkeypatch, slow_checks):
+    path = [[_cat(0.8 - STEP * index)] for index in range(6)]
+    _state, _settings, results, _routed = flow._drive(
+        tmp_path, monkeypatch, path, live=CONFIRM, frame_has_motion=False,
+    )
+    assert _alerts(results) == [1]
+    assert len({cat.get('track_id') for result in results for cat in result['cats']}) == 1
+
+
+def test_a_cat_seen_clearly_is_followed_through_a_weaker_look():
+    path = [_cat(0.8), _cat(0.8 - STEP), _cat(0.8 - 2 * STEP, confidence=0.35), None, _cat(0.8 - 4 * STEP)]
+    ids = _track('small-weaker', path)
+    assert ids[0] == ids[1] == ids[2] == ids[4]
+
+
+def test_two_motionless_things_misread_as_cats_in_turn_stay_two():
+    path = [_cat(0.8), _cat(0.8 - STEP), _cat(0.8), _cat(0.8 - STEP)]
+    ids = _track('small-still', path, changed=False)
+    assert ids[0] != ids[1]
+
+
+def test_unsure_sightings_far_apart_are_not_joined():
+    """Rain and insects change pixels too, but score low and never settle."""
+    path = [_cat(0.8, confidence=0.4), _cat(0.8 - STEP, confidence=0.4), _cat(0.8 - 2 * STEP, confidence=0.45)]
+    assert len(set(_track('small-noise', path))) == 3
+
+
+def test_a_cat_is_not_followed_further_than_it_can_run():
+    path = [_cat(0.8), _cat(0.8 - STEP)]
+    # The same step in a fifth of a second would be 12 body lengths a second.
+    assert len(set(_track('small-jump', path, seconds=0.2))) == 2
+
+
+def test_cars_keep_the_shorter_reach():
+    path = [_cat(0.8, label='car'), _cat(0.8 - STEP, label='car')]
+    assert len(set(_track('small-car', path))) == 2
+
+
+@pytest.mark.parametrize('always_run', [True, False])
+def test_a_periodic_scan_keeps_the_movement_of_a_small_animal(tmp_path, monkeypatch, slow_checks, always_run):
+    """The scan dropped its cycle's motion mask, so a cat first seen on it read
+    still, and Region Boost had nothing to zoom in on."""
+    live = {**CONFIRM, 'periodic_scan_interval_seconds': 1, 'always_run_object_detection': always_run}
+    path = [[_cat(0.8 - STEP * index)] for index in range(3)]
+    _state, _settings, results, _routed = flow._drive(
+        tmp_path, monkeypatch, path, live=live, frame_has_motion=False,
+    )
+    assert _alerts(results) == [1]
+
+
+def test_a_periodic_scan_of_a_quiet_frame_leaves_motion_rules_silent(tmp_path, monkeypatch, slow_checks):
+    seen = []
+
+    def spy(lm):
+        real = lm.zone_motion_detections
+        monkeypatch.setattr(lm, 'zone_motion_detections', lambda *args, **kwargs: (
+            seen.append(kwargs.get('diff_mask')) or real(*args, **kwargs)))
+
+    live = {'periodic_scan_interval_seconds': 1, 'always_run_object_detection': False}
+    flow._drive(tmp_path, monkeypatch, [[_cat(0.8)]], live=live, frame_has_motion=False, setup=spy)
+    assert seen == [None]
+
+
+@pytest.mark.parametrize('mode', ['day', 'night'])
+def test_the_small_animal_preset_keeps_a_small_cat_in_the_motion_picture(mode):
+    """At 320x240 the speckle clean-up erased a sitting cat this size."""
+    from app.detection_motion import detect_frame_motion
+    from app.profile_presets import _BUILTIN_PRESET_GROUPS
+
+    preset = next(group for group in _BUILTIN_PRESET_GROUPS if group['id'] == 'cat-small-animal')[mode]
+    rng = np.random.default_rng(1)
+
+    def frame(cat):
+        picture = np.full((1080, 1920, 3), 110, np.uint8)
+        if cat:  # 14 x 34 of 1080p pixels
+            picture[500:534, 900:914] = 140
+        return np.clip(picture + rng.normal(0, 3, picture.shape), 0, 255).astype(np.uint8)
+
+    def mask(cat):
+        return detect_frame_motion(
+            f'small-preset-{mode}', frame(cat),
+            pixel_threshold=preset['motion_pixel_threshold'], denoise=preset['motion_denoise'],
+            shadow_suppression=preset['motion_shadow_suppression'],
+            frame_size=(preset['motion_frame_width'], preset['motion_frame_height']),
+        )[2]
+
+    for _ in range(5):
+        mask(False)
+    assert mask(True).sum() >= 20
+
+
+def test_the_corner_of_a_parked_car_redrawn_each_time_is_not_a_moving_cat(monkeypatch):
+    """Boxes the detector drew on a parked car's roof corner in a real clip."""
+    import app.object_settings as object_settings
+    import app.object_tracking as tracking
+    import app.state as state
+
+    boxes = [(0.673, 0.227, 0.032, 0.066), (0.663, 0.222, 0.040, 0.058), (0.655, 0.219, 0.045, 0.050)]
+    states = []
+    state._object_tracks.pop('small-corner', None)
+    clock = [1000.0]
+    monkeypatch.setattr(tracking.time, 'time', lambda: clock[0])
+    for x, y, width, height in boxes:
+        corner = {'label': 'cat', 'confidence': 0.4, 'box': {'x': x, 'y': y, 'width': width, 'height': height}}
+        tracked = tracking.update_object_tracks('small-corner', [corner])
+        states += [det['motion_state'] for det in
+                   object_settings.annotate_motion_states(tracked, np.zeros((480, 640), bool))]
+        clock[0] += 1.2
+    assert states == ['still'] * 3
+
+
+def test_what_region_boost_almost_recognised_is_logged():
+    from app.region_detection import detect_with_region_boost
+
+    frame = np.zeros((2160, 3840, 3), np.uint8)
+    mask = np.zeros((480, 640), bool)
+    mask[140:155, 510:530] = True
+    asked = []
+
+    class Detector:
+        def detect_frame(self, image, confidence=None):
+            asked.append(confidence)
+            box = {'x': 0.45, 'y': 0.4, 'width': 0.1, 'height': 0.1}
+            aside = {'x': 0.1, 'y': 0.1, 'width': 0.1, 'height': 0.1}
+            found = [('cat', 0.28, box), ('dog', 0.7, box), ('dog', 0.25, box), ('cat', 0.22, box), ('bird', 0.1, aside)]
+            return [{'label': label, 'confidence': score, 'box': dict(where)}
+                    for label, score, where in found if score >= confidence]
+
+    faint: list = []
+    kept = detect_with_region_boost(Detector(), frame, mask, [], confidence=0.3, faint=faint, faint_floor=0.2)
+    assert [(det['label'], det['confidence']) for det in kept] == [('dog', 0.7)]
+    assert [(det['label'], det['confidence'], det['detector_pass'], det['reason']) for det in faint] == [
+        ('cat', 0.28, 'region_boost', 'Below the detection minimum (0.28 < 0.30)'),
+    ]
+    assert asked == [0.2]
+    assert detect_with_region_boost(Detector(), frame, mask, [], confidence=0.3) == kept
+    assert asked == [0.2, 0.3]

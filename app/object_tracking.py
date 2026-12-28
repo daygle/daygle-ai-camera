@@ -9,7 +9,8 @@ label on a moving subject.
 The tracker is intentionally simple and dependency-free (no Kalman filter / no
 Hungarian assignment): globally ranked IoU matching within the same object
 label, then a motion-gated nearest-center fallback (``MOTION_MATCH_GATE``) for
-subjects that moved further than their own box since the last cycle. That is
+subjects that moved further than their own box since the last cycle, and a
+time-based reach for animals (``ANIMAL_REACH_LENGTHS_PER_SECOND``). That is
 plenty for the per-camera detection cadence here, and it never blocks or
 allocates on a hot path beyond a handful of small dict/list operations.
 
@@ -39,10 +40,15 @@ callers that don't care about tracking can ignore the extra keys.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 
 import app.box_geometry as box_geometry
 import app.state as _state
+from app.label_groups import DEFAULT_LABEL_GROUPS
+
+# The built-in animals, whatever the editable ``animal`` group holds.
+ANIMAL_LABELS = DEFAULT_LABEL_GROUPS['animal']
 
 
 # Displacement history knobs. ``TRACK_DISPLACEMENT_HISTORY`` bounds how many
@@ -100,6 +106,19 @@ _extent_unstable = box_geometry.extent_unstable
 MOTION_MATCH_GATE = 1.5
 MOTION_MATCH_MAX_MISSES = 2
 MOTION_MATCH_AREA_RATIO = 2.5
+# Animals outrun that gate. A cat walking across the view covers about two of its
+# own body lengths a second and a trotting one five, so with checks a second or
+# more apart each sighting opened a new track, and a cat seen at 80% on ten
+# checks in a row was never confirmed and never alerted. An animal nothing else
+# matched may therefore claim a track of its label within
+# ``ANIMAL_REACH_LENGTHS_PER_SECOND`` body lengths for every second since that
+# track was seen (at most ``ANIMAL_MAX_REACH`` of the frame). What keeps noise
+# out: the first two sightings must both score ``ANIMAL_REACH_CONFIDENCE``, and
+# the picture must have changed where the animal now is, so two motionless
+# things misread as cats in turn never become one moving cat.
+ANIMAL_REACH_LENGTHS_PER_SECOND = 5.0
+ANIMAL_MAX_REACH = 0.25
+ANIMAL_REACH_CONFIDENCE = 0.5
 # A track whose measured velocity is below this (normalized units per cycle)
 # is stationary, and its gate shrinks to ``MOTION_MATCH_STATIONARY_GATE`` x its
 # box side: a parked car cannot jump to the car parked beside it. Without this,
@@ -176,16 +195,21 @@ def _center_of(box: dict[str, Any]) -> tuple[float, float] | None:
     return (x + w / 2.0, y + h / 2.0)
 
 
-def _recent_displacement(track: dict[str, Any]) -> float | None:
-    """Net normalized motion of a track's box over its recent history.
+def _recent_change(track: dict[str, Any]) -> tuple[float, float] | None:
+    """Net normalized motion of a track's box over its recent history, as
+    ``(displacement, shift)``.
 
-    Returns the larger of two comparisons between the OLDER half and the NEWER
+    ``displacement`` is the larger of two comparisons between the OLDER half and the NEWER
     half of the last ``TRACK_DISPLACEMENT_HISTORY`` observations:
 
     - the larger-axis distance between the halves' mean centers, and
     - the RELATIVE change in the halves' mean larger-side length.
 
-    Returns ``0.0`` when the two halves disagree about box SHAPE while one box
+    ``shift`` is the same change as a plain share of the frame: how far the box
+    moved, or how much longer or shorter it got. On a small box a redraw of a
+    few pixels is a large RELATIVE change and a tiny shift.
+
+    Both are ``0.0`` when the two halves disagree about box SHAPE while one box
     sits inside the other: the same object drawn at two extents has not moved
     (see ``box_geometry.ASPECT_DRIFT``). ``None`` when the track has not accumulated
     enough history yet (brand-new track, or one rebuilt after a restart).
@@ -228,7 +252,7 @@ def _recent_displacement(track: dict[str, Any]) -> float | None:
     reference = sorted(window, key=lambda item: item[2] / max(item[3], 1e-9))[len(window) // 2]
     window = [item for item in window if not _extent_unstable(item, reference)]
     if len(window) < max(2, TRACK_DISPLACEMENT_MIN_AGE):
-        return 0.0  # flapping between extents is not evidence of motion
+        return 0.0, 0.0  # flapping between extents is not evidence of motion
     mid = len(window) // 2
     older = window[:mid] or window[:1]
     newer = window[mid:] or window[-1:]
@@ -247,7 +271,7 @@ def _recent_displacement(track: dict[str, Any]) -> float | None:
     # centre and the size enough to clear the threshold, and a parked car is
     # classified moving. See box_geometry.ASPECT_DRIFT.
     if _extent_unstable(older_box, newer_box):
-        return 0.0
+        return 0.0, 0.0
 
     older_x = older_box[0] + older_box[2] / 2.0
     older_y = older_box[1] + older_box[3] / 2.0
@@ -264,9 +288,15 @@ def _recent_displacement(track: dict[str, Any]) -> float | None:
     # make a small object's identical relative growth read as no motion at all,
     # and would let a large parked box cross the threshold on detector drift.
     if mean_size <= 0.0:
-        return translation
+        return translation, translation
     scale_signal = (abs(newer_size - older_size) / mean_size) * TRACK_SIZE_REFERENCE
-    return max(translation, scale_signal)
+    return max(translation, scale_signal), max(translation, abs(newer_size - older_size))
+
+
+def _recent_displacement(track: dict[str, Any]) -> float | None:
+    """The displacement of :func:`_recent_change`, ``None`` without enough history."""
+    change = _recent_change(track)
+    return None if change is None else change[0]
 
 
 def _iou(box_a: dict[str, Any], box_b: dict[str, Any]) -> float:
@@ -529,6 +559,37 @@ def _label_key(detection: dict[str, Any]) -> str:
     return str(detection.get("label") or "").strip().lower()
 
 
+def _confidence(detection: dict[str, Any]) -> float:
+    try:
+        return float(detection.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _animal_match_distance(
+    detection: dict[str, Any], track: dict[str, Any], now: float,
+) -> float | None:
+    """Distance an animal covered since ``track`` was seen, or None when it is
+    too far for the time that passed (see ``ANIMAL_REACH_LENGTHS_PER_SECOND``)."""
+    if float(track.get("best_confidence") or 0.0) < ANIMAL_REACH_CONFIDENCE:
+        return None
+    if int(track.get("hits") or 0) < 2 and _confidence(detection) < ANIMAL_REACH_CONFIDENCE:
+        return None
+    if int(track.get("misses") or 0) > MOTION_MATCH_MAX_MISSES:
+        return None
+    center, last = _center_of(detection.get("box") or {}), _center_of(track.get("box") or {})
+    current, previous = _box_tuple(detection.get("box")), _box_tuple(track.get("box") or {})
+    if center is None or last is None or current is None or previous is None:
+        return None
+    area, track_area = current[2] * current[3], previous[2] * previous[3]
+    if min(area, track_area) <= 0 or max(area, track_area) / min(area, track_area) > MOTION_MATCH_AREA_RATIO:
+        return None
+    elapsed = max(0.0, now - float(track.get("last_ts") or 0.0))
+    reach = min(ANIMAL_MAX_REACH, ANIMAL_REACH_LENGTHS_PER_SECOND * elapsed * max(previous[2], previous[3]))
+    distance = ((center[0] - last[0]) ** 2 + (center[1] - last[1]) ** 2) ** 0.5
+    return distance if distance <= reach else None
+
+
 def update_object_tracks(
     camera_id: str,
     detections: list[dict[str, Any]],
@@ -536,6 +597,7 @@ def update_object_tracks(
     iou_threshold: float = 0.3,
     max_age: int = 5,
     hold_labels: frozenset[str] | set[str] = frozenset(),
+    has_changed_pixels: Callable[[dict[str, Any]], bool] | None = None,
 ) -> list[dict[str, Any]]:
     """Assign/refresh stable track ids for ``detections`` on ``camera_id``.
 
@@ -553,7 +615,11 @@ def update_object_tracks(
     this, a face interval longer than ``max_age`` detection cycles would give
     the same face a new track id on every face pass, defeating every
     per-track guard (one stranger alert per track, one Review capture per
-    track, the identity cache)."""
+    track, the identity cache).
+
+    ``has_changed_pixels`` tells whether the picture changed inside a
+    detection's box. With it, an animal may be matched further from where it was
+    last seen than other objects (see ``ANIMAL_REACH_LENGTHS_PER_SECOND``)."""
     if not detections:
         # Still age out existing tracks on an empty cycle so a track that left
         # the frame is retired instead of lingering forever.
@@ -633,6 +699,30 @@ def update_object_tracks(
             assigned_detection_indices.add(detection_index)
             matched_track_ids.add(track["id"])
 
+        # A walking animal is further away than that by the next check.
+        animal_candidates: list[tuple[float, int, int]] = []
+        for detection_index, detection in enumerate(detections):
+            label = _label_key(detection)
+            if (
+                has_changed_pixels is None or detection_index in assigned_detection_indices
+                or label not in ANIMAL_LABELS or not has_changed_pixels(detection)
+            ):
+                continue
+            for track_index, track in enumerate(tracks):
+                if track["label"] != label or track["id"] in matched_track_ids:
+                    continue
+                distance = _animal_match_distance(detection, track, now)
+                if distance is not None:
+                    animal_candidates.append((distance, detection_index, track_index))
+        animal_candidates.sort()
+        for _distance, detection_index, track_index in animal_candidates:
+            track = tracks[track_index]
+            if detection_index in assigned_detection_indices or track["id"] in matched_track_ids:
+                continue
+            assignments[detection_index] = track
+            assigned_detection_indices.add(detection_index)
+            matched_track_ids.add(track["id"])
+
         # A detection nothing matched may be a parked car that was lost for a
         # while: give it its old track back (see REVIVE_SECONDS).
         revived_indices: set[int] = set()
@@ -696,6 +786,7 @@ def update_object_tracks(
                 best_track["hits"] += 1
                 best_track["misses"] = 0
                 best_track["last_ts"] = now
+                best_track["best_confidence"] = max(float(best_track.get("best_confidence") or 0.0), _confidence(detection))
                 matched_track_ids.add(best_track["id"])
                 detection["track_id"] = best_track["id"]
                 detection["track_age"] = best_track["hits"]
@@ -710,6 +801,9 @@ def update_object_tracks(
                 # How many boxes that was measured over (internal: the
                 # classifier trusts a short history less).
                 detection["_track_history"] = len(boxes_hist)
+                change = _recent_change(best_track)
+                if change is not None:
+                    detection["_track_shift"] = change[1]
                 # This cycle's centre and the previous one, so a behavioural
                 # consumer (line-crossing) can test the ``prev -> curr`` step
                 # without reaching into tracker state. ``None`` prev on the
@@ -733,6 +827,7 @@ def update_object_tracks(
                     "misses": 0,
                     "first_ts": now,
                     "last_ts": now,
+                    "best_confidence": _confidence(detection),
                 })
                 matched_track_ids.add(track_id)
                 detection["track_id"] = track_id
