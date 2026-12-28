@@ -1,0 +1,14 @@
+# Starting settings for the demo server. Docker copies this file into the data
+# volume on the first start after each reset. Everything else is set by seed.py.
+server:
+  host: 0.0.0.0
+  port: 8080
+
+auth:
+  enabled: true
+  # cloudflared's fixed address on the "inside" network (docker-compose.yml).
+  # Without it every visitor would share one address for sign-in limits.
+  trusted_proxies: ["172.30.99.3"]
+
+storage:
+  database: /data/daygle_ai_camera.sqlite3

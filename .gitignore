@@ -57,3 +57,6 @@ venv/
 .DS_Store
 Thumbs.db
 *.log
+
+# demo/demo.sh
+demo/.lock

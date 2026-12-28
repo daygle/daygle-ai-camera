@@ -1,0 +1,106 @@
+# Public demo of Daygle AI Camera, for app reviewers. See README.md.
+#
+# The demo's administrator login is given to people you don't know, so the
+# server sits on a network with no way out: it cannot reach the internet, the
+# host or anything on the host's own network. Only two services have a foot on
+# both sides: cloudflared, which lets visitors in, and ntfy-relay, which can
+# only pass alerts on to ntfy.sh.
+name: daygle-demo
+
+services:
+  # Runs once: downloads the sample clips and the detection model.
+  prepare:
+    image: daygle-ai-camera:latest
+    build: ..
+    user: root
+    entrypoint: ["python", "/demo/prepare.py"]
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ./prepare.py:/demo/prepare.py:ro
+      - videos:/videos
+      - models:/app/models
+    networks: [outside]
+
+  cameras:
+    image: bluenviron/mediamtx:1.23.0-ffmpeg
+    restart: unless-stopped
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+      - videos:/videos:ro
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    networks: [inside]
+
+  daygle:
+    image: daygle-ai-camera:latest
+    build: ..
+    restart: unless-stopped
+    volumes:
+      - ./server.yaml:/app/config.example.yaml:ro
+      - data:/data
+      - models:/app/models
+    extra_hosts:
+      - "ntfy.sh:172.30.99.4"
+    mem_limit: 2g
+    cpus: 2
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    networks:
+      inside:
+        ipv4_address: 172.30.99.2
+
+  # Runs once after each reset: creates the logins, cameras and alerts.
+  seed:
+    image: daygle-ai-camera:latest
+    entrypoint: ["python", "/demo/seed.py"]
+    environment:
+      DEMO_ADMIN_USER: ${DEMO_ADMIN_USER:?run ./demo.sh start}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?run ./demo.sh start}
+      DEMO_VIEWER_USER: ${DEMO_VIEWER_USER:?run ./demo.sh start}
+      DEMO_VIEWER_PASSWORD: ${DEMO_VIEWER_PASSWORD:?run ./demo.sh start}
+      DEMO_NTFY_TOPIC: ${DEMO_NTFY_TOPIC:?run ./demo.sh start}
+    volumes:
+      - ./seed.py:/demo/seed.py:ro
+    depends_on:
+      daygle:
+        condition: service_healthy
+    networks: [inside]
+
+  ntfy-relay:
+    image: alpine/socat:1.8.1.3
+    restart: unless-stopped
+    command: ["TCP-LISTEN:443,fork,reuseaddr,max-children=20", "TCP:ntfy.sh:443"]
+    networks:
+      inside:
+        ipv4_address: 172.30.99.4
+      outside:
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks:
+      inside:
+        ipv4_address: 172.30.99.3
+      outside:
+
+networks:
+  inside:
+    internal: true
+    driver_opts:
+      # "internal" alone still lets a container reach the host itself.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+  outside:
+
+volumes:
+  data:
+  models:
+  videos:

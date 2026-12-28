@@ -119,6 +119,8 @@ def world(tmp_path, monkeypatch):
     def retry(minutes: float = 0) -> None:
         alert_outbox.retry_due(now=time.time() + minutes * 60 + 1)
 
+    # An earlier test may have left a delivery it never finished under way.
+    alert_outbox._in_flight.clear()
     reachable(mail=True, push=True)
     yield SimpleNamespace(
         database=database, dispatch=alert_dispatch, outbox=alert_outbox, pools=postprocess_pool,

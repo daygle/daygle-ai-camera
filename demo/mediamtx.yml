@@ -1,0 +1,20 @@
+# The pretend cameras: one endless RTSP stream for each clip prepare.py made.
+logLevel: warn
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+moq: no
+
+pathDefaults:
+  runOnInit: >-
+    ffmpeg -hide_banner -loglevel error -re -stream_loop -1
+    -i /videos/$MTX_PATH.mp4 -c copy -f rtsp -rtsp_transport tcp
+    rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH
+  runOnInitRestart: yes
+
+paths:
+  parking-lot:
+  visitor-parking:
+  hallway:
