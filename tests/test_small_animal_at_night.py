@@ -314,7 +314,8 @@ def test_a_person_is_kept_without_such_a_close_up(person, animal):
     assert person in drop_people_boxed_as_animals([person, animal], [person, animal])
 
 
-def test_region_boost_notes_the_person_its_close_up_saw_there():
+@pytest.mark.parametrize('person', ['person', 'human'])  # a custom model may say either
+def test_region_boost_notes_the_person_its_close_up_saw_there(person):
     from app.region_detection import detect_with_region_boost
 
     mask = np.zeros((480, 640), bool)
@@ -325,9 +326,9 @@ def test_region_boost_notes_the_person_its_close_up_saw_there():
             box = {'x': 0.4, 'y': 0.4, 'width': 0.1, 'height': 0.2}
             return [
                 {'label': 'cat', 'confidence': 0.8, 'box': dict(box)},
-                {'label': 'person', 'confidence': 0.6, 'box': dict(box)},
+                {'label': person, 'confidence': 0.6, 'box': dict(box)},
                 {'label': 'dog', 'confidence': 0.7, 'box': {**box, 'x': 0.8}},
             ]
 
     found = detect_with_region_boost(Detector(), np.zeros((2160, 3840, 3), np.uint8), mask, [], confidence=0.3)
-    assert {det['label']: det.get('_zoomed_person') for det in found} == {'cat': 0.6, 'dog': 0.0, 'person': None}
+    assert {det['label']: det.get('_zoomed_person') for det in found} == {'cat': 0.6, 'dog': 0.0, person: None}

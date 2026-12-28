@@ -24,6 +24,7 @@ from typing import Any
 
 from app.box_geometry import box_tuple
 from app.detector import CONTAINMENT_THRESHOLD, is_column_part, is_farther_subject, is_small_part, is_stacked_split
+from app.zone_schema import canonical_label
 
 
 logger = logging.getLogger('daygle.ai.detection')
@@ -229,7 +230,7 @@ def _covered_by_another(detection: dict[str, Any], others: list[dict[str, Any]])
 
 
 def _is_person(detection: dict[str, Any]) -> bool:
-    return str(detection.get('label') or '').strip().lower() == 'person'
+    return canonical_label(detection.get('label')) == 'person'
 
 
 def _boxes_touch(a: dict[str, float], b: dict[str, float]) -> bool:
