@@ -133,6 +133,7 @@ function snapshotRow(event) {
     actions.push(`<button class="secondary activity-item-action activity-item-action-icon activity-item-action-delete" data-delete-snapshot="${escapeHtml(String(event.id))}" type="button" title="Delete" aria-label="Delete snapshot for event ${escapeHtml(String(event.id))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>`);
   }
   actions.push(`<a class="secondary activity-item-action activity-item-action-icon activity-item-action-snapshot" href="${snapshotUrl}" target="_blank" rel="noopener" title="Open" aria-label="Open snapshot for event ${escapeHtml(String(event.id))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></a>`);
+  actions.push(eventPlayAction(event));
   return `
     <article class="snapshot-row ${typeClass}" data-snapshot-row="${escapeHtml(String(event.id))}">
       <a class="snapshot-row-thumb" href="${snapshotUrl}" target="_blank" rel="noopener" aria-label="Open snapshot for event ${escapeHtml(String(event.id))}">
@@ -342,6 +343,7 @@ function snapshotsQueryString(query) {
   if (query.q) params.set('q', query.q);
   if (query.camera_id) params.set('camera_id', query.camera_id);
   if (query.label) params.set('label', query.label);
+  if (query.ai_tag) params.set('ai_tag', query.ai_tag);
   if (query.face) params.set('face', query.face);
   if (query.alerted_only) params.set('alerted_only', 'true');
   if (query.false_positive) params.set('false_positive', query.false_positive);

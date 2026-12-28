@@ -269,22 +269,6 @@ function alertBadgeTitle(event) {
     : 'An alert notification was fired for this event';
 }
 
-// The clip this event links to, as /api/events describes it: the row links to
-// event.recording_id, and event.recordings carries that clip's media_ready flag
-// - the same flag the recordings page disables its Play button on. A payload
-// without the list reads as ready, so a playable clip is never disabled.
-function eventRecording(event) {
-  if (event.recording_id == null || !Array.isArray(event.recordings)) return null;
-  return event.recordings.find(
-    (recording) => recording && String(recording.id) === String(event.recording_id),
-  ) || null;
-}
-
-function eventRecordingPreparing(event) {
-  const recording = eventRecording(event);
-  return Boolean(recording && recording.media_ready === false);
-}
-
 function renderEventRow(event) {
   const created = event.created_at || '';
   const camera = eventCameraLabel(event);
@@ -320,14 +304,7 @@ function renderEventRow(event) {
   if (event.has_snapshot) {
     actions.push(`<a class="secondary activity-item-action activity-item-action-icon activity-item-action-snapshot" href="/api/events/${encodeURIComponent(event.id)}/snapshot" target="_blank" rel="noopener" title="Snapshot" aria-label="Open snapshot for event ${escapeHtml(String(event.id))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></a>`);
   }
-  if (event.recording_id != null) {
-    // A clip still being written cannot play yet, so the row shows the same
-    // disabled "Preparing..." action the recordings page uses instead of a link
-    // that would land on a recording which is not ready.
-    actions.push(eventRecordingPreparing(event)
-      ? '<button class="secondary activity-item-action activity-item-action-icon" disabled title="Preparing..." aria-label="Preparing recording"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></button>'
-      : `<a class="secondary activity-item-action activity-item-action-icon activity-item-action-play" href="/recordings/${encodeURIComponent(event.recording_id)}" title="Play" aria-label="Open recording for event ${escapeHtml(String(event.id))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg></a>`);
-  }
+  actions.push(eventPlayAction(event));
   const recordingAction = actions.filter(Boolean).length ? actions.join('') : '<span class="muted">-</span>';
   return `
     <tr class="activity-table-row ${typeClass}" data-event-row="${escapeHtml(String(event.id))}">
@@ -563,6 +540,7 @@ function eventsQueryString(query) {
   if (query.q) params.set('q', query.q);
   if (query.camera_id) params.set('camera_id', query.camera_id);
   if (query.label) params.set('label', query.label);
+  if (query.ai_tag) params.set('ai_tag', query.ai_tag);
   if (query.face) params.set('face', query.face);
   if (query.alerted_only) params.set('alerted_only', 'true');
   if (query.ai_check) params.set('ai_check', query.ai_check);

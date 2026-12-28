@@ -36,6 +36,33 @@ const CAMERAS = [{
   },
 }];
 
+test('a snapshot plays the recording it came from, once that is ready', async () => {
+  const snapshot = (id, recordingId, mediaReady) => ({
+    id, created_at: '2026-01-01T10:00:00Z', has_snapshot: true, source: 'camera', metadata: { camera_name: 'Front' },
+    detections: [{ label: 'cat', confidence: 0.9 }], recording_id: recordingId,
+    recordings: recordingId == null ? [] : [{ id: recordingId, media_ready: mediaReady }],
+  });
+  const page = await loadPage('snapshots.html', {
+    url: 'http://camera.test/snapshots',
+    api: {
+      'GET /api/snapshots': { items: [snapshot(1, 11, true), snapshot(2, 12, false), snapshot(3, null)], next_cursor: null },
+      'GET /api/library/facets': {},
+    },
+  });
+  try {
+    const row = (id) => page.$(`[data-snapshot-row="${id}"]`);
+    const play = row(1).querySelector('.activity-item-action-play');
+    assert.equal(play.getAttribute('href'), '/recordings/11');
+    assert.equal(play.title, 'Play');
+    assert.equal(row(2).querySelector('.activity-item-action-play'), null);
+    assert.equal(row(2).querySelector('[aria-label="Preparing recording"]').disabled, true);
+    assert.equal(row(3).querySelector('.activity-item-action-play, [aria-label="Preparing recording"]'), null);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
+  }
+});
+
 test('snapshot row actions are icon-only, like Recordings', async () => {
   const event = {
     id: 7, created_at: '2026-01-01T10:00:00Z', has_snapshot: true, source: 'camera',

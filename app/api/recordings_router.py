@@ -18,6 +18,7 @@ from app.camera_config import normalize_camera_id
 from app.config_facades import effective_cameras_config, effective_recording_config
 from app.db.recordings import SavedRecordingError
 from app.deps import get_database
+from app.label_groups import expand_label_filter
 from app.pagination import decode_cursor, encode_cursor
 from app.media_utils import (
     _recording_timeline_segment,
@@ -142,7 +143,7 @@ def _visible_recording(user: dict, db, recording_id: int) -> dict:
 @router.get('/api/recordings')
 def recordings(
     request: Request,
-    label: str | None = None,
+    label: str | None = Query(None, description='Object labels, comma-separated; group:<name> is every object in that group.'),
     camera_id: str | None = None,
     limit: int = Query(100, ge=1, le=500),
     cursor: str | None = Query(None),
@@ -154,6 +155,8 @@ def recordings(
     face: str | None = Query(None, max_length=200, description='Recognised face: any, unknown, id:<person_id> or name:<name>.'),
     q: str | None = Query(None, max_length=300, description='Keywords; every word must be the recording or event id or appear in the camera, a label, or a linked event (zone, AI tag/description, face name).'),
     false_positive: str | None = Query(None, pattern='^(only|hide)$', description='False positives: only to list just them, hide to leave them out.'),
+    ai_tag: str | None = Query(None, max_length=200, description='A tag the AI model gave, whatever the detector called the object.'),
+    label_source: str | None = Query(None, pattern='^detected$', description='detected: label matches only detected objects. Default: AI tags too, as older apps expect.'),
     saved_only: bool = False,
     db=Depends(get_database),
 ):
@@ -173,7 +176,7 @@ def recordings(
     session_role = str(user.get('role') or '').strip().lower()
     labels: list[str] | None = None
     if label:
-        labels = [part.strip().lower() for part in str(label).split(',') if part.strip()]
+        labels = [item for part in str(label).split(',') if part.strip() for item in expand_label_filter(part.lower())]
     cursor_scope = 'saved-recordings' if saved_only else 'recordings'
     try:
         decoded = decode_cursor(cursor, cursor_scope, sort) if cursor else None
@@ -195,6 +198,8 @@ def recordings(
         face=face,
         false_positive=false_positive,
         saved_only=saved_only,
+        ai_tag=ai_tag,
+        detected_only=label_source == 'detected',
     )
     return {
         'items': results,

@@ -79,6 +79,8 @@ const WEB_SHARED_GLOBALS = {
   SOUND_CLASS_IDS: 'readonly',
   aiTagPills: 'readonly',
   aiDescriptionTip: 'readonly',
+  // web/utils.js - the Play action on an Events or Snapshots row.
+  eventPlayAction: 'readonly',
   // web/utils.js - false-positive badge and admin toggle (events, snapshots,
   // recordings; app/false_positives.py).
   eventFalsePositive: 'readonly',

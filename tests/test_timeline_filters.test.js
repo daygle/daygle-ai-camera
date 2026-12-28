@@ -86,6 +86,25 @@ function matching(sandbox, query) {
   return vm.runInContext('__recordings.filter((r) => matchesTimelineFilters(r, __query)).map((r) => r.id)', sandbox);
 }
 
+test('detected objects and AI tags are matched and listed apart', () => {
+  const sandbox = createSandbox();
+  const tags = (list) => ({ metadata: { ai_description: { tags: list } } });
+  sandbox.__recordings = [
+    { id: 21, labels: ['cat'], ai_labels: [], detections: [{ label: 'cat' }], events: [tags(['Cat', 'bowl'])] },
+    { id: 22, labels: ['dog'], ai_labels: ['cat'], detections: [{ label: 'dog' }] },
+  ];
+  const ids = (query) => {
+    sandbox.__query = { ...vm.runInContext('libraryDefaultQuery()', sandbox), ...query };
+    return Array.from(vm.runInContext('__recordings.filter((r) => matchesTimelineFilters(r, __query)).map((r) => r.id)', sandbox));
+  };
+  assert.deepEqual(ids({ label: 'cat' }), [21]);
+  assert.deepEqual(ids({ ai_tag: 'cat' }), [21, 22], 'a tag naming a detected object still counts');
+  assert.deepEqual(ids({ ai_tag: 'cat', label: 'dog' }), [22]);
+  const facets = JSON.parse(vm.runInContext('JSON.stringify(timelineFacets(__recordings))', sandbox));
+  assert.deepEqual(facets.labels, [{ value: 'cat', count: 1 }, { value: 'dog', count: 1 }]);
+  assert.deepEqual(facets.ai_tags, [{ value: 'bowl', count: 1 }, { value: 'cat', count: 2 }]);
+});
+
 test('a clip is found by its own id or its event id, exactly', () => {
   const sandbox = createSandbox();
   for (const [q, ids] of [['#2', [2]], ['2', [2]], ['#12', [3]], ['#1', [1]], ['#99', []], ['#', []], ['#10 parcel', [1]], ['#11 parcel', []]]) {
@@ -111,7 +130,7 @@ test('the Timeline mounts the shared bar without its range, camera or sort', asy
     assert.equal(shown('Camera'), false, 'the day picker already has its own camera');
     assert.equal(shown('Sort'), false);
     assert.equal(bar.querySelector('[aria-label="Time range"]').hidden, true, 'the day is the range');
-    assert.equal(shown('Label'), true);
+    assert.equal(shown('Detected'), true);
     assert.equal(page.$('#timelineFilterSelect'), null);
     // Facets come from the loaded day, not the library facets API.
     assert.equal(page.requestsTo('GET', '/api/library/facets').length, 0);
@@ -153,14 +172,15 @@ test('timeline details keep detection counts and the motion badge', async () => 
   }
 });
 
-test('type, label, face, alerted-only and keyword filters narrow the day', () => {
+test('type, label, AI tag, face, alerted-only and keyword filters narrow the day', () => {
   const sandbox = createSandbox();
   assert.deepEqual(matching(sandbox, {}), [1, 2, 3]);
   assert.deepEqual(matching(sandbox, { type: 'motion' }), [2]);
   assert.deepEqual(matching(sandbox, { type: 'sound' }), [3]);
   assert.deepEqual(matching(sandbox, { type: 'object' }), [1]);
   assert.deepEqual(matching(sandbox, { label: 'person' }), [1]);
-  assert.deepEqual(matching(sandbox, { label: 'parcel' }), [1], 'AI tags are labels too');
+  assert.deepEqual(matching(sandbox, { label: 'parcel' }), [], 'an AI tag is not a detection');
+  assert.deepEqual(matching(sandbox, { ai_tag: 'parcel' }), [1]);
   assert.deepEqual(matching(sandbox, { label: 'motion' }), [2]);
   assert.deepEqual(matching(sandbox, { face: 'id:7' }), [1]);
   assert.deepEqual(matching(sandbox, { face: 'unknown' }), [2]);
@@ -170,13 +190,14 @@ test('type, label, face, alerted-only and keyword filters narrow the day', () =>
   assert.deepEqual(matching(sandbox, { q: 'driveway dog' }), []);
 });
 
-test('Label and Face options come from the loaded day', () => {
+test('Detected, AI Tag and Face options come from the loaded day', () => {
   const sandbox = createSandbox();
   sandbox.__recordings = [person, motion, sound];
   const facets = JSON.parse(vm.runInContext('JSON.stringify(timelineFacets(__recordings))', sandbox));
   const labels = Object.fromEntries(facets.labels.map((item) => [item.value, item]));
   assert.equal(labels.person.count, 1);
-  assert.equal(labels.parcel.ai, true);
+  assert.equal(labels.parcel, undefined);
+  assert.ok(facets.ai_tags.some((item) => item.value === 'parcel' && item.count === 1));
   assert.equal(labels.motion, undefined, 'Motion is offered once, as an extra label');
   assert.deepEqual(facets.faces.people, [{ value: 'id:7', name: 'Alice', count: 1 }]);
   assert.equal(facets.faces.unknown, 1);

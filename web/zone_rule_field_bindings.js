@@ -84,9 +84,12 @@ function bindRuleFields() {
         // (a full re-render would steal focus while tabbing between fields).
         const shown = rule[ruleKey];
         inp.value = shown == null ? '' : (ruleKey.endsWith('_box_area') ? percentValue(shown) : shown);
-        const label = document.querySelector(`[data-zone-rule-limits-toggle="${inp.dataset[datasetKey]}"] span`);
+        const badge = document.querySelector(`[data-zone-rule-limits-toggle="${inp.dataset[datasetKey]}"] .zone-rule-limits-count`);
         const count = objectBoxLimitCount(rule);
-        if (label) label.textContent = count ? `Size & Shape · ${count}` : 'Size & Shape';
+        if (badge) {
+          badge.textContent = count;
+          badge.hidden = !count;
+        }
         markZoneUnsaved();
       });
     });

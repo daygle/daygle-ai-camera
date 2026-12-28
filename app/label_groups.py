@@ -150,6 +150,27 @@ def refresh_label_groups() -> None:
         _cache = effective_label_groups()
 
 
+# How the library filters (Events, Recordings, Snapshots) name a group in their
+# ``label`` parameter. The prefix keeps the group apart from an object or AI tag
+# with the same name, such as an "animal" tag beside the "animal" group.
+GROUP_FILTER_PREFIX = 'group:'
+
+
+def expand_label_filter(value: str) -> list[str]:
+    """The labels one library ``label`` filter value stands for.
+
+    ``group:<name>`` is the group's current members; anything else is itself. A
+    group that no longer exists stays as typed, so it matches nothing rather
+    than dropping the filter and listing everything.
+    """
+    token = str(value or '').strip()
+    if token.lower().startswith(GROUP_FILTER_PREFIX):
+        members = cached_label_groups().get(_canonical_token(token[len(GROUP_FILTER_PREFIX):]))
+        if members:
+            return sorted(members)
+    return [token]
+
+
 # Zone sub-rules that carry their own ``labels`` allow-list.
 _ZONE_LABEL_RULES: tuple[str, ...] = ('tripwire', 'loiter', 'time_of_day', 'activity_spike')
 # Zone sub-rules whose labels live in more than one list (co-presence keeps its

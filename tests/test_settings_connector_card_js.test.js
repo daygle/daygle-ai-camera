@@ -28,9 +28,9 @@ function fastPolling(window) {
   window.Date.now = () => realNow() + window.testClock.offset;
 }
 
-async function settingsPage(api) {
+async function settingsPage(api, tab = '') {
   const page = await loadPage('settings.html', {
-    url: 'http://camera.test/settings',
+    url: `http://camera.test/settings${tab}`,
     beforeScripts: fastPolling,
     api: { [`GET ${CONNECTOR}`]: KNOWN, ...api },
   });
@@ -51,6 +51,72 @@ test('a known status renders the update offer', async () => {
       version: 'Version: 2025.1.0 (latest 2025.2.0)',
     });
     assert.equal(page.$('#updateCloudflareConnectorBtn').style.display, '');
+  } finally {
+    page.close();
+  }
+});
+
+const DUE = {
+  installed_version: '2025.2.0', latest_version: null, update_available: null, can_update: false,
+  unavailable_reason: 'Check for updates first.', check_due: true,
+};
+const NEWEST = { ...DUE, latest_version: '2025.2.0', update_available: false, can_update: true, unavailable_reason: null, check_due: false };
+
+test('opening the Network tab checks for a newer release once, and other tabs do not', async () => {
+  const page = await settingsPage({ [`GET ${CONNECTOR}`]: DUE, [`POST ${CONNECTOR}/check`]: NEWEST });
+  try {
+    assert.equal(page.requestsTo('POST', `${CONNECTOR}/check`).length, 0, 'nothing is asked while the tab is closed');
+    page.click('#tab-network');
+    assert.equal(page.card().state, 'Checking For Updates…');
+    assert.equal(page.$('#checkCloudflareConnectorBtn').disabled, true);
+    await page.settle();
+    assert.deepEqual(page.card(), {
+      state: 'Connector Up To Date',
+      detail: 'Cloudflared 2025.2.0 is the newest release.',
+      version: 'Version: 2025.2.0',
+    });
+    assert.equal(page.$('#checkCloudflareConnectorBtn').disabled, false);
+    page.click('#tab-detection');
+    page.click('#tab-network');
+    await page.settle();
+    assert.equal(page.requestsTo('POST', `${CONNECTOR}/check`).length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+test('a page loaded straight on the Network tab checks too, and a refused check is not repeated', async () => {
+  const page = await settingsPage({ [`GET ${CONNECTOR}`]: DUE, [`POST ${CONNECTOR}/check`]: refused('Forbidden.') }, '#network');
+  try {
+    assert.deepEqual(page.card(), {
+      state: 'Connector Check Failed',
+      detail: 'The check did not run: Forbidden.',
+      version: 'Version: 2025.2.0',
+    });
+    page.click('#tab-detection');
+    page.click('#tab-network');
+    await page.settle();
+    assert.equal(page.requestsTo('POST', `${CONNECTOR}/check`).length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+test('a failed check gives its reason once', async () => {
+  const error = 'Could not check GitHub for a newer cloudflared.';
+  const page = await settingsPage({ [`GET ${CONNECTOR}`]: { ...DUE, check_due: false, error, unavailable_reason: error } });
+  try {
+    assert.equal(page.card().detail, error);
+  } finally {
+    page.close();
+  }
+});
+
+test('a release newer than the one just installed is offered', async () => {
+  const update = { ok: true, finished_at: 1, version: '2025.1.0' };
+  const page = await settingsPage({ [`GET ${CONNECTOR}`]: { ...KNOWN, update } });
+  try {
+    assert.equal(page.card().state, 'Connector Update Available');
   } finally {
     page.close();
   }

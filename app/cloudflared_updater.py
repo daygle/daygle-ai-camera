@@ -74,6 +74,10 @@ _MACHINE_ALIASES = {
 SYSTEM_BINARY = Path('/usr/local/bin/cloudflared')
 
 CHECK_TIMEOUT_SECONDS = 15.0
+# How long a release check stays fresh. Opening the settings card asks GitHub
+# again only after this, and sooner after a check that failed.
+CHECK_FRESH_SECONDS = 6 * 60 * 60
+CHECK_RETRY_SECONDS = 10 * 60
 # The download is ~38 MB; allow for a slow link.
 UPDATE_TIMEOUT_SECONDS = 600
 LOG_TAIL_LINES = 80
@@ -152,6 +156,7 @@ class CloudflaredUpdater:
         *,
         which: Callable[[str], str | None] = shutil.which,
         run: Callable[..., Any] = subprocess.run,
+        clock: Callable[[], float] = time.monotonic,
         popen: Callable[..., Any] = subprocess.Popen,
         fetch: Callable[[str], Any] = _fetch_json,
         is_root: Callable[[], bool] | None = None,
@@ -163,6 +168,7 @@ class CloudflaredUpdater:
         self._tunnel_provider = tunnel_provider or (lambda: None)
         self._which = which
         self._run = run
+        self._clock = clock
         self._popen = popen
         self._fetch = fetch
         self._is_root = is_root or (lambda: hasattr(os, 'geteuid') and os.geteuid() == 0)
@@ -176,6 +182,7 @@ class CloudflaredUpdater:
         # Latest release this server has seen. Kept between requests so the
         # card renders the last check without asking GitHub again.
         self._release: dict[str, Any] = {'latest_version': None, 'sha256': None, 'error': None}
+        self._checked_at: float | None = None
         self._update: dict[str, Any] = {
             'running': False, 'started_at': None, 'finished_at': None, 'ok': None,
             'error': None, 'warning': None, 'version': None, 'restarted_tunnel': None,
@@ -263,6 +270,22 @@ class CloudflaredUpdater:
 
     # -- status ------------------------------------------------------------
 
+    def _check_due(self, installed: str | None) -> bool:
+        """Whether opening the card should look the newest release up again.
+
+        Never without an installed connector to compare: a server that does not
+        use the tunnel makes no request to GitHub unless the button is pressed.
+        """
+        if not installed or self.arch() is None:
+            return False
+        with self._lock:
+            if self._update['running']:
+                return False
+            if self._checked_at is None:
+                return True
+            fresh = CHECK_RETRY_SECONDS if self._release['error'] else CHECK_FRESH_SECONDS
+            return self._clock() - self._checked_at >= fresh
+
     def status(self) -> dict[str, Any]:
         binary = self.binary()
         installed = self.installed_version()
@@ -287,6 +310,7 @@ class CloudflaredUpdater:
             'latest_version': latest,
             'update_available': available,
             'error': release['error'],
+            'check_due': self._check_due(installed),
             'install_path': target,
             'can_update': reason is None,
             'unavailable_reason': reason,
@@ -296,8 +320,10 @@ class CloudflaredUpdater:
     # -- release check -----------------------------------------------------
 
     def check(self) -> dict[str, Any]:
-        """Look up the newest release. Called only from the card's button."""
+        """Look up the newest release: the card's button, or opening the card when due."""
         self._refresh_release()
+        with self._lock:
+            self._checked_at = self._clock()
         return self.status()
 
     def _refresh_release(self) -> None:

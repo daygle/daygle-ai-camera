@@ -8,6 +8,7 @@ from fastapi.responses import Response
 
 from app.auth_gates import require_admin, require_user
 from app.deps import get_database
+from app.label_groups import cached_label_groups, expand_label_filter
 from app.request_helpers import DbRowId, write_audit_log
 from app.media_utils import safe_storage_path, unlink_event_media
 from app.live_snapshot import (
@@ -52,7 +53,7 @@ def _scope_event_recordings(event: dict, user: dict) -> dict | None:
 @router.get('/api/events')
 def events(
     request: Request,
-    label: str | None = None,
+    label: str | None = Query(None, description='An object label, or group:<name> for every object in that group.'),
     limit: int = Query(100, ge=1, le=500),
     cursor: str | None = Query(None),
     alerted_only: bool = False,
@@ -67,6 +68,7 @@ def events(
                                  description='AI verification verdict: filtered, confirmed or unverified; or the '
                                              'per-detection verdict: object_confirmed or object_rejected.'),
     false_positive: str | None = Query(None, pattern='^(only|hide)$', description='False positives: only to list just them, hide to leave them out.'),
+    ai_tag: str | None = Query(None, max_length=200, description='A tag the AI model gave, whatever the detector called the object.'),
     db=Depends(get_database),
 ):
     user = require_user(request)
@@ -76,7 +78,7 @@ def events(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     owner_user_id = None if str(user.get('role') or '').lower() == 'admin' else int(user['id'])
     event_list, next_cursor = db.search_events_page(
-        label=label,
+        label=expand_label_filter(label) if label else None,
         limit=limit,
         alerted_only=alerted_only,
         with_recording=with_recording,
@@ -90,6 +92,7 @@ def events(
         sort=sort,
         ai_check=ai_check,
         false_positive=false_positive,
+        ai_tag=ai_tag,
     )
     scoped = [_scope_event_recordings(event, user) for event in event_list]
     return {
@@ -109,14 +112,16 @@ def library_facets(
     until: str | None = Query(None),
     db=Depends(get_database),
 ):
-    """Label and face options for the shared filter bar (web/library_filters.js).
+    """Label, group, AI tag and face options for the shared filter bar (web/library_filters.js).
 
     Counts cover the requested time window and honour the viewer's recording
     scope, so a viewer never sees labels or faces from another user's clips.
     """
     user = require_user(request)
     owner_user_id = None if str(user.get('role') or '').lower() == 'admin' else int(user['id'])
-    return db.library_facets(kind, since=since, until=until, owner_user_id=owner_user_id)
+    return db.library_facets(
+        kind, since=since, until=until, owner_user_id=owner_user_id, label_groups=cached_label_groups(),
+    )
 
 
 @router.get('/api/event-search')

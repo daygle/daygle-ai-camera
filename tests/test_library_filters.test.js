@@ -234,6 +234,103 @@ test('recordings map the window to started_after/before and type to source_type'
     page.close();
   }
 });
+test('the Detected filter lists object groups first and sends the chosen one on every page', async () => {
+  const facets = {
+    labels: [{ value: 'cat', count: 2, ai: false }],
+    ai_tags: [{ value: 'animal', count: 1 }],
+    groups: [{ value: 'animal', count: 3 }],
+    faces: { people: [], unknown: 0 },
+  };
+  for (const name of Object.keys(LIBRARY_PAGES)) {
+    const page = await libraryPage(name, '', { 'GET /api/library/facets': facets });
+    try {
+      const select = page.$(`#${name}-filter-label`);
+      const sections = Array.from(select.querySelectorAll('optgroup'));
+      assert.deepEqual(sections.map((group) => group.label), ['Groups', 'Detections'], name);
+      assert.deepEqual(Array.from(sections[0].children).map((option) => [option.value, option.textContent]), [['group:animal', 'Animal (3)']]);
+
+      page.input(select, 'group:animal', 'change');
+      await page.settle();
+      assert.equal(lastListQuery(page, name).get('label'), 'group:animal', name);
+      assert.equal(page.$('[data-library-chip="label"]').textContent, 'Group: Animal×');
+      assert.equal(new URLSearchParams(page.window.location.search).get('label'), 'group:animal');
+    } finally {
+      page.close();
+    }
+  }
+});
+
+test('detected objects and AI tags are separate filters on every page', async () => {
+  const facets = {
+    // Recordings also lists tag-only entries in labels, for older apps.
+    labels: [{ value: 'cat', count: 2, ai: false }, { value: 'red car', count: 1, ai: true }],
+    ai_tags: [{ value: 'cat', count: 3 }, { value: 'red car', count: 1 }],
+    groups: [],
+    faces: { people: [], unknown: 0 },
+  };
+  const options = (select) => Array.from(select.options).map((option) => option.textContent);
+  for (const name of Object.keys(LIBRARY_PAGES)) {
+    const page = await libraryPage(name, '', { 'GET /api/library/facets': facets });
+    try {
+      const detected = page.$(`#${name}-filter-label`);
+      const tag = page.$(`#${name}-filter-ai-tag`);
+      assert.equal(options(detected).includes('Cat (2)'), true, name);
+      assert.equal(options(detected).some((text) => text.startsWith('Red Car')), false, `${name}: a tag is not a detection`);
+      assert.deepEqual(options(tag), ['All AI Tags', 'Cat (3)', 'Red Car (1)'], name);
+      assert.equal(tag.closest('label').hidden, false);
+
+      page.input(tag, 'cat', 'change');
+      await page.settle();
+      assert.equal(lastListQuery(page, name).get('ai_tag'), 'cat', name);
+      assert.equal(lastListQuery(page, name).get('label'), null, name);
+      page.input(detected, 'cat', 'change');
+      await page.settle();
+      assert.equal(lastListQuery(page, name).get('ai_tag'), 'cat', `${name}: both can be chosen together`);
+      assert.equal(lastListQuery(page, name).get('label'), 'cat', name);
+      assert.equal(lastListQuery(page, name).get('label_source'), name === 'recordings' ? 'detected' : null, name);
+      assert.equal(page.$('[data-library-chip="label"]').textContent, 'Detected: Cat×');
+      assert.equal(new URLSearchParams(page.window.location.search).get('ai_tag'), 'cat');
+      page.click('[data-library-chip="aiTag"]');
+      await page.settle();
+      assert.equal(lastListQuery(page, name).get('ai_tag'), null, name);
+      assert.equal(lastListQuery(page, name).get('label'), 'cat', name);
+    } finally {
+      page.close();
+    }
+  }
+});
+
+test('the AI Tag filter only shows when there is a tag to choose', async () => {
+  let page = await libraryPage('events');
+  try {
+    assert.equal(page.$('#events-filter-ai-tag').closest('label').hidden, true);
+  } finally {
+    page.close();
+  }
+  page = await libraryPage('events', '?ai_tag=red+car');
+  try {
+    assert.equal(lastListQuery(page, 'events').get('ai_tag'), 'red car');
+    assert.equal(page.$('#events-filter-ai-tag').closest('label').hidden, false);
+    assert.equal(page.$('[data-library-chip="aiTag"]').textContent, 'AI Tag: Red Car×');
+  } finally {
+    page.close();
+  }
+});
+
+test('a bookmarked group stays selected when the range holds none of it', async () => {
+  const page = await libraryPage('events', '?label=group:pet');
+  try {
+    assert.equal(lastListQuery(page, 'events').get('label'), 'group:pet');
+    const select = page.$('#events-filter-label');
+    assert.equal(select.value, 'group:pet');
+    assert.equal(select.selectedOptions[0].textContent, 'Pet (None in Range)');
+    assert.equal(page.$('[data-library-chip="label"]').textContent, 'Group: Pet×');
+    assert.equal(select.querySelector('optgroup'), null, 'no headings when there are no groups to list');
+  } finally {
+    page.close();
+  }
+});
+
 test('the collapsed panel counts its active filters and remembers being open', async () => {
   const page = await libraryPage('events');
   try {

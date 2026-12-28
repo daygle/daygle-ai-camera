@@ -282,3 +282,125 @@ def test_alerted_recording_ids_follow_the_alerted_only_rule(tmp_path):
     db.add_alert('2026-06-01T08:00:00+00:00', 'rule', ids['motion_front'], 'motion', 0.9, 'm', recording_id=via_clip)
     assert db.alerted_recording_ids([via_event, via_clip, quiet]) == {via_event, via_clip}
     assert db.alerted_recording_ids([]) == set()
+
+
+def test_object_groups_filter_every_library_page(tmp_path, monkeypatch):
+    """``label=group:<name>`` lists every object in the group, on all three pages."""
+    app_module, _ = _load_app(tmp_path, monkeypatch)
+    from app import label_groups
+    monkeypatch.setattr(label_groups, '_cache', None)  # restored afterwards: this test edits the groups
+    state = _m().state
+    server, thread, base_url = _server(app_module)
+    try:
+        admin = LocalClient(base_url)
+        _setup_admin(admin)
+        csrf = _login(admin)
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
+        ids, clips = {}, {}
+        for hour, (name, labels) in enumerate({
+            'both': ['cat', 'dog'], 'cat': ['cat'], 'bird': ['bird'], 'car': ['car'],
+        }.items()):
+            stamp = f'2026-06-01T0{hour}:00:00+00:00'
+            ids[name] = add_event(
+                state.database, created_at=stamp, source='rtsp', snapshot_path=snapshot_path,
+                detections=[_det(label) for label in labels], metadata={'camera_id': 'front'},
+            )
+            clips[name] = state.database.add_recording(
+                event_id=ids[name], camera_id='front', started_at=stamp, ended_at=stamp, created_at=stamp,
+                duration_seconds=5, file_path=f'{name}.mp4', thumbnail_path=None, source='rtsp',
+                trigger_type='object', trigger_label=labels[0],
+            )
+
+        def listed(path, label):
+            status, _h, page = admin.request(f'{path}?label={label}')
+            assert status == 200, page
+            return {item['id'] for item in page['items']}
+
+        def groups(kind):
+            status, _h, facets = admin.request(f'/api/library/facets?kind={kind}')
+            assert status == 200, facets
+            return {item['value']: item['count'] for item in facets['groups']}
+
+        for path, kind, rows in (
+            ('/api/events', 'events', ids), ('/api/snapshots', 'snapshots', ids), ('/api/recordings', 'recordings', clips),
+        ):
+            assert listed(path, 'group:animal') == {rows['both'], rows['cat'], rows['bird']}, path
+            assert listed(path, 'group:pet') == {rows['both'], rows['cat']}, path
+            assert listed(path, 'car') == {rows['car']}, path
+            assert listed(path, 'animal') == set(), f'{path}: a bare name is an object or tag, not the group'
+            assert listed(path, 'group:gone') == set(), f'{path}: a removed group never lists everything'
+            assert groups(kind) == {'animal': 3, 'pet': 2}, f'{kind}: a cat and a dog together count once'
+
+        # Editing the groups changes what footage already saved is listed under.
+        status, _h, body = admin.request(
+            '/api/settings/label_groups', method='PUT',
+            json_body={'groups': {'vehicle': ['car', 'truck'], 'water': ['boat']}}, headers={'X-CSRF-Token': csrf},
+        )
+        assert status == 200, body
+        assert listed('/api/events', 'group:vehicle') == {ids['car']}
+        assert listed('/api/events', 'group:animal') == set()
+        assert groups('events') == {'vehicle': 1}, 'a group with nothing in range is not offered'
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_detected_objects_and_ai_tags_filter_apart(tmp_path, monkeypatch):
+    """``ai_tag`` matches what the AI named and ``label`` what the detector found."""
+    app_module, _ = _load_app(tmp_path, monkeypatch)
+    state = _m().state
+    server, thread, base_url = _server(app_module)
+    try:
+        admin = LocalClient(base_url)
+        _setup_admin(admin)
+        _login(admin)
+        snapshot_path = state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'snap.png')
+        ids, clips = {}, {}
+        for hour, (name, (label, tags)) in enumerate({
+            'agreed': ('cat', ['Cat', 'bowl']), 'missed': ('dog', ['cat']), 'untagged': ('cat', []), 'other': ('car', ['bowl']),
+        }.items()):
+            stamp = f'2026-06-01T0{hour}:00:00+00:00'
+            ids[name] = add_event(
+                state.database, created_at=stamp, source='rtsp', snapshot_path=snapshot_path, detections=[_det(label)],
+                metadata={'camera_id': 'front', **({'ai_description': {'text': 'x', 'tags': tags}} if tags else {})},
+            )
+            clips[name] = state.database.add_recording(
+                event_id=ids[name], camera_id='front', started_at=stamp, ended_at=stamp, created_at=stamp,
+                duration_seconds=5, file_path=f'{name}.mp4', thumbnail_path=None, source='rtsp',
+                trigger_type='object', trigger_label=label,
+            )
+
+        def listed(path, query):
+            status, _h, page = admin.request(f'{path}?{query}')
+            assert status == 200, page
+            return {item['id'] for item in page['items']}
+
+        for path, kind, rows in (
+            ('/api/events', 'events', ids), ('/api/snapshots', 'snapshots', ids), ('/api/recordings', 'recordings', clips),
+        ):
+            detected = {rows['agreed'], rows['untagged']}
+            tagged = {rows['agreed'], rows['missed']}
+            source = '&label_source=detected'
+            assert listed(path, f'label=cat{source}') == detected, path
+            assert listed(path, 'ai_tag=cat') == tagged, path
+            assert listed(path, f'label=cat&ai_tag=cat{source}') == {rows['agreed']}, path
+            assert listed(path, f'label=group:animal&ai_tag=bowl{source}') == {rows['agreed']}, path
+            assert listed(path, 'ai_tag=nothing') == set(), path
+            status, _h, facets = admin.request(f'/api/library/facets?kind={kind}')
+            assert status == 200, facets
+            assert facets['ai_tags'] == [{'value': 'bowl', 'count': 2}, {'value': 'cat', 'count': 2}], kind
+            labels = {item['value']: item for item in facets['labels']}
+            assert (labels['cat']['count'], labels['cat']['ai']) == (2, False), f'{kind}: only what the detector saw'
+            assert {item['value']: item['count'] for item in facets['groups']} == {'animal': 3, 'pet': 3}
+
+        # An app that predates the split still sends a tag as the label, and
+        # finds its tag-only entries among the labels.
+        assert listed('/api/recordings', 'label=cat') == {clips['agreed'], clips['missed'], clips['untagged']}
+        assert labels['bowl']['ai'] is True
+
+        # The recording keeps its tag when its event is gone.
+        state.database.delete_event(ids['missed'])
+        assert clips['missed'] in listed('/api/recordings', 'ai_tag=cat')
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

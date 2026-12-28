@@ -13,7 +13,7 @@ from typing import Any
 
 from app.db.batching import _SQLITE_BATCH_SIZE, batched as _batched
 from app.db.false_positives import recording_false_positive_filter, recording_false_positive_status
-from app.db.library_filters import recording_face_condition, recording_query_condition
+from app.db.library_filters import recording_ai_tag_condition, recording_face_condition, recording_query_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
 from app.media_utils import _storage_roots, recording_playback_sidecar_path, safe_storage_path
 from app.utils import _normalize_iso_to_utc, parse_json_object
@@ -308,11 +308,15 @@ class RecordingsMixin:
         face: str | None = None,
         false_positive: str | None = None,
         saved_only: bool = False,
+        ai_tag: str | None = None,
+        detected_only: bool = False,
     ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:
         """Return ``(recordings, next_raw_cursor)`` with stable keyset ordering.
 
         ``false_positive``: ``'only'`` lists just false-positive recordings,
-        ``'hide'`` leaves them out (app.db.false_positives).
+        ``'hide'`` leaves them out (app.db.false_positives). ``labels`` match
+        detected objects and AI tags alike unless ``detected_only``; ``ai_tag``
+        matches what the AI model named.
         """
         started_after = _normalize_iso_to_utc(started_after) if started_after else None
         started_before = _normalize_iso_to_utc(started_before) if started_before else None
@@ -337,7 +341,7 @@ class RecordingsMixin:
             if resolved_labels:
                 join = 'LEFT JOIN recording_labels rl ON rl.recording_id = r.id'
                 placeholders = ','.join('?' * len(resolved_labels))
-                conditions.append(f'rl.label IN ({placeholders})')
+                conditions.append(f'rl.label IN ({placeholders})' + (" AND rl.source != 'ai'" if detected_only else ''))
                 params.extend(resolved_labels)
             if camera_id:
                 conditions.append('r.camera_id = ?')
@@ -364,6 +368,7 @@ class RecordingsMixin:
                 recording_query_condition('r', query),
                 recording_face_condition('r', face),
                 recording_false_positive_filter('r', false_positive),
+                recording_ai_tag_condition('r', ai_tag),
             ):
                 if extra is not None:
                     conditions.append(extra[0])

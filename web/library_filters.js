@@ -10,17 +10,20 @@
 //   [ search keywords ............................ ] [Search] [Ask AI]
 //   [Today 24h 7d 30d All Custom]  [All Object Motion Sound]  [Filters (n)]
 //   (Custom)  From [date][time]   To [date][time]
-//   (Filters) Camera | Label | Face | AI Check (Events) | False Positives | Sort | [x] Alert Only
-//   123 events · [camera: Driveway x] [label: Person x]          Clear all
+//   (Filters) Camera | Detected | AI Tag | Face | AI Check (Events) | False Positives | Sort | [x] Alert Only
+//   123 events · [camera: Driveway x] [detected: Person x]          Clear all
 //
 // Every control applies as soon as it changes - there is no Apply button - and
 // the state is mirrored into the URL query string so a filtered view survives
-// a refresh and can be shared or bookmarked. The Label and Face dropdowns are
-// filled from /api/library/facets for the selected time window, so they list
-// what exists in that range rather than only what is already loaded.
+// a refresh and can be shared or bookmarked. The Detected, AI Tag and Face
+// dropdowns are filled from /api/library/facets for the selected time window,
+// so they list what exists in that range rather than only what is already
+// loaded. The Detected dropdown opens with the operator's object groups (the
+// Objects page); a group's value is "group:<name>", which the server turns
+// into its members. AI tags are what the AI model named, detected or not.
 //
 // Pages read the state through controller.query() and map it to their own API
-// (all three list endpoints take the same since/until/camera_id/label/face/q/
+// (all three list endpoints take the same since/until/camera_id/label/ai_tag/face/q/
 // alerted_only/sort parameters).
 //
 // escapeHtml, api, renderTimeSelect, timeSelectValue, setTimeSelectValue,
@@ -31,6 +34,10 @@ const LIBRARY_FILTER_PANEL_KEY = 'daygle.library.filters.open';
 const LIBRARY_TIME_FROM_DEFAULT = '00:00';
 const LIBRARY_TIME_TO_DEFAULT = '23:55';
 const LIBRARY_SEARCH_DEBOUNCE_MS = 450;
+
+// Marks a Label value as an object group (GROUP_FILTER_PREFIX in
+// app/label_groups.py), so the "animal" group never reads as an "animal" tag.
+const LIBRARY_GROUP_PREFIX = 'group:';
 
 const LIBRARY_RANGES = [
   { value: 'today', label: 'Today' },
@@ -83,6 +90,7 @@ function libraryDefaultState(defaultRange = 'today') {
     type: 'all',
     camera: '',
     label: '',
+    aiTag: '',
     face: '',
     alerted: false,
     aiCheck: '',
@@ -135,6 +143,7 @@ function libraryQueryForState(state) {
     type: state.type,
     camera_id: state.camera,
     label: state.label,
+    ai_tag: state.aiTag,
     face: state.face,
     alerted_only: state.alerted,
     ai_check: state.aiCheck,
@@ -186,6 +195,7 @@ function libraryStateFromSearch(search, types, controls = libraryControls(), def
   if (types.includes(params.get('type'))) state.type = params.get('type');
   if (controls.camera && params.get('camera_id')) state.camera = params.get('camera_id');
   if (params.get('label')) state.label = params.get('label').trim().toLowerCase();
+  if (params.get('ai_tag')) state.aiTag = params.get('ai_tag').trim().toLowerCase();
   if (params.get('face')) state.face = params.get('face');
   if (params.get('alerted') === '1') state.alerted = true;
   if (controls.aiCheck && LIBRARY_AI_CHECKS.some((item) => item.value === params.get('ai_check'))) state.aiCheck = params.get('ai_check');
@@ -198,7 +208,7 @@ function libraryStateFromSearch(search, types, controls = libraryControls(), def
 // any unrelated parameters (e.g. /recordings?recording_id=) intact.
 function librarySearchFromState(state, currentSearch, controls = libraryControls(), defaultRange = 'today') {
   const params = new URLSearchParams(currentSearch || '');
-  const owned = ['q', 'type', 'label', 'face', 'alerted'];
+  const owned = ['q', 'type', 'label', 'ai_tag', 'face', 'alerted'];
   if (controls.range) owned.push('range', 'from', 'to');
   if (controls.camera) owned.push('camera_id');
   if (controls.sort) owned.push('sort');
@@ -218,6 +228,7 @@ function librarySearchFromState(state, currentSearch, controls = libraryControls
   if (state.type && state.type !== 'all') params.set('type', state.type);
   if (controls.camera && state.camera) params.set('camera_id', state.camera);
   if (state.label) params.set('label', state.label);
+  if (state.aiTag) params.set('ai_tag', state.aiTag);
   if (state.face) params.set('face', state.face);
   if (state.alerted) params.set('alerted', '1');
   if (controls.aiCheck && state.aiCheck) params.set('ai_check', state.aiCheck);
@@ -255,6 +266,7 @@ function createLibraryFilters(options) {
     panel: `${kind}-filter-panel`,
     camera: `${kind}-filter-camera`,
     label: `${kind}-filter-label`,
+    aiTag: `${kind}-filter-ai-tag`,
     face: `${kind}-filter-face`,
     sort: `${kind}-filter-sort`,
     alerted: `${kind}-filter-alerted`,
@@ -296,7 +308,8 @@ function createLibraryFilters(options) {
     </div>
     <div class="library-filter-panel" id="${ids.panel}" hidden>
       <label${controls.camera ? '' : ' hidden'}><span>Camera</span><select id="${ids.camera}"><option value="">All Cameras</option></select></label>
-      <label><span>Label</span><select id="${ids.label}"><option value="">All Labels</option></select></label>
+      <label><span>Detected</span><select id="${ids.label}"><option value="">All Detections</option></select></label>
+      <label data-library-ai-tag-field hidden><span>AI Tag</span><select id="${ids.aiTag}"><option value="">All AI Tags</option></select></label>
       <label data-library-face-field hidden><span>Face</span><select id="${ids.face}"><option value="">All Faces</option></select></label>
       <label${controls.aiCheck ? '' : ' hidden'}><span>AI Check</span><select id="${ids.aiCheck}"><option value="">Any</option>${LIBRARY_AI_CHECKS.map((item) => `<option value="${item.value}">${escapeHtml(item.label)}</option>`).join('')}</select></label>
       <label${controls.falsePositive ? '' : ' hidden'}><span>False Positives</span><select id="${ids.falsePositive}"><option value="">Show All</option>${LIBRARY_FALSE_POSITIVES.map((item) => `<option value="${item.value}">${escapeHtml(item.label)}</option>`).join('')}</select></label>
@@ -329,6 +342,8 @@ function createLibraryFilters(options) {
     panel: q(`#${ids.panel}`),
     camera: q(`#${ids.camera}`),
     label: q(`#${ids.label}`),
+    aiTag: q(`#${ids.aiTag}`),
+    aiTagField: q('[data-library-ai-tag-field]'),
     face: q(`#${ids.face}`),
     faceField: q('[data-library-face-field]'),
     sort: q(`#${ids.sort}`),
@@ -360,12 +375,17 @@ function createLibraryFilters(options) {
   // Filters that live inside the collapsible panel, counted on its button so a
   // collapsed panel never hides that the list is narrowed.
   function panelFilterCount() {
-    return [state.camera, state.label, state.face, state.alerted, state.aiCheck, state.falsePositive, state.sort === 'oldest'].filter(Boolean).length;
+    return [state.camera, state.label, state.aiTag, state.face, state.alerted, state.aiCheck, state.falsePositive, state.sort === 'oldest'].filter(Boolean).length;
   }
 
   function optionText(select, value) {
     const option = Array.from(select.options).find((item) => item.value === value);
     return option ? option.textContent.replace(/\s*\(\d+\)$/, '').replace(/\s*\(none in range\)$/, '') : value;
+  }
+
+  function labelChipText(value) {
+    if (value.startsWith(LIBRARY_GROUP_PREFIX)) return `Group: ${titleCase(value.slice(LIBRARY_GROUP_PREFIX.length))}`;
+    return `Detected: ${optionText(els.label, value) || titleCase(value)}`;
   }
 
   function cameraText(id) {
@@ -396,7 +416,8 @@ function createLibraryFilters(options) {
     if (range) chips.push({ key: 'range', text: range });
     if (state.type !== 'all') chips.push({ key: 'type', text: LIBRARY_TYPE_LABELS[state.type] || state.type });
     if (state.camera) chips.push({ key: 'camera', text: `Camera: ${cameraText(state.camera)}` });
-    if (state.label) chips.push({ key: 'label', text: `Label: ${optionText(els.label, state.label) || titleCase(state.label)}` });
+    if (state.label) chips.push({ key: 'label', text: labelChipText(state.label) });
+    if (state.aiTag) chips.push({ key: 'aiTag', text: `AI Tag: ${titleCase(state.aiTag)}` });
     if (state.face) chips.push({ key: 'face', text: `Face: ${faceText(state.face)}` });
     if (state.alerted) chips.push({ key: 'alerted', text: 'Alert Only' });
     if (state.aiCheck) chips.push({ key: 'aiCheck', text: (LIBRARY_AI_CHECKS.find((item) => item.value === state.aiCheck) || {}).label || state.aiCheck });
@@ -424,6 +445,7 @@ function createLibraryFilters(options) {
     if (els.timeTo) setTimeSelectValue(els.timeTo, state.timeTo || LIBRARY_TIME_TO_DEFAULT);
     els.camera.value = state.camera;
     els.label.value = state.label;
+    els.aiTag.value = state.aiTag;
     els.face.value = state.face;
     els.sort.value = state.sort;
     els.alerted.checked = state.alerted;
@@ -469,18 +491,28 @@ function createLibraryFilters(options) {
     }, 'range');
   }
 
+  // An item's optional ``section`` puts it under that heading in the dropdown.
   function fillSelect(select, items, emptyLabel, current) {
     const html = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
     const values = new Set(['']);
+    let section = '';
+    const openSection = (next) => {
+      if (next === section) return;
+      if (section) html.push('</optgroup>');
+      if (next) html.push(`<optgroup label="${escapeHtml(next)}">`);
+      section = next;
+    };
     items.forEach((item) => {
       if (values.has(item.value)) return;
       values.add(item.value);
+      openSection(item.section || '');
       html.push(`<option value="${escapeHtml(item.value)}">${escapeHtml(item.label)}</option>`);
     });
+    openSection('');
     // Keep a deep-linked or previously picked value selectable even when the
     // new window holds none of it, so the dropdown never silently drops it.
     if (current && !values.has(current)) {
-      html.push(`<option value="${escapeHtml(current)}">${escapeHtml(titleCase(current.replace(/^(id|name):/, '')))} (None in Range)</option>`);
+      html.push(`<option value="${escapeHtml(current)}">${escapeHtml(titleCase(current.replace(/^(id|name|group):/, '')))} (None in Range)</option>`);
     }
     select.innerHTML = html.join('');
     select.value = current || '';
@@ -495,13 +527,23 @@ function createLibraryFilters(options) {
     });
     (facets.labels || []).forEach((item) => {
       const value = String(item.value || '').trim().toLowerCase();
-      if (!value || seen.has(value)) return;
+      // Tag-only entries are for older apps; the AI Tag dropdown lists them here.
+      if (!value || item.ai || seen.has(value)) return;
       seen.add(value);
-      labelItems.push({ value, label: `${titleCase(value)}${item.ai ? ' (AI Tag)' : ''} (${item.count})`, sortKey: titleCase(value) });
+      labelItems.push({ value, label: `${titleCase(value)} (${item.count})`, sortKey: titleCase(value) });
     });
     const head = labelItems.filter((item) => !item.sortKey);
     const rest = labelItems.filter((item) => item.sortKey).sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-    fillSelect(els.label, [...head, ...rest], 'All Labels', state.label);
+    const groupItems = (facets.groups || []).map((item) => ({
+      value: `${LIBRARY_GROUP_PREFIX}${String(item.value || '').trim().toLowerCase()}`,
+      label: `${titleCase(item.value)} (${item.count})`,
+      section: 'Groups',
+    }));
+    const single = [...head, ...rest].map((item) => (groupItems.length ? { ...item, section: 'Detections' } : item));
+    fillSelect(els.label, [...groupItems, ...single], 'All Detections', state.label);
+    const tagItems = (facets.ai_tags || []).map((item) => ({ value: item.value, label: `${titleCase(item.value)} (${item.count})` }));
+    els.aiTagField.hidden = !tagItems.length && !state.aiTag;
+    fillSelect(els.aiTag, tagItems, 'All AI Tags', state.aiTag);
     const faces = facets.faces || { people: [], unknown: 0 };
     const people = faces.people || [];
     const hasFaces = people.length > 0 || faces.unknown > 0 || Boolean(state.face);
@@ -589,6 +631,7 @@ function createLibraryFilters(options) {
   els.dateTo.addEventListener('change', readCustomRange);
   els.camera.addEventListener('change', () => update({ camera: els.camera.value }, 'filter'));
   els.label.addEventListener('change', () => update({ label: els.label.value }, 'filter'));
+  els.aiTag.addEventListener('change', () => update({ aiTag: els.aiTag.value }, 'filter'));
   els.face.addEventListener('change', () => update({ face: els.face.value }, 'filter'));
   els.sort.addEventListener('change', () => update({ sort: els.sort.value }, 'sort'));
   els.alerted.addEventListener('change', () => update({ alerted: els.alerted.checked }, 'filter'));
@@ -637,7 +680,7 @@ function createLibraryFilters(options) {
       syncControls();
     },
     reloadFacets: loadFacets,
-    // For facets: 'manual' pages - { labels: [{value, count, ai}],
+    // For facets: 'manual' pages - { labels: [{value, count}], ai_tags: [{value, count}],
     // faces: { people: [{value, name, count}], unknown } }.
     setFacets(next) {
       facets = next || { labels: [], faces: { people: [], unknown: 0 } };
