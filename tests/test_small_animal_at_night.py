@@ -255,3 +255,80 @@ def test_a_big_moving_area_does_not_stand_in_for_the_close_up_of_a_cat():
     # One L-shaped area along the top and left: the cat is within its bounds, not part of it.
     around = [(330, 60, 270, 3), (330, 60, 3, 240)]
     assert _crops_of([*around, CAT_AREA]) == [True, True]
+
+
+# --- An animal walking straight at the camera --------------------------------
+
+def test_the_scattered_outline_of_a_head_on_animal_gets_a_close_up():
+    """Towards the camera an animal changes the picture only along its narrow
+    outline: here two 4x4 patches of a 640x480 mask."""
+    assert _crops_of([(514, 142, 4, 4), (521, 148, 4, 4)]) == [True]
+
+
+def test_a_single_speck_of_a_fine_mask_gets_no_close_up():
+    assert _crops_of([(514, 142, 3, 3)]) == []
+
+
+@pytest.mark.parametrize(('width', 'height', 'patch', 'crops'), [(320, 240, 3, 1), (320, 240, 2, 0)])
+def test_a_coarse_mask_keeps_its_floor(width, height, patch, crops):
+    from app.region_detection import _MIN_REGION_AREA_FRAC, _motion_region_boxes
+
+    mask = np.zeros((height, width), bool)
+    mask[100:100 + patch, 100:100 + patch] = True
+    boxes = _motion_region_boxes(mask, max_regions=None, min_area_frac=_MIN_REGION_AREA_FRAC, pad_frac=0.25)
+    assert len(boxes) == crops
+
+
+HEAD_ON = {'x': 0.75, 'y': 0.3, 'width': 0.012, 'height': 0.045}
+
+
+def _zoomed(label='cat', confidence=0.83, person=0.0, box=HEAD_ON):
+    return {'label': label, 'confidence': confidence, 'box': dict(box), '_zoomed_person': person}
+
+
+def _wide_person(confidence=0.76, box=HEAD_ON):
+    return {'label': 'person', 'confidence': confidence, 'box': dict(box), 'detector_pass': 'tile'}
+
+
+@pytest.mark.parametrize('animal', [
+    _zoomed(), _zoomed(confidence=0.63), _zoomed(label='dog', confidence=0.73), _zoomed(confidence=0.68, person=0.61),
+])
+def test_the_close_up_of_a_head_on_animal_settles_that_it_is_no_person(animal):
+    from app.overlap_suppression import drop_people_boxed_as_animals
+
+    assert drop_people_boxed_as_animals([_wide_person(), animal], [_wide_person(), animal]) == [animal]
+
+
+@pytest.mark.parametrize(('person', 'animal'), [
+    # As near the camera as the animal would have to be a metre tall.
+    (_wide_person(box={**HEAD_ON, 'height': 0.2, 'width': 0.04}), _zoomed(box={**HEAD_ON, 'height': 0.2, 'width': 0.04})),
+    (_wide_person(), _zoomed(person=0.85)),        # the close-up saw a person as well, and more surely
+    (_wide_person(), _zoomed(confidence=0.35)),    # and here hardly an animal
+    (_wide_person(), {key: value for key, value in _zoomed().items() if key != '_zoomed_person'}),  # no close-up
+    (_wide_person(), _zoomed(box={**HEAD_ON, 'x': 0.77})),  # an animal beside them
+    (_wide_person(), _zoomed(label='car')),
+])
+def test_a_person_is_kept_without_such_a_close_up(person, animal):
+    from app.overlap_suppression import drop_people_boxed_as_animals
+
+    assert person in drop_people_boxed_as_animals([person, animal], [person, animal])
+
+
+@pytest.mark.parametrize('person', ['person', 'human'])  # a custom model may say either
+def test_region_boost_notes_the_person_its_close_up_saw_there(person):
+    from app.region_detection import detect_with_region_boost
+
+    mask = np.zeros((480, 640), bool)
+    mask[140:155, 510:530] = True
+
+    class Detector:
+        def detect_frame(self, image, confidence=None):
+            box = {'x': 0.4, 'y': 0.4, 'width': 0.1, 'height': 0.2}
+            return [
+                {'label': 'cat', 'confidence': 0.8, 'box': dict(box)},
+                {'label': person, 'confidence': 0.6, 'box': dict(box)},
+                {'label': 'dog', 'confidence': 0.7, 'box': {**box, 'x': 0.8}},
+            ]
+
+    found = detect_with_region_boost(Detector(), np.zeros((2160, 3840, 3), np.uint8), mask, [], confidence=0.3)
+    assert {det['label']: det.get('_zoomed_person') for det in found} == {'cat': 0.6, 'dog': 0.0, person: None}

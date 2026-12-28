@@ -663,7 +663,7 @@ def _emerging(detection: dict[str, Any], diff_mask: Any) -> bool:
     holds enough changed pixels.
     """
     current, previous = detection.get('track_box'), detection.get('track_prev_box')
-    if diff_mask is None or current is None or previous is None:
+    if diff_mask is None or current is None or previous is None or detection.get('_light_only'):
         return False
     try:
         cx, cy, cw, ch = (float(value) for value in current[:4])
@@ -708,7 +708,8 @@ def _emerging(detection: dict[str, Any], diff_mask: Any) -> bool:
 def _could_be_redraw(detection: dict[str, Any], displacement: float) -> bool:
     """Whether a moving-sized displacement may just be a still box redrawn: a
     track without a full history window yet, moved by little for its size (see
-    ``_TRACK_YOUNG_MOVE_BOX_SHARE``)."""
+    ``_TRACK_YOUNG_MOVE_BOX_SHARE``). While light passes over it, any track: the
+    detector redraws a parked object as the light changes."""
     box = detection.get('track_box')
     try:
         # Sightings the displacement was measured over: not ``track_age``, which
@@ -721,7 +722,8 @@ def _could_be_redraw(detection: dict[str, Any], displacement: float) -> bool:
         moved = min(displacement, float(detection.get('_track_shift', displacement)))
     except (TypeError, ValueError, IndexError):
         return False
-    return sightings < TRACK_DISPLACEMENT_HISTORY and moved < size * _TRACK_YOUNG_MOVE_BOX_SHARE
+    young = sightings < TRACK_DISPLACEMENT_HISTORY or bool(detection.get('_light_only'))
+    return young and moved < size * _TRACK_YOUNG_MOVE_BOX_SHARE
 
 
 def classify_motion_state(
@@ -735,7 +737,8 @@ def classify_motion_state(
     ``displacement`` (the tracker's box history), ``track_step`` (a young
     track's last step), ``mask`` (changed pixels in the box), ``emerging`` (a
     box that grew out of its last outline into changed pixels, see
-    ``_emerging``) or ``no_mask`` (no pixel change measured). It is stamped on detections as
+    ``_emerging``), ``light`` (the pixels changed, but only because light fell on
+    them) or ``no_mask`` (no pixel change measured). It is stamped on detections as
     ``motion_basis`` so a wrong verdict can be traced afterwards.
 
     ``diff_mask`` is the boolean (HxW) changed-pixel thumbnail from
@@ -823,9 +826,12 @@ def classify_motion_state(
 
 def _mask_motion_state(detection: dict[str, Any], diff_mask: Any) -> tuple[str, str]:
     """Moving or still from the changed pixels inside the box (see
-    ``classify_motion_state``); ``no_mask`` when no change was measured."""
+    ``classify_motion_state``); ``no_mask`` when no change was measured, ``light``
+    when a passing light explains it."""
     if diff_mask is None:
         return MODE_STILL, 'no_mask'
+    if detection.get('_light_only'):  # see detection_motion.mark_light_only_changes
+        return MODE_STILL, 'light'
     box = detection.get('box')
     if not isinstance(box, dict):
         return MODE_STILL, 'mask'

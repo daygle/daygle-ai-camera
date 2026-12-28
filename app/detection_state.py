@@ -68,6 +68,7 @@ from app.detection_motion import (
     detect_frame_motion,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     frame_motion_lock,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     frame_motion_locks,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
+    mark_light_only_changes,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     motion_localization_mask,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
     shadow_inclusive_motion_mask,  # noqa: F401 -- re-exported: app.detection_state.<name> is a patch point
 )

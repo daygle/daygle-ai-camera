@@ -156,8 +156,9 @@ def _denoise_mask(mask: Any) -> Any:
     return m.astype(bool)
 
 
-def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
-    """Find changed scene detail for playback boxes within the raw motion mask."""
+def _current_and_background(camera_id: str, diff_mask: Any) -> tuple[Any, Any] | None:
+    """The last motion thumbnail and the scene the engine expected, both as grey
+    float arrays, or ``None`` when they are missing or do not fit ``diff_mask``."""
     import numpy as np
 
     with frame_motion_lock(camera_id):
@@ -177,8 +178,74 @@ def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
     if current.ndim == 3:
         current = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
         background = cv2.cvtColor(background, cv2.COLOR_BGR2GRAY)
-    current = current.astype(np.float32, copy=False)
-    background = background.astype(np.float32, copy=False)
+    return current.astype(np.float32, copy=False), background.astype(np.float32, copy=False)
+
+
+# A detection's changed pixels are only light when the picture around its box
+# changed as well (a beam is wider than what it falls on) and the box still shows
+# the background's own pattern. A subject covers that pattern.
+_LIGHT_SURROUND = 0.75           # how far around the box to look, in box sizes
+_LIGHT_SURROUND_CHANGED = 0.1    # changed share of those surroundings
+_LIGHT_SAME_PATTERN = 0.8        # correlation of the box with its background
+_LIGHT_MIN_CELLS = 8
+_LIGHT_MIN_CONTRAST = 2.0        # grey levels; a flat patch has no pattern to compare
+_LIGHT_WHITE = 250.0             # a burnt-out pixel shows nothing
+
+
+def mark_light_only_changes(camera_id: str, detections: list[dict[str, Any]], diff_mask: Any) -> list[dict[str, Any]]:
+    """Stamp ``_light_only`` on detections whose changed pixels are only light.
+
+    A headlight sweep changes nearly every pixel it crosses, so a parked car the
+    detector briefly takes for a person or an animal would read as moving. Any
+    doubt leaves the detection unstamped, so it is judged as before.
+    """
+    import numpy as np
+
+    if not detections or diff_mask is None:
+        return detections
+    pictures = None
+    height, width = diff_mask.shape
+
+    def cells(box: dict[str, Any], pad: float) -> tuple[slice, slice]:
+        x, y, w, h = (float(box.get(key) or 0.0) for key in ('x', 'y', 'width', 'height'))
+        return (
+            slice(max(0, round((y - pad * h) * height)), max(0, min(height, round((y + (1 + pad) * h) * height)))),
+            slice(max(0, round((x - pad * w) * width)), max(0, min(width, round((x + (1 + pad) * w) * width)))),
+        )
+
+    for detection in detections:
+        box = detection.get('box')
+        if not isinstance(box, dict):
+            continue
+        try:
+            inside, wider = diff_mask[cells(box, 0.0)], diff_mask[cells(box, _LIGHT_SURROUND)]
+            changed, surround = int(inside.sum()), wider.size - inside.size
+            if not changed or surround <= 0 or int(wider.sum()) - changed < surround * _LIGHT_SURROUND_CHANGED:
+                continue
+            if pictures is None:
+                pictures = _current_and_background(camera_id, diff_mask)
+                if pictures is None:
+                    return detections
+            now, before = (picture[cells(box, 0.0)] for picture in pictures)
+            shown = (now < _LIGHT_WHITE) & (before < _LIGHT_WHITE)
+            now, before = now[shown], before[shown]
+            if now.size < _LIGHT_MIN_CELLS or min(now.std(), before.std()) < _LIGHT_MIN_CONTRAST:
+                continue
+            if float(np.corrcoef(now, before)[0, 1]) >= _LIGHT_SAME_PATTERN:
+                detection['_light_only'] = True
+        except _EXPECTED_MOTION_ERRORS as exc:
+            logger.debug('Could not compare a detection with its background for %s: %s', camera_id, exc)
+    return detections
+
+
+def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
+    """Find changed scene detail for playback boxes within the raw motion mask."""
+    import numpy as np
+
+    pictures = _current_and_background(camera_id, diff_mask)
+    if pictures is None:
+        return None
+    current, background = pictures
     neighborhood = cv2.GaussianBlur(current, (0, 0), 3)
     background_neighborhood = cv2.GaussianBlur(background, (0, 0), 3)
     # Headlights raise local brightness and can amplify existing road texture.

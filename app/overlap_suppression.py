@@ -7,6 +7,9 @@ Two confusions are handled here:
   68% on the same spot. That person box is dropped, but only when it is also
   not shaped like a person (see ``covering_animal``), so a real person beside
   or holding a confidently detected dog is always kept.
+  A cat walking straight at the camera is upright and does get a
+  person-shaped box. There the close-up of Region Boost decides, and only for a
+  box too small to be a person anywhere near.
 * An overhead camera can read a person's hair as a cat or dog; that animal box
   is dropped (see ``head_of_person``).
 """
@@ -37,7 +40,8 @@ def _box(detection: dict[str, Any]) -> dict[str, Any]:
     return box if isinstance(box, dict) else detection
 
 
-# A person box is the same object as an animal box only when BOTH hold:
+# A person box is the same object as an animal box when BOTH hold (or a close-up
+# says so, see ``_closer_look_saw_animal``):
 # * it overlaps a more confident animal box by at least ``PERSON_ANIMAL_IOU``,
 # * it is clearly wider than tall in pixels. An upright person is roughly
 #   0.3-0.6 wide per unit of height; the driveway-cat person box was ~2.6.
@@ -46,6 +50,22 @@ def _box(detection: dict[str, Any]) -> dict[str, Any]:
 PERSON_ANIMAL_IOU = 0.5
 PERSON_MIN_ANIMAL_ASPECT = 1.3   # pixel width / height above which a person box is animal-shaped
 DEFAULT_FRAME_ASPECT = 16.0 / 9.0
+# An upright person box up to this share of the frame's height may be an animal
+# seen head-on. A cat is about 7% of it at 2.5 metres; a person is that small
+# only tens of metres away.
+SMALL_PERSON_HEIGHT = 0.1
+ZOOMED_ANIMAL_CONFIDENCE = 0.4
+
+
+def _closer_look_saw_animal(person: dict[str, Any], animal: dict[str, Any]) -> bool:
+    """Whether Region Boost's close-up recognised ``animal``, more surely than any
+    person in the same place, where a wider view drew the small ``person``."""
+    box = _xywh(_box(person))
+    zoomed_person = animal.get('_zoomed_person')
+    return (
+        box is not None and box[3] <= SMALL_PERSON_HEIGHT and zoomed_person is not None
+        and _confidence(animal) >= ZOOMED_ANIMAL_CONFIDENCE and _confidence(animal) > float(zoomed_person)
+    )
 
 
 def _pixel_aspect(box: dict[str, Any], frame_aspect: float) -> float | None:
@@ -64,12 +84,15 @@ def covering_animal(
     if canonical_label(person.get('label')) != 'person':
         return None
     aspect = _pixel_aspect(_box(person), frame_aspect)
-    if aspect is None or aspect < PERSON_MIN_ANIMAL_ASPECT:
+    if aspect is None:
         return None
     confidence = _confidence(person)
     best = None
     for other in evidence:
-        if canonical_label(other.get('label')) not in ANIMAL_LABELS or _confidence(other) <= confidence:
+        if canonical_label(other.get('label')) not in ANIMAL_LABELS:
+            continue
+        animal_shaped = aspect >= PERSON_MIN_ANIMAL_ASPECT and _confidence(other) > confidence
+        if not animal_shaped and not _closer_look_saw_animal(person, other):
             continue
         try:
             overlap = _iou(_box(person), _box(other))

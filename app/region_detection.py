@@ -24,6 +24,7 @@ from typing import Any
 
 from app.box_geometry import box_tuple
 from app.detector import CONTAINMENT_THRESHOLD, is_column_part, is_farther_subject, is_small_part, is_stacked_split
+from app.zone_schema import canonical_label
 
 
 logger = logging.getLogger('daygle.ai.detection')
@@ -36,6 +37,11 @@ logger = logging.getLogger('daygle.ai.detection')
 # skipped exactly those, so it never ran for a distant cat.
 _MIN_REGION_AREA_FRAC = 0.0002
 _MIN_REGION_CELLS = 20
+# The share asks for no more than this many cells. On a fine mask (640x480) it
+# came to 61, while an animal walking straight at the camera changes the picture
+# only along its narrow outline: a few scattered patches, each smaller than
+# that. A single 3x3 speck, the least the speckle clean-up leaves, is 25.
+_MAX_REGION_FLOOR_CELLS = 30
 # A crop is never narrower or shorter than this share of the frame, centred on
 # its region. A tight crop around a 15-pixel subject, blown up to the model
 # input, has no context left to recognise it by (the same floor Second Look
@@ -83,11 +89,12 @@ def _motion_region_boxes(
     mask_u8 = cv2.dilate(mask_u8, kernel, iterations=1)
     contours, _ = cv2.findContours(mask_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
+    min_cells = max(_MIN_REGION_CELLS, min(min_area_frac * mask_w * mask_h, _MAX_REGION_FLOOR_CELLS))
     scored: list[tuple[float, float, float, float, float]] = []
     for contour in contours:
         x, y, w, h = cv2.boundingRect(contour)
         area_frac = (w * h) / float(mask_w * mask_h)
-        if area_frac < min_area_frac or w * h < _MIN_REGION_CELLS or area_frac > 0.5:
+        if w * h < min_cells or area_frac > 0.5:
             continue
         scored.append((area_frac, x / mask_w, y / mask_h, w / mask_w, h / mask_h))
     scored.sort(reverse=True)
@@ -222,6 +229,17 @@ def _covered_by_another(detection: dict[str, Any], others: list[dict[str, Any]])
     return False
 
 
+def _is_person(detection: dict[str, Any]) -> bool:
+    return canonical_label(detection.get('label')) == 'person'
+
+
+def _boxes_touch(a: dict[str, float], b: dict[str, float]) -> bool:
+    return (
+        a['x'] < b['x'] + b['width'] and b['x'] < a['x'] + a['width']
+        and a['y'] < b['y'] + b['height'] and b['y'] < a['y'] + a['height']
+    )
+
+
 def _inside(inner: tuple[float, float, float, float], outer: tuple[float, float, float, float]) -> bool:
     """Whether a normalized ``(x, y, w, h)`` box lies completely within another."""
     return (
@@ -326,13 +344,19 @@ def detect_with_region_boost(
                 exc_info=True,
             )
             continue  # a bad crop must never break the whole detection cycle
-        for det, box, cut_off in _mapped_crop_boxes(crop_detections, (rx, ry, rw, rh)):
+        mapped = list(_mapped_crop_boxes(crop_detections, (rx, ry, rw, rh)))
+        people = [(box, float(det.get("confidence") or 0.0)) for det, box, _cut in mapped if _is_person(det)]
+        for det, box, cut_off in mapped:
             found = {
                 **det,
                 "box": {key: round(value, 4) for key, value in box.items()},
                 "region_boost": True,
                 "detector_pass": "region_boost",
             }
+            if not _is_person(det):
+                # How much of a person the same close-up saw there (see
+                # ``overlap_suppression.covering_animal``).
+                found["_zoomed_person"] = max((score for other, score in people if _boxes_touch(box, other)), default=0.0)
             score = float(det.get("confidence") or 0.0)
             if confidence is not None and crop_confidence != confidence and score < confidence:
                 faint_detections.append({

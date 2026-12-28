@@ -350,6 +350,13 @@ only when both of these hold:
   is tall, measured against the frame's real aspect ratio), which an upright
   person is not.
 
+An animal walking straight at the camera is upright, so its false `person` box
+has a person's shape. There the close-up of **Region Boost** decides: when it
+recognised an animal (40% or more, and more surely than any person in that
+place), a `person` box from a wider view that overlaps it is dropped, but only
+if that box is at most a tenth of the picture high. A person is that small only
+tens of metres away; nearer people are always kept.
+
 The animal counts even when no zone watches it. The detection log lists the
 dropped box as "Same object as cat (85%)". AI alert verification can also
 check a Person detection when enabled.
