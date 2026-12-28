@@ -1,13 +1,14 @@
 """Changed-pixel geometry for motion zones.
 
-Turns the boolean motion diff mask into a per-zone changed-pixel share and a
-tight box around the largest moving blob, so overlays and thresholds point at
-where movement happened instead of the whole zone rectangle.
+Turns the boolean motion diff mask into the changed share of each zone, inside
+the shape it is drawn as, and a tight box around the largest moving blob, so
+overlays and thresholds point at where movement happened.
 """
 
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -69,6 +70,56 @@ def _zone_pixel_bounds(diff_mask: Any, zone: dict[str, Any]) -> tuple[int, int, 
         return None
 
 
+@lru_cache(maxsize=128)
+def _drawn_shape(shape: tuple[int, int], points: tuple[tuple[float, float], ...]) -> Any:
+    """Boolean mask of a zone drawn as ``points``, or ``None`` when they are a
+    plain rectangle (its pixel slice already is the zone) or hold no pixels."""
+    import cv2
+
+    outline = np.array(points, dtype=np.float64)
+    if not np.isfinite(outline).all():
+        return None
+    xs, ys = outline[:, 0], outline[:, 1]
+    area = abs(np.dot(xs, np.roll(ys, -1)) - np.dot(ys, np.roll(xs, -1))) / 2
+    if area >= np.ptp(xs) * np.ptp(ys) * 0.999:
+        return None
+    height, width = shape
+    # A pixel belongs to the shape when its centre does.
+    corners = np.rint(outline * (width, height) - 0.5).astype(np.int32)
+    inside = np.zeros(shape, dtype=np.uint8)
+    cv2.fillPoly(inside, [corners], 1)
+    if not inside.any():
+        return None
+    inside = inside.astype(bool)
+    inside.setflags(write=False)
+    return inside
+
+
+def zone_motion_region(diff_mask: Any, zone: dict[str, Any]) -> tuple[Any, int, tuple[int, int]] | None:
+    """The changed pixels inside a zone as it is drawn.
+
+    Returns ``(changed, size, (left, top))``: a boolean crop of the zone's
+    surrounding rectangle holding only changes inside the shape, how many
+    pixels the zone covers, and where the crop starts in ``diff_mask``.
+    """
+    bounds = _zone_pixel_bounds(diff_mask, zone)
+    if bounds is None:
+        return None
+    left, top, right, bottom = bounds
+    changed = np.asarray(diff_mask[top:bottom, left:right], dtype=bool)
+    try:
+        points = tuple((float(point['x']), float(point['y'])) for point in zone.get('points') or ())
+        shape = _drawn_shape(tuple(diff_mask.shape), points) if len(points) >= 3 else None
+    except (TypeError, ValueError, KeyError, OverflowError):
+        shape = None  # an unusable outline: the rectangle is the zone
+    if shape is not None:
+        inside = shape[top:bottom, left:right]
+        size = int(inside.sum())
+        if size:
+            return changed & inside, size, (left, top)
+    return changed, changed.size, (left, top)
+
+
 def _largest_motion_blob(region: Any) -> tuple[int, int, int, int] | None:
     """Inclusive ``(x0, y0, x1, y1)`` pixel bounds of the largest connected
     group of changed pixels in ``region`` (a boolean zone crop).
@@ -119,11 +170,10 @@ def _zone_motion_pixel_box(diff_mask: Any, zone: dict[str, Any]) -> dict[str, fl
     """
     zone_id = str(zone.get('id') or zone.get('name') or id(zone))
     try:
-        bounds = _zone_pixel_bounds(diff_mask, zone)
-        if bounds is None:
+        found = zone_motion_region(diff_mask, zone)
+        if found is None:
             return None
-        px1, py1, px2, py2 = bounds
-        region = np.asarray(diff_mask[py1:py2, px1:px2], dtype=bool)
+        region, _size, (px1, py1) = found
         if not region.any():
             return None
         blob = _largest_motion_blob(region)
@@ -196,38 +246,16 @@ def _subject_bounds(region: Any) -> tuple[int, int, int, int] | None:
     return subject
 
 
-def _inside_zone_shape(shape: tuple[int, int], zone: dict[str, Any]) -> Any:
-    """Boolean mask of the zone as drawn, or ``None`` when it has no outline."""
-    import cv2
-
-    points = zone.get('points')
-    if not isinstance(points, (list, tuple)) or len(points) < 3:
-        return None
-    height, width = shape
-    outline = np.array([[float(point['x']) * width, float(point['y']) * height] for point in points])
-    inside = np.zeros(shape, dtype=np.uint8)
-    cv2.fillPoly(inside, [np.rint(outline).astype(np.int32)], 1)
-    return inside.astype(bool)
-
-
 def zone_motion_subject_box(mask: Any, zone: dict[str, Any], *, min_pixels: float = 0.0) -> dict[str, float] | None:
     """Normalised box around the main moving subject in a zone, for display.
 
-    Movement inside the zone as drawn comes first; the zone's surrounding
-    rectangle, which is what the trigger measures, is only used when nothing
-    moved inside the outline. ``None`` when fewer than ``min_pixels`` changed.
+    ``None`` when fewer than ``min_pixels`` changed inside the zone.
     """
     try:
-        bounds = _zone_pixel_bounds(mask, zone)
-        if bounds is None:
+        found = zone_motion_region(mask, zone)
+        if found is None:
             return None
-        left, top, right, bottom = bounds
-        region = np.asarray(mask[top:bottom, left:right], dtype=bool)
-        outline = _inside_zone_shape(mask.shape, zone)
-        if outline is not None:
-            drawn = region & outline[top:bottom, left:right]
-            if drawn.any():
-                region = drawn
+        region, _size, (left, top) = found
         if not region.any() or int(region.sum()) < min_pixels:
             return None
         subject = _subject_bounds(region)
@@ -250,7 +278,7 @@ def _zone_pixel_motion_fraction(
     zone: dict[str, Any],
     expected_shape: tuple[int, int] | None = None,
 ) -> float:
-    """Return the fraction of pixels inside a zone's bounding box that changed.
+    """Return the fraction of a zone's pixels, inside the shape it is drawn as, that changed.
 
     ``diff_mask`` is the boolean (H×W) array from ``detect_frame_motion``.  The
     live monitor supplies the camera-local expected shape; direct callers
@@ -274,14 +302,13 @@ def _zone_pixel_motion_fraction(
                 zone_id, getattr(diff_mask, 'shape', None), expected_shape,
             )
             return 0.0
-        bounds = _zone_pixel_bounds(diff_mask, zone)
-        if bounds is None:
+        found = zone_motion_region(diff_mask, zone)
+        if found is None:
             return 0.0
-        px1, py1, px2, py2 = bounds
-        region = diff_mask[py1:py2, px1:px2]
-        if region.size == 0:
+        changed, size, _corner = found
+        if size == 0:
             return 0.0
-        result = float(np.mean(region))
+        result = float(np.count_nonzero(changed) / size)
         if not np.isfinite(result):
             return 0.0
         _zone_pixel_motion_errors.discard(zone_id)

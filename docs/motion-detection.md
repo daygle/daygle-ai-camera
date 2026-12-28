@@ -877,13 +877,13 @@ You can combine both on the same zone - the object rule is authoritative when YO
 
 ### Per-zone pixel-diff and the fallback path
 
-Motion confidence is computed independently for each zone by slicing the pixel-diff mask to that zone's bounding rectangle. Movement in Zone A does not inflate Zone B's confidence score.
+Motion confidence is computed independently for each zone from the changed pixels inside that zone as it is drawn. Movement in Zone A does not inflate Zone B's confidence score, and movement just outside a drawn shape does not count towards it. "Trigger when X% of this zone moves" is a share of the shape's own area, so a trigger tuned before shapes were measured this way fires on slightly smaller movement; raise it if a shaped zone becomes too eager. Rectangular zones read as they always did.
 
 When a zone fires, the green overlay box on snapshots, events and playback surrounds the main thing that moved, not the whole zone and not every scattered change in it:
 
 - Patches of change close together (a shirt and legs, a bonnet and a boot) are boxed as one subject. Movement further away, such as a bush in the wind, still counts towards the zone's trigger but does not stretch the box.
 - Pixels where only the light changed are left out, so the box goes around a car rather than the ground its headlights light up. While the beam is larger than the car and bright enough to wash out the ground's texture, the box can still sit on the lit ground for a check or two.
-- In a zone drawn as a shape, movement inside the shape is boxed first. The trigger measures the shape's bounding rectangle, so if only the area outside the shape moved, that is what the box shows.
+- In a zone drawn as a shape, only movement inside the shape is boxed.
 
 Without a diff mask (first frame, fail-open, forced scan) the box falls back to the zone's full rectangle. On playback, a motion box is hidden when a moving object's box explains it, but not by a parked car or a resting animal.
 
