@@ -128,6 +128,52 @@ test('live boxes are placed at the displayed frame, not the wall clock', async (
   }
 });
 
+test('the live boxes follow each new picture, not the slower status card', async () => {
+  const at = (x) => ({ ...cat, track_id: 7, box: { ...cat.box, x } });
+  const headers = { 'X-Frame-Timestamp': '100' };
+  const page = await livePage(camera([{ label: 'cat', enabled: true }]), [
+    sample(1, [at(0.1)], { frame_timestamp: 100 }),
+    sample(2, [at(0.2)], { frame_timestamp: 101 }),
+    // The motion meter moved on, the check is still the same one.
+    sample(3, [at(0.2)], { frame_timestamp: 101 }),
+    // A slow answer from before.
+    sample(4, [at(0.1)], { frame_timestamp: 100 }),
+  ], headers);
+  const nextPicture = async (timestamp) => {
+    page.window.clock += 500;
+    page.$('#liveFrame').dataset.frameTimestamp = String(timestamp);
+    page.$('#liveFrame').dispatchEvent(new page.window.Event('load'));
+    await page.settle();
+    return page.boxes().map(([x]) => x);
+  };
+  try {
+    // 0.1 of a 640 px picture per second; the picture is half a second past the check.
+    assert.deepEqual(await nextPicture(101.5), [160]);
+    assert.deepEqual(await nextPicture(101.5), [160], 'the same check again keeps the speed it measured');
+    assert.deepEqual(await nextPicture(101.5), [160], 'a late answer does not move the box back');
+  } finally {
+    page.close();
+  }
+});
+
+test('no speed is worked out across two different clocks', async () => {
+  const at = (x) => ({ ...cat, track_id: 7, box: { ...cat.box, x } });
+  const page = await livePage(camera([{ label: 'cat', enabled: true }]), [
+    sample(1, [at(0.1)]),
+    sample(2, [at(0.2)], { frame_timestamp: 101 }),
+  ]);
+  try {
+    page.window.clock += 500;
+    page.$('#liveFrame').dataset.frameTimestamp = '101.5';
+    page.$('#liveFrame').dispatchEvent(new page.window.Event('load'));
+    await page.settle();
+    assert.equal(page.window.eval('liveAiTrackPrevDetections'), null);
+    assert.deepEqual(page.boxes().map(([x]) => x), [128]);
+  } finally {
+    page.close();
+  }
+});
+
 test('the events page says a held-back candidate alert was not sent', async () => {
   const page = await loadPage('events.html', {
     url: 'http://camera.test/events',

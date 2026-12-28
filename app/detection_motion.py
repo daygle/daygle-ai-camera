@@ -239,22 +239,36 @@ def mark_light_only_changes(camera_id: str, detections: list[dict[str, Any]], di
     return detections
 
 
+_LIGHT_WINDOW = 1 / 70           # how far around a pixel to compare, as a share of the picture width
+
+
 def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
-    """Find changed scene detail for playback boxes within the raw motion mask."""
+    """The raw motion mask without the pixels where only the light changed.
+
+    Headlights and torches brighten what is already there, so the background's
+    own pattern still shows around such a pixel. A subject covers that pattern.
+    Where there is no pattern to compare, the pixel stays.
+    """
     import numpy as np
 
     pictures = current_and_background(camera_id, diff_mask)
     if pictures is None:
         return None
-    current, background = pictures
-    neighborhood = cv2.GaussianBlur(current, (0, 0), 3)
-    background_neighborhood = cv2.GaussianBlur(background, (0, 0), 3)
-    # Headlights raise local brightness and can amplify existing road texture.
-    # Compare the detail around each pixel after allowing for that local gain.
-    # The offset makes the gain stable in near-black areas.
-    gain = np.maximum(1.0, (neighborhood + 8.0) / (background_neighborhood + 8.0))
-    detail_change = (current - neighborhood) - (background - background_neighborhood) * gain
-    return _denoise_mask(diff_mask & (np.abs(detail_change) > 14.0))
+    now, before = pictures
+    size = max(5, round(now.shape[1] * _LIGHT_WINDOW)) | 1
+
+    def around(picture: Any) -> Any:
+        return cv2.blur(picture, (size, size))
+
+    # Deviations from one overall level keep the float32 variances exact.
+    now, before = now - 128.0, before - 128.0
+    now_mean, before_mean = around(now), around(before)
+    now_var = np.maximum(around(now * now) - now_mean * now_mean, 0.0)
+    before_var = np.maximum(around(before * before) - before_mean * before_mean, 0.0)
+    shared = around(now * before) - now_mean * before_mean
+    patterned = np.minimum(now_var, before_var) >= _LIGHT_MIN_CONTRAST ** 2
+    only_light = patterned & (shared >= _LIGHT_SAME_PATTERN * np.sqrt(now_var * before_var))
+    return _denoise_mask(diff_mask & ~only_light)
 
 
 def _resolve_shadow_suppression(value: Any, thumbnail: Any) -> bool:
