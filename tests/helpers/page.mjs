@@ -71,7 +71,7 @@ function exposeNamedFormFields(window) {
   }).observe(window.document, { childList: true, subtree: true });
 }
 
-export async function loadPage(page, { api = {}, url, settle = true, beforeScripts } = {}) {
+export async function loadPage(page, { api = {}, url, settle = true, beforeScripts, slowScript } = {}) {
   const html = readWeb(page);
   const scripts = [];
   // Take every script out of the page (parsed without running anything) and
@@ -183,10 +183,27 @@ export async function loadPage(page, { api = {}, url, settle = true, beforeScrip
   exposeNamedFormFields(window);
   if (beforeScripts) beforeScripts(window);
 
+  // With slowScript, that script and the ones after it arrive only once every
+  // request made so far has been answered: on a slow link, or after an update.
+  // The document stays "loading" until they have run, as in a browser.
+  const { document } = window;
+  const swallow = (event) => event.stopImmediatePropagation();
+  if (slowScript) {
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'loading' });
+    window.addEventListener('DOMContentLoaded', swallow, true);
+  }
   for (const script of scripts) {
-    const element = window.document.createElement('script');
+    if (script.name === slowScript) {
+      for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const element = document.createElement('script');
     element.textContent = `${script.code}\n//# sourceURL=${script.name}`;
-    window.document.body.appendChild(element);
+    document.body.appendChild(element);
+  }
+  if (slowScript) {
+    window.removeEventListener('DOMContentLoaded', swallow, true);
+    delete document.readyState;
+    document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
   }
   // jsdom fires DOMContentLoaded and load itself once the scripts above have
   // run (it finishes parsing asynchronously), so the page's handlers run

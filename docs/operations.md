@@ -142,6 +142,8 @@ Open **Application Log** (`/application-log`) to follow the service journal in t
 
 Open **Audit Log** (`/audit`) to review admin actions, including user creation, settings changes, login events, and system updates. The audit log is append-only and preserves a tamper-evident record of administrative activity. Sign-in attempts that are blocked for coming too fast are listed once per minute for each address.
 
+**Sign-in lockout.** Too many wrong passwords (**Settings → Network & Access → Login Security**) lock the account for the set number of minutes. Trying again while it is locked does not make the lock last longer. An address the account signed in from in the last 90 days is not affected by wrong passwords typed elsewhere, so a stranger cannot lock you out at home; that address still has its own limit on wrong passwords. Behind a reverse proxy this needs the proxy's address in **Trusted Proxy IPs**, otherwise every visitor appears to come from the proxy.
+
 ## Events and recordings
 
 **When the drive fills up.** With Auto Purge on, retention also keeps a little of the recordings drive free: 5% of it, at most 2 GB. When less is left, it deletes the oldest recordings on that drive, even below **Max Storage** and **Retention Days**, and logs a warning. Saved recordings and those of the last ten minutes are kept. Set **Max Storage** below the size of the drive to stay in control of what is deleted. Saved recordings count towards **Max Storage**: if they alone are over it, every other recording is deleted after ten minutes, and the log warns about it.
@@ -181,6 +183,7 @@ Open **Models → Sound Model** (`/models/sound`) to confirm whether the sound d
 - SQLite backups can be downloaded from **Settings → Maintenance → Database Backup & Restore → Download Database Backup**.
 - **Download Full Backup** in the same section produces a zip with the database, recordings, snapshots, legacy event artifacts, and installed model assets. The database-only backup does **not** contain media; use the full backup when you need a portable recovery bundle. The zip is built on the data drive first and is about as large as everything in it, so a full backup is refused when the drive does not have that much room.
 - Restores accept either a previously downloaded `.sqlite` database backup or a `.zip` full backup. Full restores validate the archive, protect against traversal and symbolic links, remap media paths to the current storage directories, restore media/models, and create a full safety backup first. A database-only restore forgets recordings made after that backup, and the clean-up then deletes their files within about 15 minutes. Copy the recordings folder first if you want to keep them.
+- A backup never contains signed-in sessions, and restoring one signs everyone out. It does contain password hashes and the saved camera, email and push credentials, so keep the file somewhere private. Backups made by earlier versions also hold the sessions that were active at the time: delete old copies you no longer need.
 - Configuration supplied through environment variables, external `config.yaml` files, protected secret files (including the Cloudflare Tunnel token), and external service credentials must be configured separately after recovery. These are intentionally not copied into a downloadable archive.
 
 ## Update checks

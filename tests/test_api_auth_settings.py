@@ -1343,6 +1343,9 @@ def test_admin_can_backup_and_restore_database_from_api(tmp_path, monkeypatch):
         assert restored['ok'] is True
         assert Path(restored['safety_backup']).exists()
 
+        # Restoring signs everyone out; the restored account signs in again.
+        assert client.request('/api/settings/system')[0] == 401
+        _login(client)
         system_settings = client.request('/api/settings/system')[2]
         assert system_settings['camera']['width'] == 640
         assert client.request('/api/status')[2]['resolution'] == {'width': 640, 'height': 360}

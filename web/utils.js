@@ -768,6 +768,9 @@ async function retryAfterCsrfRefresh(path, options) {
 // the user doesn't get bounced on a flaky connection; only a real 401
 // triggers handleSessionLoss.
 let _authRefreshPending = null;
+// Every caller shares the pending check, so one that stalls without failing
+// would block all later ones, a click's included. Give up on it instead.
+const AUTH_REFRESH_TIMEOUT_MS = 15000;
 async function refreshDaygleAuth() {
   if (_authRefreshPending) return _authRefreshPending;
   _authRefreshPending = refreshDaygleAuthOnce();
@@ -781,7 +784,10 @@ async function refreshDaygleAuth() {
 async function refreshDaygleAuthOnce() {
   let response;
   try {
-    response = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    response = await fetch('/api/auth/me', {
+      credentials: 'same-origin',
+      signal: globalThis.AbortSignal?.timeout?.(AUTH_REFRESH_TIMEOUT_MS),
+    });
   } catch (_err) {
     return window.daygleAuth?.user ? { user: window.daygleAuth.user, csrfToken: window.daygleAuth.csrfToken, expiresAt: window.daygleAuth.expiresAt || '' } : null;
   }

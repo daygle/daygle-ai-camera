@@ -154,13 +154,26 @@ if (document.readyState === 'loading') {
 //
 // A failed check is NOT a signed-out answer: a 502 while the app restarts
 // (or a proxy in front of it hiccups) or a connection dropped on a phone
-// leaves the session perfectly valid. ``daygleInitialAuthFailed`` records
-// that case so the nav keeps retrying instead of sitting at "Sign in" with
-// every admin group hidden until something happens to focus the tab.
-let daygleInitialAuthFailed = false;
+// leaves the session perfectly valid. The nav therefore keeps retrying
+// (retryFailedAuthCheck below) whenever this ends without a user.
+// A request can stall instead of failing (the network changed under a sleeping
+// laptop). Give up on it, so the retries get a chance.
+const DAYGLE_AUTH_TIMEOUT_MS = 15000;
+// The answer can arrive before utils.js, which stores it: this file asks as
+// soon as it runs, and utils.js is a separate, larger download. The user was
+// then dropped, and the nav sat at "Sign in" with the admin groups hidden
+// until a click. DOMContentLoaded comes after every script on the page has run.
+async function daygleSharedScriptsLoaded() {
+  if (typeof setApiAuth === 'function' || document.readyState !== 'loading') return;
+  await new Promise((resolve) => {
+    document.addEventListener('DOMContentLoaded', resolve, { once: true });
+  });
+}
 window.daygleAuthReady = (async () => {
   try {
-    const response = await fetch('/api/auth/me');
+    const response = await fetch('/api/auth/me', { signal: globalThis.AbortSignal?.timeout?.(DAYGLE_AUTH_TIMEOUT_MS) });
+    const payload = response.ok ? await response.json() : null;
+    await daygleSharedScriptsLoaded();
     if (!response.ok) {
       // If the session is gone and this is a protected page, send the user to
       // the login screen instead of leaving a stale page with a "Sign in"
@@ -174,10 +187,8 @@ window.daygleAuthReady = (async () => {
           return null;
         }
       }
-      if (response.status !== 401) daygleInitialAuthFailed = true;
       return null;
     }
-    const payload = await response.json();
     // Normalise a missing user to ``null`` - exactly what utils.js's
     // refreshDaygleAuthOnce does. It must NOT be ``{}``: an empty object is
     // TRUTHY, so it would satisfy onReturnToForeground's signed-in check, and
@@ -226,7 +237,7 @@ window.daygleAuthReady = (async () => {
     }
     return { user, csrfToken, expiresAt };
   } catch {
-    daygleInitialAuthFailed = true;
+    await daygleSharedScriptsLoaded();
     return null;
   }
 })();
@@ -967,7 +978,10 @@ window.daygleAuthReady = (async () => {
   window.daygleUi = Object.assign(window.daygleUi || {}, {
     recoverSignedOutNav: () => retryFailedAuthCheck(),
   });
-  if (daygleInitialAuthFailed && !window.daygleAuth?.user?.username) retryFailedAuthCheck();
+  // Any page-load check that ended without a user, whatever the reason: the
+  // paint above ran before recoverSignedOutNav existed. Does nothing when
+  // signed in or on a public page.
+  retryFailedAuthCheck();
 })();
 
 // ─── Top-level account-area renderer ────────────────────────────────────

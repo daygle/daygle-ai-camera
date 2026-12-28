@@ -121,6 +121,24 @@ def _private_temp_path(directory: Path, prefix: str, suffix: str) -> Path:
     return Path(path)
 
 
+def _remove_sign_ins(connection: sqlite3.Connection) -> None:
+    """Delete every signed-in session from a database copy.
+
+    A session row is as good as a password: whoever holds a backup file could
+    copy one into a browser cookie and be signed in. A restored one would also
+    bring back sessions that had since been signed out or revoked.
+    ``secure_delete`` overwrites the rows, which SQLite otherwise leaves
+    readable in the file's free space.
+    """
+    if connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_sessions'"
+    ).fetchone() is None:
+        return
+    connection.execute('PRAGMA secure_delete = ON')
+    connection.execute('DELETE FROM user_sessions')
+    connection.commit()
+
+
 def _online_backup_snapshot(source_path: str | Path, destination_path: str | Path, *, failure_detail: str) -> None:
     """Copy *source_path* to *destination_path* via SQLite's online-backup API.
 
@@ -136,6 +154,7 @@ def _online_backup_snapshot(source_path: str | Path, destination_path: str | Pat
         destination = sqlite3.connect(str(destination_path))
         try:
             source.backup(destination)
+            _remove_sign_ins(destination)
         finally:
             destination.close()
     finally:
@@ -816,6 +835,9 @@ def overwrite_database_from_file(restore_source: Path) -> None:
     source = sqlite3.connect(str(restore_source))
     try:
         _validate_restore_schema(source)
+        # Backups made by earlier versions still carry sessions. Remove them
+        # before the copy, so they never exist in the live database.
+        _remove_sign_ins(source)
         destination = sqlite3.connect(str(_state.database.database_path))
         try:
             source.backup(destination)

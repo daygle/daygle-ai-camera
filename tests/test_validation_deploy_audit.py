@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import Headers
 
 from tests.support import LocalClient, _load_app, _login, _server, _setup_admin
 
@@ -215,7 +216,7 @@ def test_trusted_proxy_cidr_entries_match(monkeypatch):
 
     request = SimpleNamespace(
         client=SimpleNamespace(host='10.0.0.7'),
-        headers={'x-forwarded-for': '203.0.113.9, 10.0.0.7'},
+        headers=Headers({'x-forwarded-for': '203.0.113.9, 10.0.0.7'}),
     )
     assert auth_gates._request_ip(request) == '203.0.113.9'
 
