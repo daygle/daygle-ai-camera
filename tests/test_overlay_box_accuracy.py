@@ -70,15 +70,12 @@ def test_the_box_stays_on_the_subject_and_not_on_a_busier_scrap():
     assert _overlap(detection['box'], (40 / 320, 60 / 240, 80 / 320, 120 / 240)) > 0.75
 
 
-def test_movement_inside_the_drawn_shape_comes_first():
+def test_only_movement_inside_the_drawn_shape_is_boxed():
     triangle = [{'x': 0, 'y': 0}, {'x': 1, 'y': 0}, {'x': 0, 'y': 1}]
     mask = np.zeros(SHAPE, dtype=bool)
     mask[180:230, 240:310] = True    # larger, in the rectangle but outside the triangle
     mask[40:70, 40:70] = True
     assert _overlap(_boxed(mask, points=triangle), (40 / 320, 40 / 240, 30 / 320, 30 / 240)) > 0.98
-    # Nothing moved inside the shape: show what set the zone off.
-    mask[40:70, 40:70] = False
-    assert _overlap(_boxed(mask, points=triangle), (240 / 320, 180 / 240, 70 / 320, 50 / 240)) > 0.98
 
 
 @pytest.mark.parametrize('zone', [{'points': 'junk'}, {'points': [{'x': 'a'}] * 3}, {'points': [{}, {}, {}]}])

@@ -210,6 +210,77 @@ def test_zone_pixel_motion_fraction_uses_points_when_rect_missing(zd):
     assert 0.0 < fraction <= 1.0
 
 
+TRIANGLE = [{'x': 0.0, 'y': 0.0}, {'x': 1.0, 'y': 0.0}, {'x': 0.0, 'y': 1.0}]
+
+
+def _drawn_zone(points):
+    xs, ys = [p['x'] for p in points], [p['y'] for p in points]
+    return {'id': 'yard', 'name': 'Yard', 'enabled': True, 'monitor_motion': True, 'points': points,
+            'x': min(xs), 'y': min(ys), 'width': max(xs) - min(xs), 'height': max(ys) - min(ys),
+            'object_rules': [{'label': 'motion', 'enabled': True, 'trigger_fraction': 0.01}]}
+
+
+def test_movement_outside_the_drawn_shape_does_not_trigger(zd):
+    """The road beside a zone drawn around the yard is not the yard."""
+    np = pytest.importorskip('numpy')
+    zone = _drawn_zone(TRIANGLE)
+    outside = np.zeros((240, 320), dtype=bool)
+    outside[180:240, 240:320] = True  # 6% of the surrounding rectangle
+    levels = []
+    assert zd._zone_pixel_motion_fraction(outside, zone) == 0.0
+    assert zd.zone_motion_detections({'detection': {'zones': [zone]}}, 1.0, diff_mask=outside, levels=levels) == []
+    assert levels[0]['fraction'] == 0.0
+    inside = np.zeros((240, 320), dtype=bool)
+    inside[20:80, 20:100] = True
+    [detection] = zd.zone_motion_detections({'detection': {'zones': [zone]}}, 1.0, diff_mask=inside)
+    assert detection['box'] == {'x': 0.0625, 'y': 0.0833, 'width': 0.25, 'height': 0.25}
+
+
+def test_the_share_is_of_the_drawn_shape(zd):
+    """All of a triangle moving is 100%, not half of the rectangle around it."""
+    np = pytest.importorskip('numpy')
+    everything = np.ones((240, 320), dtype=bool)
+    assert zd._zone_pixel_motion_fraction(everything, _drawn_zone(TRIANGLE)) == 1.0
+    left_half = everything.copy()
+    left_half[:, 160:] = False  # three quarters of the triangle
+    assert zd._zone_pixel_motion_fraction(left_half, _drawn_zone(TRIANGLE)) == pytest.approx(0.75, abs=0.01)
+
+
+def test_a_zone_with_a_notch_leaves_the_notch_out(zd):
+    np = pytest.importorskip('numpy')
+    corners = [(0, 0), (1, 0), (1, 1), (0.6, 1), (0.6, 0.4), (0.4, 0.4), (0.4, 1), (0, 1)]
+    zone = _drawn_zone([{'x': x, 'y': y} for x, y in corners])
+    mask = np.zeros((240, 320), dtype=bool)
+    mask[120:230, 135:185] = True  # only in the notch
+    assert zd._zone_pixel_motion_fraction(mask, zone) == 0.0
+
+
+@pytest.mark.parametrize('bounds', [(0, 0, 1, 1), (0.13, 0.27, 0.31, 0.44), (0.0031, 0.5017, 0.7, 0.4983)])
+def test_a_rectangle_reads_the_same_with_and_without_corner_points(zd, bounds):
+    """Every saved zone has corner points; a plain rectangle keeps its reading."""
+    np = pytest.importorskip('numpy')
+    x, y, w, h = bounds
+    mask = np.random.default_rng(1).random((240, 320)) > 0.7
+    corners = [{'x': x, 'y': y}, {'x': x + w, 'y': y}, {'x': x + w, 'y': y + h}, {'x': x, 'y': y + h}]
+    plain = {'x': x, 'y': y, 'width': w, 'height': h}
+    left, top, right, bottom = zd._zone_pixel_bounds(mask, plain)
+    expected = float(mask[top:bottom, left:right].mean())
+    assert zd._zone_pixel_motion_fraction(mask, plain) == expected
+    assert zd._zone_pixel_motion_fraction(mask, {**plain, 'points': corners}) == expected
+
+
+@pytest.mark.parametrize('points', [
+    'junk', [{}, {}, {}], [{'x': 'a', 'y': 0}] * 3, [{'x': float('nan'), 'y': 0}] * 3, [None, None, None],
+    [{'x': 0.5, 'y': 0.5}] * 3,
+])
+def test_an_unusable_outline_falls_back_to_the_rectangle(zd, points):
+    np = pytest.importorskip('numpy')
+    mask = np.zeros((240, 320), dtype=bool)
+    mask[:120, :] = True
+    zone = {'x': 0, 'y': 0, 'width': 1, 'height': 1, 'points': points}
+    assert zd._zone_pixel_motion_fraction(mask, zone) == 0.5
+
+
 def test_zone_pixel_motion_fraction_returns_zero_on_exception(zd):
     """Garbage diff_mask must not raise -- returns 0."""
     zone = {'x': 0, 'y': 0, 'width': 1, 'height': 1}

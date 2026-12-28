@@ -13,8 +13,8 @@ from typing import Any
 import app.state as _state
 from app.zone_motion_pixels import (
     _zone_motion_pixel_box,
-    _zone_pixel_bounds,
     _zone_pixel_motion_fraction,
+    zone_motion_region,
     zone_motion_subject_box,
 )
 from app.zone_schema import zone_motion_confirm_cycles, zone_motion_trigger_fraction
@@ -188,9 +188,8 @@ def localize_playback_motion(
         box = None
         if zone is not None and detail_mask is not None:
             changed = 0
-            if diff_mask is not None and (bounds := _zone_pixel_bounds(diff_mask, zone)) is not None:
-                left, top, right, bottom = bounds
-                changed = int(diff_mask[top:bottom, left:right].sum())
+            if diff_mask is not None and (found := zone_motion_region(diff_mask, zone)) is not None:
+                changed = int(found[0].sum())
             box = zone_motion_subject_box(detail_mask, zone, min_pixels=changed * _SUBJECT_MIN_SHARE)
         if zone is not None and box is None and diff_mask is not None:
             box = zone_motion_subject_box(diff_mask, zone)
