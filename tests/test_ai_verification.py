@@ -592,6 +592,37 @@ def test_focus_crop_zooms_in_on_a_small_object(av):
     assert av.focus_image(encoded.tobytes(), detections, 'car') == encoded.tobytes()
 
 
+@pytest.mark.parametrize(('frame_size', 'object_share', 'sent_size', 'sent_share'), [
+    # 4K: 640 px of the frame, enlarged to the 1280 px a wider close-up was sent at.
+    ((3840, 2160), (0.009, 0.038), (1280, 720), (0.054, 0.228)),
+    # 2560 px: 640 px of the frame, enlarged to 35% of it.
+    ((2560, 1440), (0.009, 0.038), (896, 504), (0.036, 0.152)),
+    # Low resolution: no detail to zoom in on, so the close-up is unchanged.
+    ((800, 448), (0.009, 0.038), (280, 156), (0.026, 0.109)),
+    # 4K, but the object needs more room than the minimum: 3x its size.
+    ((3840, 2160), (0.05, 0.1), (1280, 720), (0.167, 0.333)),
+    # 4K, larger still: no closer than before and not enlarged.
+    ((3840, 2160), (0.05, 0.15), (1728, 972), (0.111, 0.333)),
+])
+@pytest.mark.parametrize('centre', [(0.5, 0.5), (0.97, 0.05)])
+def test_close_up_goes_closer_on_a_high_resolution_frame(av, frame_size, object_share, sent_size, sent_share, centre):
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    (width, height), (w, h) = frame_size, object_share
+    x, y = min(centre[0] - w / 2, 1 - w), max(centre[1] - h / 2, 0.0)
+    frame = np.zeros((height, width, 3), dtype=np.uint8)
+    frame[int(y * height):int((y + h) * height), int(x * width):int((x + w) * width)] = 255
+    ok, encoded = cv2.imencode('.jpg', frame)
+    assert ok
+    focused = av.focus_image(encoded.tobytes(), [{'label': 'cat', 'x': x, 'y': y, 'width': w, 'height': h}], 'cat')
+    shown = cv2.imdecode(np.frombuffer(focused, np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert abs(shown.shape[1] - sent_size[0]) <= 2 and abs(shown.shape[0] - sent_size[1]) <= 2
+    # The whole object is in view, at the expected share of the picture.
+    rows, columns = np.where(shown > 127)
+    assert (np.ptp(columns) + 1) / shown.shape[1] == pytest.approx(sent_share[0], abs=0.012)
+    assert (np.ptp(rows) + 1) / shown.shape[0] == pytest.approx(sent_share[1], abs=0.012)
+
+
 # ---------------------------------------------------------------------------
 # Database helper and API
 # ---------------------------------------------------------------------------
