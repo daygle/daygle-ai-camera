@@ -983,7 +983,11 @@ async function loadCameras() {
 // started_after/started_before.
 function recordingsQueryParams(query) {
   const params = new URLSearchParams();
-  if (query.label && query.label !== 'motion') params.set('label', query.label);
+  if (query.label && query.label !== 'motion') {
+    params.set('label', query.label);
+    params.set('label_source', 'detected');
+  }
+  if (query.ai_tag) params.set('ai_tag', query.ai_tag);
   if (query.camera_id) params.set('camera_id', query.camera_id);
   if (query.since) params.set('started_after', query.since);
   if (query.until) params.set('started_before', query.until);

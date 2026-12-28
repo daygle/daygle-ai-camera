@@ -11,6 +11,7 @@ SQL into their own ``WHERE`` clause.
 
 from __future__ import annotations
 
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 # A keyword query is split on whitespace and every word must match (AND), so
@@ -211,6 +212,99 @@ def recording_face_condition(alias: str, face: str | None) -> tuple[str, list[An
         f' AND {inner[0]})',
         inner[1],
     )
+
+
+def _ai_tags(alias: str) -> str:
+    """The tags the AI model gave event ``alias``, one row each as ``value``."""
+    return f"json_each({_safe_metadata(alias)}, '$.ai_description.tags')"
+
+
+def event_ai_tag_condition(alias: str, tag: str | None) -> tuple[str, list[Any]] | None:
+    """Events the AI model gave ``tag``, whatever the detector called them."""
+    value = str(tag or '').strip().lower()
+    if not value:
+        return None
+    return f'EXISTS (SELECT 1 FROM {_ai_tags(alias)} ft WHERE lower(trim(ft.value)) = ?)', [value]
+
+
+def recording_ai_tag_condition(alias: str, tag: str | None) -> tuple[str, list[Any]] | None:
+    """A recording matches when any event linked to the clip has the tag.
+
+    Its own AI labels count too, which outlive the event. They can't be used
+    alone: a tag that names a detected object is stored as the detection only.
+    """
+    inner = event_ai_tag_condition('et', tag)
+    if inner is None:
+        return None
+    return (
+        f"(EXISTS (SELECT 1 FROM recording_labels rlt WHERE rlt.recording_id = {alias}.id"
+        " AND rlt.source = 'ai' AND rlt.label = ?)"
+        f' OR EXISTS (SELECT 1 FROM events et WHERE (et.id = {alias}.event_id OR et.recording_id = {alias}.id)'
+        f' AND {inner[0]}))',
+        [*inner[1], *inner[1]],
+    )
+
+
+def ai_tag_facet_rows(db, kind: str, scope_sql: str, params: list[Any]) -> list[dict[str, Any]]:
+    """Count the rows each AI tag matches, by the same rule as the filter.
+
+    ``scope_sql`` selects the page's recording ids for ``recordings``, else its
+    event ids.
+    """
+    if kind == 'recordings':
+        source = f'''SELECT rl.recording_id AS item, rl.label AS tag FROM recording_labels rl
+                     WHERE rl.source = 'ai' AND rl.recording_id IN ({scope_sql})
+                     UNION ALL SELECT te.recording_id, ft.value FROM events te, {_ai_tags('te')} ft
+                     WHERE te.recording_id IN ({scope_sql})
+                     UNION ALL SELECT tr.id, ft.value FROM recordings tr JOIN events te ON te.id = tr.event_id, {_ai_tags('te')} ft
+                     WHERE tr.id IN ({scope_sql})'''
+        params = [*params, *params, *params]
+    else:
+        source = f'SELECT te.id AS item, ft.value AS tag FROM events te, {_ai_tags("te")} ft WHERE te.id IN ({scope_sql})'
+    rows = db.execute(
+        f'''SELECT lower(trim(tag)) AS value, COUNT(DISTINCT item) AS count FROM ({source})
+            GROUP BY lower(trim(tag)) ORDER BY 1''',
+        params,
+    ).fetchall()
+    return [{'value': str(row['value']), 'count': int(row['count'] or 0)} for row in rows if row['value']]
+
+
+def label_group_facet_rows(
+    db,
+    groups: Mapping[str, Collection[str]] | None,
+    present_labels: Iterable[Any],
+    table: str,
+    id_column: str,
+    scope_sql: str,
+    params: list[Any],
+) -> list[dict[str, Any]]:
+    """Count the rows showing any member of each object group.
+
+    ``table``/``id_column`` name the label table of the page (``detections`` by
+    ``event_id``, ``recording_labels`` by ``recording_id``). A row with a cat and
+    a dog counts once for a group holding both, so member counts can't just be
+    added up. Only members in ``present_labels`` are looked up; a group with
+    none of them is left out. AI tags are not detections, so they never count.
+    """
+    present = {str(label or '') for label in present_labels}
+    pairs = [
+        (name, member)
+        for name, members in (groups or {}).items()
+        for member in sorted(members) if member in present
+    ]
+    if not pairs:
+        return []
+    values = ','.join(['(?, ?)'] * len(pairs))
+    detected = " AND item.source != 'ai'" if table == 'recording_labels' else ''
+    rows = db.execute(
+        f'''WITH wanted(name, label) AS (VALUES {values})
+            SELECT wanted.name AS name, COUNT(DISTINCT item.{id_column}) AS count
+            FROM {table} item JOIN wanted ON wanted.label = item.label
+            WHERE item.{id_column} IN ({scope_sql}){detected}
+            GROUP BY wanted.name ORDER BY wanted.name''',
+        [*(value for pair in pairs for value in pair), *params],
+    ).fetchall()
+    return [{'value': str(row['name']), 'count': int(row['count'] or 0)} for row in rows]
 
 
 def face_facet_rows(db, event_scope_sql: str, params: list[Any]) -> dict[str, Any]:

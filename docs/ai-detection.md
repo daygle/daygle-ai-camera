@@ -115,6 +115,17 @@ changes the behavior of your existing per-class rules. Pick a group from the
 dropdown lists your current groups by name. Renaming a group also renames it in
 every zone rule, line-crossing rule and Objects-page mode override that uses it.
 
+The Events, Recordings and Snapshots pages can list a whole group too: open
+**Filters** and pick it under **Groups** in the **Detected** dropdown. It works on
+footage you already have, and always uses the group's current members.
+
+**Detected** and **AI Tag** are separate filters on those pages and on the
+Timeline. **Detected** lists what the detector found (objects, sounds and
+motion); **AI Tag** lists what the [AI model](ai-verification.md) named when it
+described the footage, and appears once there is a tag to choose. A cat the
+detector missed but the AI described is under **AI Tag** only. Picking both
+shows footage that matches both.
+
 A group rule with **AI Verify** ticked asks the vision model about the group,
 not the class the detector gave: *"is a real animal visible?"* rather than
 *"is a real bird visible?"* for a cat misread as a bird. Readings of classes in

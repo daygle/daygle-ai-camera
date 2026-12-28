@@ -3,15 +3,19 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from app.db.library_filters import (
+    ai_tag_facet_rows,
     event_ai_check_condition,
+    event_ai_tag_condition,
     event_alerted_condition,
     event_camera_condition,
     event_face_condition,
     event_query_condition,
     face_facet_rows,
+    label_group_facet_rows,
 )
 from app.db.false_positives import event_false_positive_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
@@ -318,7 +322,7 @@ class EventsMixin:
 
     def search_events_page(
         self,
-        label: str | None = None,
+        label: str | list[str] | None = None,
         limit: int = 50,
         alerted_only: bool = False,
         with_recording: bool = False,
@@ -333,6 +337,7 @@ class EventsMixin:
         sort: str = 'newest',
         ai_check: str | None = None,
         false_positive: str | None = None,
+        ai_tag: str | None = None,
     ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:
         """Return ``(events, next_raw_cursor)`` ordered by ``(created_at, id)``.
 
@@ -353,7 +358,7 @@ class EventsMixin:
             conditions, params,
             label=label, limit=limit, alerted_only=alerted_only, since=since, until=until,
             camera_id=camera_id, query=query, face=face, sort=sort, cursor=cursor, owner_user_id=owner_user_id,
-            false_positive=false_positive,
+            false_positive=false_positive, ai_tag=ai_tag,
         )
 
     def list_snapshots_page(
@@ -364,13 +369,14 @@ class EventsMixin:
         cursor: tuple[str, int] | None = None,
         owner_user_id: int | None = None,
         until: str | None = None,
-        label: str | None = None,
+        label: str | list[str] | None = None,
         camera_id: str | None = None,
         query: str | None = None,
         alerted_only: bool = False,
         face: str | None = None,
         sort: str = 'newest',
         false_positive: str | None = None,
+        ai_tag: str | None = None,
     ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:
         """Return a stable snapshot page (newest first by default) and its next raw cursor."""
         conditions = [
@@ -381,7 +387,7 @@ class EventsMixin:
             conditions, [],
             label=label, limit=limit, alerted_only=alerted_only, since=since, until=until,
             camera_id=camera_id, query=query, face=face, sort=sort, cursor=cursor, owner_user_id=owner_user_id,
-            false_positive=false_positive,
+            false_positive=false_positive, ai_tag=ai_tag,
         )
 
     def _event_list_page(
@@ -389,7 +395,7 @@ class EventsMixin:
         conditions: list[str],
         params: list[Any],
         *,
-        label: str | None,
+        label: str | list[str] | None,
         limit: int,
         alerted_only: bool,
         since: str | None,
@@ -401,11 +407,12 @@ class EventsMixin:
         cursor: tuple[str, int] | None,
         owner_user_id: int | None,
         false_positive: str | None = None,
+        ai_tag: str | None = None,
     ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:
         """Keyset-paged event list shared by the Events and Snapshots libraries.
 
         Both pages send the same filter bar (web/library_filters.js), so the
-        filters are applied identically here: detection label, camera, the
+        filters are applied identically here: detection label, AI tag, camera, the
         ``since``/``until`` window, a keyword ``query``, a recognised ``face``,
         alerted-only, and newest/oldest order.
         """
@@ -416,8 +423,10 @@ class EventsMixin:
         conditions = list(conditions)
         params = list(params)
         if label:
-            conditions.append('EXISTS (SELECT 1 FROM detections d WHERE d.event_id = e.id AND d.label = ?)')
-            params.append(label)
+            wanted = [label] if isinstance(label, str) else list(label)
+            placeholders = ','.join('?' * len(wanted))
+            conditions.append(f'EXISTS (SELECT 1 FROM detections d WHERE d.event_id = e.id AND d.label IN ({placeholders}))')
+            params.extend(wanted)
         if since:
             conditions.append('e.created_at >= ?')
             params.append(since)
@@ -431,6 +440,7 @@ class EventsMixin:
             event_query_condition('e', query),
             event_face_condition('e', face),
             event_false_positive_condition('e', false_positive),
+            event_ai_tag_condition('e', ai_tag),
         ):
             if extra is not None:
                 conditions.append(extra[0])
@@ -477,12 +487,18 @@ class EventsMixin:
         since: str | None = None,
         until: str | None = None,
         owner_user_id: int | None = None,
+        label_groups: Mapping[str, Collection[str]] | None = None,
     ) -> dict[str, Any]:
-        """Label and face options (with counts) for one library page's window.
+        """Label, group, AI tag and face options (with counts) for one library page's window.
 
         ``kind`` is ``events``, ``snapshots`` or ``recordings``. The filter
         bar's Label and Face dropdowns are built from this so they list what
         exists in the selected time range, not only the rows already loaded.
+        ``label_groups`` are the operator's object groups; one is listed when the
+        range holds any of its members, counting each row once however many of
+        them it shows. ``ai_tags`` are what the AI model named, counted apart from
+        the detector's ``labels``. Recordings also keep their tag-only entries in
+        ``labels`` (``ai: true``) for apps that predate ``ai_tags``.
         """
         since = _normalize_iso_to_utc(since) if since else None
         until = _normalize_iso_to_utc(until) if until else None
@@ -506,10 +522,15 @@ class EventsMixin:
                         GROUP BY lower(rl.label), rl.source''',
                     params,
                 ).fetchall()
+                groups = label_group_facet_rows(
+                    db, label_groups, [row['label'] for row in label_rows],
+                    'recording_labels', 'recording_id', scope, params,
+                )
                 event_scope = (
                     f'SELECT e.id FROM events e WHERE e.recording_id IN ({scope}) '
                     f'OR e.id IN (SELECT r2.event_id FROM recordings r2 WHERE r2.id IN ({scope}))'
                 )
+                ai_tags = ai_tag_facet_rows(db, kind, scope, params)
                 faces = face_facet_rows(db, event_scope, [*params, *params])
             labels: dict[str, dict[str, Any]] = {}
             for row in label_rows:
@@ -517,10 +538,15 @@ class EventsMixin:
                 if not label or label in GENERIC_TRIGGER_LABELS:
                     continue
                 entry = labels.setdefault(label, {'value': label, 'count': 0, 'ai': True})
-                entry['count'] = max(entry['count'], int(row['count'] or 0))
-                if row['source'] != 'ai':
-                    entry['ai'] = False
-            return {'labels': sorted(labels.values(), key=lambda item: item['value']), 'faces': faces}
+                # Once anything detected it, count only what the detector saw.
+                if (row['source'] == 'ai') == entry['ai']:
+                    entry['count'] += int(row['count'] or 0)
+                elif row['source'] != 'ai':
+                    entry.update(ai=False, count=int(row['count'] or 0))
+            return {
+                'labels': sorted(labels.values(), key=lambda item: item['value']),
+                'groups': groups, 'ai_tags': ai_tags, 'faces': faces,
+            }
 
         conditions = []
         if kind == 'snapshots':
@@ -549,6 +575,10 @@ class EventsMixin:
                     GROUP BY d.label ORDER BY d.label''',
                 params,
             ).fetchall()
+            groups = label_group_facet_rows(
+                db, label_groups, [row['label'] for row in label_rows], 'detections', 'event_id', scope, params,
+            )
+            ai_tags = ai_tag_facet_rows(db, kind, scope, params)
             faces = face_facet_rows(db, scope, params)
         labels_out = []
         for row in label_rows:
@@ -557,7 +587,7 @@ class EventsMixin:
             if not label or (label.lower() in GENERIC_TRIGGER_LABELS and label.lower() != 'motion'):
                 continue
             labels_out.append({'value': label, 'count': int(row['count'] or 0), 'ai': False})
-        return {'labels': labels_out, 'faces': faces}
+        return {'labels': labels_out, 'groups': groups, 'ai_tags': ai_tags, 'faces': faces}
 
     def clear_event_snapshot(self, event_id: int) -> bool:
         """Detach a stored snapshot from its event (Snapshots-library delete).

@@ -943,6 +943,29 @@ function aiDescriptionTip(text) {
   return `<span class="info-tip" role="img" data-tip="${safe}" title="${safe}" tabindex="0" aria-label="AI description: ${safe}"></span>`;
 }
 
+// The clip an event or snapshot links to, as the API describes it: the row links
+// to event.recording_id, and event.recordings carries that clip's media_ready
+// flag - the same flag the recordings page disables its Play button on. A payload
+// without the list reads as ready, so a playable clip is never disabled.
+function eventRecordingPreparing(event) {
+  if (event.recording_id == null || !Array.isArray(event.recordings)) return false;
+  const recording = event.recordings.find((item) => item && String(item.id) === String(event.recording_id));
+  return Boolean(recording && recording.media_ready === false);
+}
+
+// The Play action on an Events or Snapshots row: opens the clip it belongs to.
+// A clip still being written cannot play yet, so it gets the disabled
+// "Preparing..." action the recordings page uses instead of a link that would
+// land on a recording which is not ready. Empty when there is no clip.
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for later scripts (events/snapshots)
+function eventPlayAction(event) {
+  if (event.recording_id == null) return '';
+  if (eventRecordingPreparing(event)) {
+    return '<button class="secondary activity-item-action activity-item-action-icon" disabled title="Preparing..." aria-label="Preparing recording"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></button>';
+  }
+  return `<a class="secondary activity-item-action activity-item-action-icon activity-item-action-play" href="/recordings/${encodeURIComponent(event.recording_id)}" title="Play" aria-label="Open recording for event ${escapeHtml(String(event.id))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg></a>`;
+}
+
 // False positives (app/false_positives.py): a detection the local AI model
 // or a user judged not really there. Events and snapshots carry the decision
 // as event.false_positive (1 = false positive, 0 = real, null = undecided);

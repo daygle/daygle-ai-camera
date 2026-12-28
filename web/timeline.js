@@ -452,7 +452,7 @@ function timelineQuery() {
 }
 
 function timelineFiltersActive(query = timelineQuery()) {
-  return Boolean(query.q || query.type !== 'all' || query.label || query.face || query.alerted_only);
+  return Boolean(query.q || query.type !== 'all' || query.label || query.ai_tag || query.face || query.alerted_only);
 }
 
 function recordingKind(recording) {
@@ -489,13 +489,22 @@ function recordingHasId(recording, word) {
 function recordingHasLabel(recording, label) {
   if (label === 'motion') return !isSoundRecording(recording) && isMotionOnlyRecording(recording);
   if (recordingFilterTokens(recording).has(label)) return true;
-  return [...(recording.labels || []), ...(recording.ai_labels || [])]
-    .some((value) => String(value || '').trim().toLowerCase() === label);
+  return (recording.labels || []).some((value) => String(value || '').trim().toLowerCase() === label);
+}
+
+// The tags the AI model gave a clip, by the same rule as the list pages: its
+// own AI labels and every linked event's, including one that names an object
+// the detector found too.
+function recordingAiTags(recording) {
+  const tags = [...(recording.ai_labels || [])];
+  [recording.event, ...(recording.events || [])].forEach((event) => tags.push(...(event?.metadata?.ai_description?.tags || [])));
+  return new Set(tags.map((tag) => String(tag || '').trim().toLowerCase()).filter(Boolean));
 }
 
 function matchesTimelineFilters(recording, query) {
   if (query.type && query.type !== 'all' && recordingKind(recording) !== query.type) return false;
   if (query.label && !recordingHasLabel(recording, query.label)) return false;
+  if (query.ai_tag && !recordingAiTags(recording).has(query.ai_tag)) return false;
   if (query.face && !matchesFaceFilter(collectRecordingFaceIdentities(recording), query.face)) return false;
   if (query.alerted_only && !recording.alerted) return false;
   if (query.q) {
@@ -506,10 +515,11 @@ function matchesTimelineFilters(recording, query) {
   return true;
 }
 
-// Label and Face options for the loaded day (the list pages ask
+// Detected, AI Tag and Face options for the loaded day (the list pages ask
 // /api/library/facets; the Timeline already holds every clip of the day).
 function timelineFacets(recordings) {
   const labels = new Map();
+  const aiTags = new Map();
   const people = new Map();
   let unknown = 0;
   recordings.forEach((recording) => {
@@ -517,18 +527,11 @@ function timelineFacets(recordings) {
       .map((label) => String(label || '').trim().toLowerCase())
       .filter((label) => label && !GENERIC_TRIGGER_LABELS.has(label)));
     detected.forEach((label) => {
-      const entry = labels.get(label) || { value: label, count: 0, ai: false };
-      entry.count += 1;
-      entry.ai = false;
-      labels.set(label, entry);
-    });
-    (recording.ai_labels || []).forEach((tag) => {
-      const label = String(tag || '').trim().toLowerCase();
-      if (!label || detected.has(label)) return;
-      const entry = labels.get(label) || { value: label, count: 0, ai: true };
+      const entry = labels.get(label) || { value: label, count: 0 };
       entry.count += 1;
       labels.set(label, entry);
     });
+    recordingAiTags(recording).forEach((tag) => aiTags.set(tag, (aiTags.get(tag) || 0) + 1));
     const faces = collectRecordingFaceIdentities(recording);
     if (faces.unknown > 0) unknown += 1;
     faces.people.forEach((person, key) => {
@@ -539,6 +542,7 @@ function timelineFacets(recordings) {
   });
   return {
     labels: Array.from(labels.values()),
+    ai_tags: Array.from(aiTags, ([value, count]) => ({ value, count })).sort((a, b) => a.value.localeCompare(b.value)),
     faces: { people: Array.from(people.values()).sort((a, b) => a.name.localeCompare(b.name)), unknown },
   };
 }

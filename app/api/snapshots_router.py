@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.auth_gates import require_admin, require_user
 from app.deps import get_database
+from app.label_groups import expand_label_filter
 # Shared with the events router so the Snapshots library honours the exact
 # same per-user recording scope (an event whose linked recording belongs to
 # another user is hidden entirely). Kept on events_router as the canonical
@@ -38,13 +39,14 @@ def snapshots(
     cursor: str | None = Query(None),
     since: str | None = Query(None),
     until: str | None = Query(None, description='ISO timestamp; include snapshots captured at or before this time.'),
-    label: str | None = Query(None, max_length=200),
+    label: str | None = Query(None, max_length=200, description='An object label, or group:<name> for every object in that group.'),
     camera_id: str | None = Query(None, max_length=200),
     q: str | None = Query(None, max_length=300, description='Keywords; every word must be the event id or appear in a label, zone, camera, AI tag/description or face name.'),
     alerted_only: bool = False,
     face: str | None = Query(None, max_length=200, description='Recognised face: any, unknown, id:<person_id> or name:<name>.'),
     sort: str = Query('newest', pattern='^(newest|oldest)$'),
     false_positive: str | None = Query(None, pattern='^(only|hide)$', description='False positives: only to list just them, hide to leave them out.'),
+    ai_tag: str | None = Query(None, max_length=200, description='A tag the AI model gave, whatever the detector called the object.'),
     db=Depends(get_database),
 ):
     """List a cursor page (newest first by default) of events that saved a frame.
@@ -64,13 +66,14 @@ def snapshots(
         cursor=decoded,
         owner_user_id=owner_user_id,
         until=until,
-        label=label,
+        label=expand_label_filter(label) if label else None,
         camera_id=camera_id,
         query=q,
         alerted_only=alerted_only,
         face=face,
         sort=sort,
         false_positive=false_positive,
+        ai_tag=ai_tag,
     )
     items = []
     for event in snapshot_list:
