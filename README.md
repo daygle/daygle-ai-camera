@@ -41,6 +41,7 @@ Daygle AI Camera is a self-hosted AI camera platform for Linux servers and local
 - `docs/false-positives.md` - AI-checked and user-marked false positives, and purging them
 - `docs/ai-and-detector.md` - how the object detector and the AI model share verdicts, tags, insights and near-misses
 - `docs/operations.md` - health, logs, backups, and service operation
+- `demo/README.md` - a public demo server with sample footage, for Google Play app reviewers
 
 ## Requirements
 
