@@ -882,7 +882,7 @@ Motion confidence is computed independently for each zone from the changed pixel
 When a zone fires, the green overlay box on snapshots, events and playback surrounds the main thing that moved, not the whole zone and not every scattered change in it:
 
 - Patches of change close together (a shirt and legs, a bonnet and a boot) are boxed as one subject. Movement further away, such as a bush in the wind, still counts towards the zone's trigger but does not stretch the box.
-- Pixels where only the light changed are left out, so the box goes around a car rather than the ground its headlights light up. While the beam is larger than the car and bright enough to wash out the ground's texture, the box can still sit on the lit ground for a check or two.
+- Pixels where only the light changed are left out, so the box goes around a car rather than the ground its headlights light up. A beam can also wash the ground out completely. While headlamps are in view and the box would be much larger than a car, only what changed since the check before is boxed, because lit ground stays lit while the car moves on. When the beam itself is still sweeping, the box goes around the lamps, so it can be smaller than the car for a moment. Rain and insects shining in the infrared light are not taken for headlamps. This only affects where the box is drawn, never whether motion is found.
 - In a zone drawn as a shape, only movement inside the shape is boxed.
 
 Without a diff mask (first frame, fail-open, forced scan) the box falls back to the zone's full rectangle. On playback, a motion box is hidden when a moving object's box explains it, but not by a parked car or a resting animal.

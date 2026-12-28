@@ -205,6 +205,7 @@ def _migrate_camera_id(old_id: str, new_id: str) -> None:
         for mapping_name in (
             '_frame_motion_prev',
             '_frame_motion_last_frame',
+            '_frame_motion_earlier_frame',
             '_frame_motion_last_gray',
             '_frame_motion_mog2',
             '_frame_motion_mog2_meta',

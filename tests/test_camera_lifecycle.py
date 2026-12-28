@@ -107,6 +107,7 @@ def test_cleanup_camera_runtime_state_removes_all_dicts(state):
         state._motion_confirm_streaks['cam-old'] = {'zone-1': 2}
     state._frame_motion_prev['cam-old'] = 'bg'
     state._frame_motion_last_frame['cam-old'] = 'f'
+    state._frame_motion_earlier_frame['cam-old'] = 'e'
     state._frame_motion_last_gray['cam-old'] = 'g'
     state._frame_motion_mog2['cam-old'] = 'mog2'
     state._frame_motion_mog2_meta['cam-old'] = ('sig',)
@@ -147,6 +148,7 @@ def test_cleanup_camera_runtime_state_removes_all_dicts(state):
     assert 'cam-old' not in state._motion_confirm_streaks
     assert 'cam-old' not in state._frame_motion_prev
     assert 'cam-old' not in state._frame_motion_last_frame
+    assert 'cam-old' not in state._frame_motion_earlier_frame
     assert 'cam-old' not in state._frame_motion_last_gray
     assert 'cam-old' not in state._frame_motion_mog2
     assert 'cam-old' not in state._frame_motion_mog2_meta

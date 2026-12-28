@@ -207,6 +207,7 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
         for cam_id in removed_ids:
             _state._frame_motion_prev.pop(cam_id, None)
             _state._frame_motion_last_frame.pop(cam_id, None)
+            _state._frame_motion_earlier_frame.pop(cam_id, None)
             _state._frame_motion_ingest_window.pop(cam_id, None)
             _state._frame_motion_last_gray.pop(cam_id, None)
             _state._frame_motion_mog2.pop(cam_id, None)

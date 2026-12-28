@@ -28,6 +28,7 @@ from app.camera_health import _check_cameras_health
 from app.camera_instance import read_ingest_frame
 from app.clock_step import ClockStepWatch, recover_from_clock_step
 from app.config_facades import effective_ai_config, effective_email_alert_settings, effective_face_recognition_config, effective_live_config
+from app.headlight_motion import headlight_subject_mask
 from app.live_snapshot import build_event_thumbnail
 from app.live_detection_reasons import (
     FAINT_LOG_FLOOR,
@@ -567,6 +568,7 @@ def _prune_frame_motion_state() -> None:
         tracked_ids = (
             set(_state._frame_motion_prev)
             | set(_state._frame_motion_last_frame)
+            | set(_state._frame_motion_earlier_frame)
             | set(_state._frame_motion_ingest_window)
             | set(_state._frame_motion_last_gray)
             | set(_state._frame_motion_mog2)
@@ -580,6 +582,7 @@ def _prune_frame_motion_state() -> None:
         for cid in stale:
             _state._frame_motion_prev.pop(cid, None)
             _state._frame_motion_last_frame.pop(cid, None)
+            _state._frame_motion_earlier_frame.pop(cid, None)
             _state._frame_motion_ingest_window.pop(cid, None)
             _state._frame_motion_last_gray.pop(cid, None)
             _state._frame_motion_mog2.pop(cid, None)
@@ -1964,8 +1967,11 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # everything a headlight lit up.
     if zone_diff_mask is not None and (motion_detections or follow_motion_detections):
         _subject_mask = motion_localization_mask(camera_id, zone_diff_mask)
-        motion_detections = localize_playback_motion(settings, motion_detections, _subject_mask, zone_diff_mask)
-        follow_motion_detections = localize_playback_motion(settings, follow_motion_detections, _subject_mask, zone_diff_mask)
+        _vehicle_mask = headlight_subject_mask(camera_id, zone_diff_mask, _subject_mask)
+        motion_detections, follow_motion_detections = (
+            localize_playback_motion(settings, items, _subject_mask, zone_diff_mask, _vehicle_mask)
+            for items in (motion_detections, follow_motion_detections)
+        )
     try:
         _motion_grace = min(MOTION_OBJECT_MAX_GRACE_SECONDS, max(0.0, float(
             live_settings.get('motion_object_grace_seconds', MOTION_OBJECT_DEFAULT_GRACE_SECONDS)
