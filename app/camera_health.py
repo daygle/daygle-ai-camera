@@ -249,10 +249,16 @@ def _submit_camera_notification(camera_id: str, camera_name: str, event_type: st
         return
     from app.postprocess_pool import notification_pool
 
+    # A camera still offline after a restart is noticed again, but nothing would
+    # repeat a lost recovery notice: record that one until it has been sent.
+    held = alert_outbox.hold(
+        'camera', 0, [], camera_id=camera_id, camera_name=camera_name, event_type=event_type,
+    ) if event_type == 'recovery' else None
+    job = _deliver_camera_offline_notification, camera_id, camera_name, event_type
     accepted = notification_pool().submit(
-        _deliver_camera_offline_notification, camera_id, camera_name, event_type,
+        *(job if held is None else (alert_outbox.run_held, held, *job)),
         block=False, label=f'camera-{event_type}-{camera_id}',
-    )
+    ) or alert_outbox.hand_over(held)
     if not accepted:
         # Claim the flag only after the job is queued. Claiming it first lost
         # the notification for the whole outage when the queue was full or

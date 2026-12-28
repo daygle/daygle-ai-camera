@@ -310,3 +310,26 @@ def test_a_camera_offline_notice_waits_for_the_connection(world):
         assert 'Camera Driveway (cam) has gone offline.' in body
         assert 'The notification was delayed.' in body
     assert world.outbox.pending_count() == 0
+
+
+@pytest.mark.parametrize('stopped', [True, False], ids=['restart', 'full queue'])
+def test_a_recovery_notice_is_not_lost_with_the_queue(world, monkeypatch, stopped):
+    """Nothing raises it again, unlike an offline notice for a camera still down."""
+    from app import camera_health, state
+
+    world.database.set_setting('camera_offline_alert', {'enabled': True, 'push_recipients': ['user:1']}, 'now')
+    monkeypatch.setattr(state, '_camera_health_state', {
+        'cam': {'online': True, 'recovery_pending': True}, 'other': {'online': False},
+    })
+    with monkeypatch.context() as patched:
+        # Takes the job but stops before running it, or has no room for it.
+        patched.setattr(world.pools, 'notification_pool', lambda: SimpleNamespace(submit=lambda *_a, **_k: stopped))
+        camera_health._submit_camera_notification('cam', 'Driveway', 'recovery')
+        camera_health._submit_camera_notification('other', 'Pergola', 'offline')
+    assert state._camera_health_state['cam']['recovery_notified'] is True
+
+    world.outbox._in_flight.clear()  # a new process
+    world.outbox.recover_held()
+    world.retry()
+    assert [body.splitlines()[0] for _topic, body in world.ntfy.pushes] == ['Camera Driveway (cam) is back online.']
+    assert world.database.pending_alert_delivery_ids() == []

@@ -232,6 +232,12 @@ def _resume(event_id: int, payload: dict[str, Any]) -> None:
         )
     elif payload.get('kind') == 'sound':
         alert_dispatch.deliver_sound_alert_notifications(triggered, event_id, rules[0] if rules else {})
+    elif payload.get('kind') == 'camera':
+        from app.camera_health import _deliver_camera_offline_notification
+
+        _deliver_camera_offline_notification(
+            str(payload.get('camera_id')), str(payload.get('camera_name')), str(payload.get('event_type')),
+        )
     else:
         alert_dispatch.deliver_alert_notifications(triggered, event_id, rules)
 
