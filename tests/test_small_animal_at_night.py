@@ -96,6 +96,16 @@ def test_a_cat_is_not_followed_further_than_it_can_run():
     assert len(set(_track('small-jump', path, seconds=0.2))) == 2
 
 
+def test_an_animal_the_user_added_to_the_group_is_followed_too(monkeypatch):
+    import app.object_tracking as tracking
+
+    path = [_cat(0.8, label='rabbit'), _cat(0.8 - STEP, label='rabbit')]
+    assert len(set(_track('small-rabbit', path))) == 2
+    monkeypatch.setattr(tracking, 'cached_label_groups', lambda: {'animal': frozenset({'rabbit'})})
+    assert len(set(_track('small-rabbit', path))) == 1
+    assert len(set(_track('small-cat', [_cat(0.8), _cat(0.8 - STEP)]))) == 1
+
+
 def test_cars_keep_the_shorter_reach():
     path = [_cat(0.8, label='car'), _cat(0.8 - STEP, label='car')]
     assert len(set(_track('small-car', path))) == 2
