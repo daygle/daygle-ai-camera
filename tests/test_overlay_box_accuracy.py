@@ -101,6 +101,8 @@ def test_boxes_stay_published_while_the_next_check_runs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(state, 'detector', FakeDetector())
     state.database.set_setting('ai', {'backend': 'onnx', 'model_path': 'models/fake.onnx'}, mods.utils.utc_now())
+    # The cat sits still in every frame.
+    state.database.set_setting('objects', {'default_mode': 'any', 'labels': {}}, mods.utils.utc_now())
     zone = {**ZONE, 'monitor_objects': True, 'object_rules': [{'label': 'cat', 'enabled': True, 'min_confidence': 0.3}]}
     settings = {'id': camera_id, 'name': 'Yard', 'detection': {'zones': [zone]}, 'recording': {'continuous': False}}
     base = time.time() - 5

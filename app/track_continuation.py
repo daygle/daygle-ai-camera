@@ -1,4 +1,4 @@
-"""Display weak sightings that still match a recently qualified object track."""
+"""Keep drawing an object whose track qualified a moment ago: weak sightings, and still ones."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -99,3 +99,20 @@ def continued_object_detections(
                 break
     remember_track_qualifications(camera_id, remembered)
     return continued
+
+
+def just_stopped_detections(
+    settings: dict[str, Any], detections: list[dict[str, Any]], *, sample_ts: float,
+) -> list[dict[str, Any]]:
+    """The still objects that qualified within the last ``CONTINUATION_SECONDS``.
+
+    A slow, distant walker is judged still for a check or two on its way. The
+    live view leaves out what Moving Only drops, so its box would blink off.
+    """
+    return [
+        detection for detection in detections
+        if isinstance(previous := detection.get('_track_qualification'), _Qualification)
+        and previous.label == canonical_label(detection.get('label'))
+        and 0 <= sample_ts - previous.timestamp <= CONTINUATION_SECONDS
+        and _matches(settings, detection)
+    ]
