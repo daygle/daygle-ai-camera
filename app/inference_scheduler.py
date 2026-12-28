@@ -20,6 +20,9 @@ This module replaces that fan-out with one admission point:
 * **Priority.** A camera that is actively recording, or whose previous job
   finished more than two detection intervals ago (it is already behind), is
   served before the rest.
+* **Nobody waits for ever.** A camera that has waited ``_OVERDUE_INTERVALS``
+  detection intervals gets the next turn, but never two such turns in a row, so
+  two recording cameras cannot shut out the others, nor the others them.
 * **One global concurrency limit.** The number of worker threads is the same
   ``max_concurrent_inferences`` the detector's own semaphore enforces, so the
   limit is applied at the door instead of by N threads piling onto one lock.
@@ -50,6 +53,8 @@ _IDLE_WAIT_SECONDS = 0.25
 # multiple of the camera's detection interval ago: the camera is already behind
 # and should be served next.
 _STALE_INTERVAL_MULTIPLE = 2.0
+# A camera that has waited this many of its intervals goes before a recording one.
+_OVERDUE_INTERVALS = 4.0
 
 
 class InferenceJob:
@@ -108,6 +113,7 @@ class LiveInferenceScheduler:
         self._pending: dict[str, InferenceJob] = {}
         self._running: set[str] = set()
         self._sequence = 0
+        self._served_overdue = False
         self._max_workers = max(1, int(max_workers or 1))
         self._threads: list[threading.Thread] = []
         self._stopping = threading.Event()
@@ -286,7 +292,12 @@ class LiveInferenceScheduler:
             # round-robin guarantee, expressed as a stable sort key rather than
             # a rotating cursor, so a camera that keeps submitting cannot push
             # itself ahead of one that has been waiting longer.
-            best = min(
+            now = self._clock()
+            overdue = [] if self._served_overdue else [
+                job for job in eligible if now - job.submitted_at >= _OVERDUE_INTERVALS * job.interval
+            ]
+            self._served_overdue = bool(overdue)
+            best = min(overdue, key=lambda job: (job.submitted_at, job.sequence)) if overdue else min(
                 eligible,
                 key=lambda job: (-self._priority(job), job.submitted_at, job.sequence),
             )
