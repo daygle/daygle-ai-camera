@@ -80,9 +80,16 @@ is judged by the motion mask, as a first sighting is. A small box that merely
 changed size by less than 3% of the frame is judged by the mask too, and so is
 an object seen fewer than 8 times that has moved less than half its own length:
 the detector redrawing its box around a parked car is not movement unless
-pixels inside it changed. Each detection in a
+pixels inside it changed. Light is not movement either. Headlights change nearly
+every pixel they cross, so a part of a parked car that the detector takes for a
+cat or a person at that moment would read as *moving*. When at least 10% of the
+picture around the box changed too, and the box still shows the same pattern as
+the learned background, only brighter or darker, the change is put down to light
+and the object is judged still (`light`). An animal or person covers that
+pattern, so one walking through the beam still reads *moving*. If the two cannot
+be compared, for example on a flat or burnt-out patch, nothing changes. Each detection in a
 recording's track also records why it was judged moving or still
-(`motion_basis`: `displacement`, `track_step`, `mask` or `no_mask`) with its
+(`motion_basis`: `displacement`, `track_step`, `mask`, `light` or `no_mask`) with its
 `track_age` and `track_displacement`, so a wrong verdict can be traced. These ids flow into
 the detection history and recording rows, giving the playback overlay continuity
 and providing the foundation for de-duplicated events, dwell-time, and

@@ -52,6 +52,7 @@ from app.detection_state import (
     confirm_object_detections,
     detect_frame_motion,
     frame_motion_lock,
+    mark_light_only_changes,
     motion_localization_mask,
     shadow_inclusive_motion_mask,
     update_camera_motion,
@@ -1473,6 +1474,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         # The camera is panning, tilting or zooming: every box shifts or
         # rescales with the view, so movement is measured afresh once it stops.
         rebase_object_tracks(camera_id)
+    else:
+        mark_light_only_changes(camera_id, detections, diff_mask)
     detections = update_object_tracks(
         camera_id, detections,
         hold_labels=frozenset() if _face_pass_ran else frozenset({'face'}),
@@ -1876,7 +1879,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     if _weak_candidates:
         stamp_frame_aspect(_weak_candidates, frame)
         _weak_candidates = filter_detections_for_camera(filter_detections_by_motion_mode(
-            annotate_motion_states(_weak_candidates, diff_mask), diff_mask, object_settings,
+            annotate_motion_states(mark_light_only_changes(camera_id, _weak_candidates, diff_mask), diff_mask), diff_mask, object_settings,
         ), settings)
         _weak_candidates = drop_animals_on_heads(_weak_candidates, _before_heads)
         _weak_candidates = drop_people_boxed_as_animals(_weak_candidates, _before_motion_mode, frame_aspect=_frame_aspect)
