@@ -448,9 +448,43 @@ def _run_foreground_live_detection(image: Any, frame: dict[str, Any], camera_cfg
         update_live_detection_status(camera_id, state='error', reason=str(exc), detections=[])
 
 
+# When each camera is due for its next check (wall clock), as the monitor's last
+# pass saw it. Replaced as a whole, never changed in place.
+_next_checks: dict[str, float] = {}
+# How often to look whether a camera that is due but still being checked is free.
+_BUSY_CAMERA_POLL_SECONDS = 0.02
+
+
+def _wait_for_next_check(stop: threading.Event, interval: float) -> None:
+    """Sleep until a camera is due for a check, for ``interval`` at most.
+
+    The monitor used to look once per interval. A check that took slightly longer
+    than that, as on a 4K stream, just missed the look and waited for the next
+    one, so 0.5 seconds of work was done once a second.
+    """
+    deadline = time.monotonic() + interval
+    remaining = interval
+    while remaining > 0:
+        now = time.time()
+        with _state.live_detection_worker_lock:
+            busy = set(_state.active_live_detection_cameras)
+        pause = min((
+            max(_BUSY_CAMERA_POLL_SECONDS if camera_id in busy else 0.0, due - now)
+            for camera_id, due in _next_checks.items()
+        ), default=remaining)
+        if pause >= remaining:
+            stop.wait(remaining)
+            return
+        if pause <= 0 or stop.wait(pause):
+            return
+        remaining = deadline - time.monotonic()
+
+
 def run_live_alert_monitor_once(live_settings: dict[str, Any] | None=None) -> int:
     if live_settings is None:
         live_settings = effective_live_config()
+    global _next_checks
+    next_checks: dict[str, float] = {}
     processed = 0
     for selected_config in list(_state.cameras_config):
         camera_live_settings = effective_camera_live_settings(selected_config, live_settings)
@@ -487,11 +521,14 @@ def run_live_alert_monitor_once(live_settings: dict[str, Any] | None=None) -> in
             camera_live_settings,
         )
         with _state.live_detection_worker_lock:
+            last_checked = _state.live_detection_last_checked.get(camera_id, 0)
+            next_checks[camera_id] = last_checked + detection_interval_seconds
             if camera_id in _state.active_live_detection_cameras:
                 continue
-            if now - _state.live_detection_last_checked.get(camera_id, 0) < detection_interval_seconds:
+            if now - last_checked < detection_interval_seconds:
                 continue
             _state.live_detection_last_checked[camera_id] = now
+            next_checks[camera_id] = now + detection_interval_seconds
             _state.active_live_detection_cameras.add(camera_id)
 
         # Snapshot the camera config NOW: the job runs later (possibly after
@@ -516,6 +553,7 @@ def run_live_alert_monitor_once(live_settings: dict[str, Any] | None=None) -> in
             _scheduler_release(camera_id)
             continue
         processed += 1
+    _next_checks = next_checks
     return processed
 
 def _prune_frame_motion_state() -> None:
@@ -579,6 +617,8 @@ def _prune_frame_motion_state() -> None:
         logger.debug('Pruned stale motion state for cameras: %s', stale)
 
 def live_alert_monitor_loop() -> None:
+    global _next_checks
+    _next_checks = {}
     # Capture this loop's stop event once. A restart publishes a NEW event (see
     # start_live_alert_monitor) instead of clearing this one, so re-reading the
     # published event here would let a restart keep this loop running forever.
@@ -621,8 +661,9 @@ def live_alert_monitor_loop() -> None:
             # background detection until the next service restart. Log and
             # retry on a short delay instead.
             logger.warning('Live alert monitor cycle failed; retrying: %s', exc)
-            interval = 1.0
-        stop.wait(interval)
+            stop.wait(1.0)
+            continue
+        _wait_for_next_check(stop, interval)
 
 def start_live_alert_monitor() -> None:
     previous = _state.live_alert_monitor_thread

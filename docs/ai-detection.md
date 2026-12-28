@@ -279,7 +279,12 @@ thread per camera. The rules it enforces:
   busy neighbour cannot starve a quiet one.
 - **Priority.** A camera that is recording right now is served before idle
   cameras, as is one whose previous cycle finished more than two detection
-  intervals ago (it is already behind).
+  intervals ago (it is already behind). A camera that has waited four intervals
+  gets the next turn even so, at most every other one, so recording cameras
+  cannot shut out the rest.
+- **The next check starts when the last one ends** if the camera's interval has
+  passed by then. On a 4K stream with a large model a check can take longer than
+  the interval; the camera is then checked back to back, not every second interval.
 - **One global concurrency limit**, taken from *Concurrent Cameras* above, so
   cameras queue at the door rather than blocking on the model's semaphore.
 - **Wait and run are measured separately.** The Live page's stream details card
