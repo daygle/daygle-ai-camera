@@ -1200,12 +1200,14 @@ fullBackupLink?.addEventListener('click', () => {
 
 forms.databaseRestore.addEventListener('submit', guard(async (event) => {
   event.preventDefault();
-  if (!window.confirm('Restore this backup? A database backup replaces site data. A full ZIP backup also restores recordings, snapshots, and model assets. The current state is saved to a safety backup first.')) return;
+  if (!window.confirm('Restore this backup? A database backup replaces site data. A full ZIP backup also restores recordings, snapshots, and model assets. The current state is saved to a safety backup first. Everyone, including you, has to sign in again afterwards.')) return;
   const formData = new FormData(forms.databaseRestore);
   const result = await api('/api/settings/system/database/restore', { method: 'POST', body: formData });
   forms.databaseRestore.reset();
+  // The restore signed everyone out, so the next request goes to the sign-in
+  // page: show the result, with the safety backup's path, before that.
+  window.alert(`${result.message}\n\nSafety backup: ${result.safety_backup}\n\nPlease sign in again.`);
   await loadSettings();
-  setMessage(`${result.message} Safety backup: ${result.safety_backup}`);
 }));
 
 

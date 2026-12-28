@@ -439,6 +439,11 @@ async def app_navigation_middleware(request: Request, call_next):
     path = request.url.path
     if path.startswith('/api/auth/') or path in {'/login', '/setup', '/logout'}:
         response.headers['Cache-Control'] = 'no-store, must-revalidate'
+    elif path.startswith('/api/'):
+        # Camera pictures, clips and event data are for the signed-in person
+        # only. Without a header, a proxy or CDN told to cache this site may
+        # keep a copy and hand it to someone who is not signed in.
+        response.headers.setdefault('Cache-Control', 'private, no-cache')
 
     # ── Security response headers ────────────────────────────────────────
     # Defence-in-depth: set recommended security headers on every

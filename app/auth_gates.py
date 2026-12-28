@@ -147,7 +147,11 @@ def _request_ip(request: Request) -> str:
     # client-side IP spoofing when the app is exposed beyond the loopback
     # interface (CSRF protection / rate-limit / audit-log poisoning).
     if is_trusted_proxy(direct):
-        forwarded = request.headers.get('x-forwarded-for')
+        # A proxy may add its entry as a second header line instead of
+        # extending the first (HAProxy's ``option forwardfor`` does). ``get``
+        # returns only the first line, which the client can write itself, so
+        # join them all in order (RFC 9110 section 5.3).
+        forwarded = ','.join(request.headers.getlist('x-forwarded-for'))
         if forwarded:
             # Each proxy (Nginx ``$proxy_add_x_forwarded_for``, Traefik, Caddy,
             # HAProxy, Cloudflare) APPENDS the address it received the request

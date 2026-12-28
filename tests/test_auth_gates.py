@@ -18,6 +18,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from starlette.datastructures import Headers
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -41,7 +43,7 @@ class _FakeClient:
 class _FakeRequest:
     def __init__(self, host: str | None, headers: dict[str, str]) -> None:
         self.client = _FakeClient(host) if host is not None else None
-        self.headers = headers
+        self.headers = Headers(headers)
 
 
 def test_request_ip_returns_xff_when_loopback_and_header_present():

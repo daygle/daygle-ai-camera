@@ -28,11 +28,12 @@ function controlled(window) {
 }
 
 // A page whose /api/auth/me answers whatever page.auth holds at the time.
-async function appPage({ auth, url = 'http://camera.test/system' }) {
+async function appPage({ auth, url = 'http://camera.test/system', slowScript }) {
   const state = { auth };
   const page = await loadPage('system.html', {
     url,
     beforeScripts: controlled,
+    slowScript,
     api: {
       'GET /api/auth/me': () => state.auth,
       'GET /api/system/resources': {},
@@ -82,6 +83,54 @@ test('a failed page-load check shows "Sign in", then retries with a backoff unti
     const trigger = page.$('.nav-dropdown[data-dropdown="account"] .nav-dropdown-trigger');
     assert.equal(trigger.onclick, null);
     assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
+  }
+});
+
+// The menu showed only Live, Events and Recordings until a click: nav.js asks
+// who is signed in as it runs, and the answer beat utils.js, which stores it.
+test('the menu is complete when the auth answer arrives before utils.js', async () => {
+  const page = await appPage({ auth: signedIn(), slowScript: 'utils.js' });
+  try {
+    assert.equal(page.account(), 'admin');
+    assert.ok(page.adminGroupsHidden().length > 0 && page.adminGroupsHidden().every((hidden) => !hidden));
+    assert.equal(page.window.daygleAuth.csrfToken, ADMIN.csrf_token);
+    assert.equal(page.authChecks(), 1, 'without asking again');
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
+  }
+});
+
+test('a check that ends without a user is retried, whatever the reason', async () => {
+  const page = await appPage({ auth: { csrf_token: 't' } });
+  try {
+    assert.equal(page.account(), 'Sign in');
+    page.setAuth(signedIn());
+    await page.retry();
+    assert.equal(page.account(), 'admin');
+  } finally {
+    page.close();
+  }
+});
+
+test('auth checks give up on a stalled request, so it cannot block the next one', async () => {
+  const signals = [];
+  const page = await loadPage('system.html', {
+    api: { 'GET /api/system/resources': {}, 'GET /api/system/storage': {} },
+    beforeScripts(window) {
+      window.AbortSignal.timeout = (ms) => ({ ms });
+      const answer = window.fetch;
+      window.fetch = (url, options) => {
+        if (url === '/api/auth/me') signals.push(options?.signal?.ms);
+        return answer(url, options);
+      };
+    },
+  });
+  try {
+    await page.window.refreshDaygleAuth();
+    assert.deepEqual(signals, [15000, 15000], 'the page-load check and the refresh');
   } finally {
     page.close();
   }

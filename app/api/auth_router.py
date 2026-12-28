@@ -103,10 +103,14 @@ async def login(request: Request, db=Depends(get_database), auth=Depends(get_aut
         response.headers['Retry-After'] = retry_after
         return response
 
+    # Count the attempt before the password is checked, with no ``await`` since
+    # the wait was read, and let a successful sign-in clear it. Counting it
+    # afterwards let one address send many guesses at once: all of them passed
+    # the check above before the first one had been counted.
+    login_limiter.record_failure(ip)
     try:
         _user, token, _csrf_token, expires_at = await run_in_threadpool(auth.authenticate, username, data.get('password', ''), ip)
     except AuthError as exc:
-        login_limiter.record_failure(ip)
         reason = str(exc)
         await _record_login_audit(lambda: db.add_audit_log(
             created_at=utc_now(),

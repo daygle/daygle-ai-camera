@@ -819,7 +819,32 @@ class AuthService:
         )
         db.commit()
 
-    def too_many_recent_failures(self, db: sqlite3.Connection, username: str, ip_address: str, now: datetime) -> bool:
+    def _address_has_signed_in(self, db: sqlite3.Connection, username: str, ip_address: str) -> bool:
+        """Whether *username* has signed in from this address before.
+
+        Anyone who can reach the sign-in page can type a known username wrongly
+        until the account locks, and repeat it for ever. The account-wide limits
+        therefore do not apply to an address the account has already signed in
+        from (kept 90 days, see ``cleanup_expired_sessions``), so a stranger
+        cannot shut the owner out. That address still has its own limit of
+        ``max_login_attempts`` failures, so it gains no extra guesses.
+        """
+        if not ip_address or ip_address == 'unknown':
+            return False
+        return db.execute(
+            "SELECT 1 FROM login_attempts WHERE username = ? AND ip_address = ? AND success = 1 LIMIT 1",
+            (username, ip_address),
+        ).fetchone() is not None
+
+    def too_many_recent_failures(
+        self, db: sqlite3.Connection, username: str, ip_address: str, now: datetime,
+        *, address_only: bool = False,
+    ) -> bool:
+        """Whether the username or the address used up its failed attempts.
+
+        ``address_only`` leaves the username's own count out (see
+        ``_address_has_signed_in``).
+        """
         _window_start_raw = (now - self.lockout).isoformat()
         # Defence-in-depth -- cosmetically identical coverage to the
         # recordings / events / camera_diagnostics lifecycle. ``(now -
@@ -836,9 +861,9 @@ class AuthService:
             FROM login_attempts
             WHERE success = 0
               AND created_at >= ?
-              AND (username = ? OR ip_address = ?)
+              AND ((username = ? AND ?) OR ip_address = ?)
             """,
-            (window_start, username, ip_address),
+            (window_start, username, int(not address_only), ip_address),
         ).fetchone()
         return int(row["count"]) >= self.max_login_attempts
 
@@ -860,6 +885,10 @@ class AuthService:
             # input.
             now = _normalize_iso_to_utc(_now_raw) or _now_raw
             success = False
+            # An attempt refused by a limit is not a wrong password. Counting it
+            # kept the limit going for as long as the owner kept trying, even
+            # with the right password.
+            refused = False
             try:
                 if row is None or not row["is_active"]:
                     # Defend against username enumeration: run an equivalent-
@@ -868,14 +897,20 @@ class AuthService:
                     # ``_equalize_password_timing`` for the equaliser details.
                     _equalize_password_timing(password)
                     if self.too_many_recent_failures(db, username, ip_address, now_dt):
+                        refused = True
                         raise AuthError("Too many failed login attempts. Try again later.")
                     raise AuthError("Invalid username or password.")
-                if _is_locked_until_future(row["locked_until"], now_dt):
+                known_address = self._address_has_signed_in(db, username, ip_address)
+                if not known_address and _is_locked_until_future(row["locked_until"], now_dt):
+                    refused = True
                     # Pay the same hashing cost as a wrong password so a locked
                     # account cannot be told apart by response time either.
                     _equalize_password_timing(password)
                     raise AuthError("Account is temporarily locked. Try again later.")
-                if self.too_many_recent_failures(db, username, ip_address, now_dt):
+                if self.too_many_recent_failures(
+                    db, username, ip_address, now_dt, address_only=known_address,
+                ):
+                    refused = True
                     _equalize_password_timing(password)
                     raise AuthError("Too many failed login attempts. Try again later.")
                 if not self.verify_password(password, row["password_hash"]):
@@ -890,7 +925,8 @@ class AuthService:
                         or current['username'] != username
                         or current['password_hash'] != row['password_hash']):
                     raise AuthError('Invalid username or password.')
-                if _is_locked_until_future(current['locked_until'], datetime.now(UTC)):
+                if not known_address and _is_locked_until_future(current['locked_until'], datetime.now(UTC)):
+                    refused = True
                     raise AuthError('Account is temporarily locked. Try again later.')
                 row = current
                 token = secrets.token_urlsafe(48)
@@ -906,11 +942,12 @@ class AuthService:
                 return self.public_user(row), token, csrf_token, expires_at
             finally:
                 try:
-                    db.execute(
-                        "INSERT INTO login_attempts (username, ip_address, success, created_at) VALUES (?, ?, ?, ?)",
-                        # The typed name, cut short: see AUDIT_USERNAME_MAX_LENGTH.
-                        (str(username)[:256], ip_address, int(success), now),
-                    )
+                    if not refused:
+                        db.execute(
+                            "INSERT INTO login_attempts (username, ip_address, success, created_at) VALUES (?, ?, ?, ?)",
+                            # The typed name, cut short: see AUDIT_USERNAME_MAX_LENGTH.
+                            (str(username)[:256], ip_address, int(success), now),
+                        )
                     db.commit()
                 except Exception as audit_write_exc:  # noqa: BLE001 - a login-attempt row is best-effort
                     # Best-effort audit-write. A missing row here is a
