@@ -200,6 +200,35 @@ class StatusTests(TestCase):
         self.assertEqual(status['latest_version'], '2026.12.0')
         self.assertTrue(status['update_available'])
 
+    def test_a_check_is_due_until_one_ran_and_again_once_it_is_old(self):
+        now = [1000.0]
+        online = [True]
+
+        def fetch(url):
+            if not online[0]:
+                raise OSError('offline')
+            return RELEASE_PAYLOAD
+
+        updater, _ = make_updater(fetch=fetch, clock=lambda: now[0])
+        self.assertTrue(updater.status()['check_due'])
+        self.assertFalse(updater.check()['check_due'])
+        now[0] += 6 * 3600 - 1
+        self.assertFalse(updater.status()['check_due'])
+        now[0] += 1
+        self.assertTrue(updater.status()['check_due'])
+        # A failed check is retried sooner, but not on every page load.
+        online[0] = False
+        self.assertFalse(updater.check()['check_due'])
+        now[0] += 600
+        self.assertTrue(updater.status()['check_due'])
+
+    def test_no_check_is_due_without_a_connector_to_compare(self):
+        def missing(*_args, **_kwargs):
+            raise FileNotFoundError('cloudflared')
+
+        self.assertFalse(make_updater(run=missing)[0].status()['check_due'])
+        self.assertFalse(make_updater(machine=lambda: 'riscv64')[0].status()['check_due'])
+
     def test_a_failed_check_reports_an_error_and_blocks_updating(self):
         def fetch(url):
             raise OSError('network down')

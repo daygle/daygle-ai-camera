@@ -389,6 +389,8 @@ window.bindDaygleTabs = function bindDaygleTabs(tabList, panelRoot, onChange) {
     });
     panels.forEach((panel, key) => { panel.hidden = key !== name; });
     if (notify) onChange?.(name);
+    // Lets a section do work only once it is on screen.
+    panels.get(name).dispatchEvent(new CustomEvent('daygle:tab-shown'));
   }
 
   tabs.forEach((tab, index) => {

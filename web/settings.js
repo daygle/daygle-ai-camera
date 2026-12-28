@@ -767,6 +767,9 @@ function renderCloudflareConnector(status) {
     state = 'Updating Connector…';
     detail = `Installing cloudflared ${latest || update.version || ''}; this can take a minute.`.replace('  ', ' ');
     tone = 'status-warning';
+  } else if (status?.checking) {
+    state = 'Checking For Updates…';
+    detail = 'Comparing with the newest cloudflared release.';
   } else if (status?.read_failed) {
     // The first read never answered, so nothing was checked: say the state is
     // unknown and point at the button that will actually ask.
@@ -777,7 +780,7 @@ function renderCloudflareConnector(status) {
     state = 'Connector Status Unknown';
     detail = `${String(update.error || 'Lost contact with Daygle while the connector was updating.')} The update may still be running; use Check Connector Updates to see where it got to.`;
     tone = 'status-warning';
-  } else if (update.finished_at && update.ok) {
+  } else if (update.finished_at && update.ok && (!latest || !update.version || update.version === latest)) {
     state = 'Connector Updated';
     detail = `Cloudflared ${update.version || latest} is installed.${update.restarted_tunnel ? ' The tunnel was restarted to use it.' : ''}${update.warning ? ` ${update.warning}` : ''}`;
     tone = update.warning ? 'status-warning' : 'status-ok';
@@ -798,7 +801,9 @@ function renderCloudflareConnector(status) {
     detail = `Cloudflared ${installed || latest} is the newest release.`;
   } else {
     state = 'Connector Version Unknown';
-    detail = 'Use Check Connector Updates to compare with the newest release.';
+    detail = latest
+      ? `The newest release is ${latest}, but the installed version could not be read.`
+      : 'Use Check Connector Updates to compare with the newest release.';
     tone = 'status-warning';
   }
 
@@ -808,9 +813,9 @@ function renderCloudflareConnector(status) {
   versionEl.textContent = installed
     ? `Version: ${installed}${latest && latest !== installed ? ` (latest ${latest})` : ''}`
     : 'Version: unknown';
-  if (checkBtn) checkBtn.disabled = busy;
+  if (checkBtn) checkBtn.disabled = busy || Boolean(status?.checking);
   if (updateBtn) {
-    updateBtn.disabled = busy || Boolean(status?.can_update) === false;
+    updateBtn.disabled = busy || Boolean(status?.checking) || Boolean(status?.can_update) === false;
     updateBtn.style.display = status?.update_available ? '' : 'none';
   }
   if (outputEl) {
@@ -821,7 +826,9 @@ function renderCloudflareConnector(status) {
     outputEl.textContent = visible ? log.slice(-20).join('\n') : '';
     outputEl.style.display = outputEl.textContent ? '' : 'none';
   }
-  if (reason && !busy) {
+  // "Check for updates first." and a failed check's own error only repeat what
+  // the card already says.
+  if (reason && !busy && !status?.checking && !detail.includes(reason) && (latest || reason !== 'Check for updates first.')) {
     detailEl.textContent = `${detail} ${reason}`.trim();
   }
 }
@@ -879,16 +886,19 @@ function showConnectorUpdateFailure(error) {
   });
 }
 
-document.getElementById('checkCloudflareConnectorBtn')?.addEventListener('click', guard(async () => {
-  const checkBtn = document.getElementById('checkCloudflareConnectorBtn');
-  if (checkBtn) checkBtn.disabled = true;
+let connectorCheckRunning = false;
+
+async function checkCloudflareConnector() {
+  if (connectorCheckRunning) return;
+  connectorCheckRunning = true;
+  renderCloudflareConnector({ ...(lastConnectorStatus || {}), checking: true });
   try {
     showConnectorStatus(await api('/api/settings/system/cloudflare-tunnel/connector/check', { method: 'POST' }));
   } catch (error) {
     if (window.daygleAuth?.redirecting) return;
     // The request never produced a status (a 403 from a reverse proxy that
     // rewrote Host, a dropped connection, a 5xx): say so on the card instead
-    // of leaving it on "Version Unknown" as if nothing had been tried. The
+    // of leaving it on "Checking…" as if nothing had been tried. The
     // last known version is kept, and the stale release is dropped so the
     // update button is not offered for one this check could not confirm.
     renderCloudflareConnector({
@@ -897,10 +907,24 @@ document.getElementById('checkCloudflareConnectorBtn')?.addEventListener('click'
       update_available: null,
       error: connectorFailureMessage('The check did not run', error),
     });
+    // Reopening the tab must not repeat a request that is being refused.
+    if (lastConnectorStatus) lastConnectorStatus.check_due = false;
   } finally {
-    if (checkBtn) checkBtn.disabled = false;
+    connectorCheckRunning = false;
   }
-}));
+}
+
+document.getElementById('checkCloudflareConnectorBtn')?.addEventListener('click', guard(checkCloudflareConnector));
+
+// Opening the Network & Access tab compares with the newest release by itself
+// when the server has no recent answer (check_due), so the card does not sit on
+// "Version Unknown" until someone presses the button. Other tabs ask nothing.
+const networkPanel = document.getElementById('panel-network');
+function checkConnectorIfDue() {
+  if (networkPanel?.hidden || !lastConnectorStatus?.check_due) return;
+  guard(checkCloudflareConnector)();
+}
+networkPanel?.addEventListener('daygle:tab-shown', checkConnectorIfDue);
 
 document.getElementById('updateCloudflareConnectorBtn')?.addEventListener('click', guard(async () => {
   if (!window.confirm('Update the Cloudflare connector now? The tunnel restarts when the update finishes, so the site is briefly unreachable through it.')) return;
@@ -937,7 +961,7 @@ document.getElementById('updateCloudflareConnectorBtn')?.addEventListener('click
 }));
 
 try {
-  refreshCloudflareConnector().catch((error) => {
+  refreshCloudflareConnector().then(checkConnectorIfDue).catch((error) => {
     if (window.daygleAuth?.redirecting) return;
     renderCloudflareConnector({
       read_failed: true,
