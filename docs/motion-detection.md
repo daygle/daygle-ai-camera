@@ -403,7 +403,9 @@ resolution.
 
 Up to six separate moving areas get a close-up, largest first, and small ones
 near each other share one. A small animal is therefore still looked at while
-bushes move in the wind. Cost scales with the number of areas (a few extra
+bushes move in the wind. An animal walking straight at the camera changes only
+its narrow outline, so a few small patches are enough for a close-up; a single
+speck of noise is not. Cost scales with the number of areas (a few extra
 inferences, more on a busy scene),
 so it's off by default; enable it on cameras watching a large area where
 subjects appear small, ideally after checking the benefit with
