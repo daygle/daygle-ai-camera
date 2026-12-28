@@ -37,7 +37,14 @@ from app.live_detection_reasons import (
     _split_faint_detections,
     _faint_log_entries,
 )
-from app.live_frame_source import direct_frames, note_frame, note_no_frame
+from app.live_frame_source import (
+    already_checked,
+    direct_frames,
+    frame_has_arrived,
+    note_awaiting_frame,
+    note_frame,
+    note_no_frame,
+)
 from app.live_face_alerts import _new_known_face_alerts, _new_unknown_face_alerts
 from app.detection_state import (
     clear_frame_motion_state,
@@ -378,10 +385,13 @@ NO_FRAME_RETRY_SECONDS = 15.0
 
 
 def _read_live_detection_frame(camera_id: str) -> tuple[Any, dict[str, Any]] | None:
+    # Before the read: a picture that arrives in between is checked twice, not never.
+    written_at_of = getattr(_state.recording_service, 'latest_frame_written_at', None)
+    written_at = written_at_of(camera_id) if callable(written_at_of) else None
     sample = read_ingest_frame(camera_id)
     if sample is not None:
         note_frame(camera_id)
-        return sample
+        return None if already_checked(camera_id, written_at) else sample
     # Prefer a direct camera frame when the shared ingest has not produced one
     # yet. The previous early return here made this fallback unreachable for
     # ONVIF/direct cameras, which left their live status stuck at Waiting and
@@ -407,6 +417,7 @@ def _read_live_detection_frame(camera_id: str) -> tuple[Any, dict[str, Any]] | N
     silent_seconds = note_no_frame(camera_id)
     if not _state.recording_service.ingest_has_produced_frame(camera_id) and silent_seconds < NO_FRAME_GRACE_SECONDS:
         return None
+    note_awaiting_frame(camera_id)
     schedule_live_camera_backoff(
         camera_id, 'No fresh frame available from the camera ingest.', max_seconds=NO_FRAME_RETRY_SECONDS,
     )
@@ -466,7 +477,7 @@ def run_live_alert_monitor_once(live_settings: dict[str, Any] | None=None) -> in
             continue
         with _state._live_backoff_lock:
             retry_after = _state.live_detection_retry_after.get(camera_id, 0)
-        if retry_after and now < retry_after:
+        if retry_after and now < retry_after and not frame_has_arrived(camera_id, _state.recording_service):
             continue
         detection_interval_seconds = _adaptive_detection_interval(
             camera_id,

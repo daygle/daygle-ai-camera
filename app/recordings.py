@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import IO, Any
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import app.state as _state
 from app.camera_id import camera_storage_key
@@ -21,7 +21,7 @@ from app.detection_status import GENERIC_TRIGGER_LABELS, json_safe_detections
 from app.media_utils import hevc_mp4_tag_args, mp4_video_layout, newest_video_file
 from app.recording_audio import RecordingAudioMixin
 from app.recording_timeline import RecordingTimelineMixin
-from app.rtsp_broker import RtspBrokerError, camera_input_url, start_camera_broker
+from app.rtsp_broker import RtspBroker, RtspBrokerError, camera_input_url, start_camera_broker
 from app.utils import camera_stream_input_options
 from app.frame_capture_clock import (
     FrameCaptureClock,
@@ -98,6 +98,8 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
     # A segment closes on the first keyframe after its nominal length, so this
     # covers a camera that sends one only every 15 seconds or so.
     PREBUFFER_FOOTAGE_WAIT_SECONDS = 20.0
+    # A pause between two segments longer than this is a dropout, not jitter.
+    CLIP_GAP_MIN_SECONDS = 1.5
     SEGMENT_TIMELINE_CACHE_MAX_ENTRIES = 64
     # Same bound rationale for the per-segment probed-duration cache. Unlike
     # the timeline cache it has no per-directory prune for cameras that have
@@ -119,7 +121,14 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
     # ``PREBUFFER_HEALTHY_RUN_SECONDS`` is considered recovered: the failure
     # streak resets and the next reconnect is prompt.
     PREBUFFER_RECONNECT_BACKOFF_BASE_SECONDS = 2.0
-    PREBUFFER_RECONNECT_BACKOFF_MAX_SECONDS = 30.0
+    PREBUFFER_RECONNECT_BACKOFF_MAX_SECONDS = 10.0
+    # A camera that refuses the login is asked less often: many lock the
+    # account after a few wrong passwords.
+    LOGIN_REFUSED_BACKOFF_SECONDS = 30.0
+    # A running stream that has sent nothing at all for this long is dead (its
+    # cable was pulled, say). Segments only show it after ``stall_seconds``,
+    # as they wait for a keyframe.
+    STREAM_SILENCE_SECONDS = 10.0
     PREBUFFER_HEALTHY_RUN_SECONDS = 60.0
     # Throttle for the repeated "stalled/exited; reconnecting" WARNING while a
     # camera stays down: log the first failure in a streak, then at most once
@@ -863,7 +872,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         try:
             self._continuous_chunk_loop(
                 camera_key, broker.url if broker is not None else stream_url, ffmpeg,
-                chunks_dir, chunk_seconds, on_chunk_complete, stop_event,
+                chunks_dir, chunk_seconds, on_chunk_complete, stop_event, broker,
             )
         finally:
             if broker is not None:
@@ -878,6 +887,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         chunk_seconds: int,
         on_chunk_complete: Callable[[str, Path], None] | None,
         stop_event: threading.Event,
+        broker: RtspBroker | None = None,
     ) -> None:
         """Keep one chunk-recording ffmpeg running until ``stop_event`` is set."""
         chunks_dir.mkdir(parents=True, exist_ok=True)
@@ -959,6 +969,8 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             finally:
                 if process.poll() is None:
                     process.terminate()
+                    if broker is not None:
+                        broker.disconnect()  # see the stall handling in _prebuffer_ingest_loop
                     try:
                         process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
@@ -982,8 +994,9 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                     consecutive_failures = 0
                 consecutive_failures += 1
                 backoff = min(
-                    self.PREBUFFER_RECONNECT_BACKOFF_MAX_SECONDS,
-                    self.PREBUFFER_RECONNECT_BACKOFF_BASE_SECONDS * (2 ** (consecutive_failures - 1)),
+                    # Its errors are not kept, so a refused login cannot be told apart.
+                    self.LOGIN_REFUSED_BACKOFF_SECONDS,
+                    self.PREBUFFER_RECONNECT_BACKOFF_BASE_SECONDS * (2 ** min(consecutive_failures - 1, 10)),
                 )
                 logger.info(
                     'Continuous recorder for %s restarting after ffmpeg exit in %.0fs (attempt %d).',
@@ -1170,7 +1183,11 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 1.0,
                 min(end_ts - content_start_ts, max_duration_seconds + self.PREBUFFER_SEGMENT_MAX_PROBED_SECONDS),
             )
-            result = self._run_prebuffer_concat(ffmpeg, segments, list_path, tmp_path, content_seconds)
+            gaps = self._segment_gaps(camera_key, segments, start_ts, end_ts)
+            result = self._run_prebuffer_concat(
+                ffmpeg, segments, list_path, tmp_path, content_seconds,
+                spans={segment: span for segment, (span, _missing) in gaps.items()},
+            )
             output_has_video = tmp_path.exists() and tmp_path.stat().st_size > 0 and self.clip_has_video_stream(tmp_path)
             if attempt > 0 or result is None or output_has_video:
                 break
@@ -1284,6 +1301,17 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 details={'rendered_seconds': round(rendered_seconds or 0.0, 1), 'requested_seconds': round(content_seconds, 1)},
             )
 
+        if gaps:
+            missing_seconds = sum(missing for _span, missing in gaps.values())
+            self._emit_diagnostic(
+                camera_id,
+                'recording_gap',
+                f"The camera's stream dropped out during this clip, so about {missing_seconds:.0f}s of it are "
+                'missing. The picture stands still for that time.',
+                severity='warning',
+                details={'missing_seconds': round(missing_seconds, 1), 'gaps': len(gaps)},
+            )
+
         effective_seconds = rendered_seconds if rendered_seconds is not None else content_seconds
         try:
             self._mux_prebuffer_audio(camera_key, tmp_path, content_start_ts, effective_seconds, camera_id=camera_id)
@@ -1395,6 +1423,36 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
     # can match the worker branch independently of the consumer branch.
     NO_AUDIO_EXC_PREFIX = 'no audio track in stream'
 
+    def _segment_gaps(
+        self, camera_key: str, segments: list[Path], start_ts: float, end_ts: float,
+    ) -> dict[Path, tuple[float, float]]:
+        """The segments followed by a dropout: ``(seconds to the next one's start, seconds missing)``.
+
+        Joined end to end, everything after a dropout would play that much too
+        early, while the sound, the detection boxes and the recording's times
+        stay on the clock.
+        """
+        camera_dir = self.prebuffer_dir / camera_key
+        timeline = self._segment_timeline(camera_dir, self.PREBUFFER_SEGMENT_GLOB, self.PREBUFFER_SEGMENT_SECONDS)
+        timed = {
+            segment: (start, end)
+            for segment, start, end in self._probe_window_segment_starts(camera_dir, timeline, start_ts, end_ts)
+        }
+        gaps: dict[Path, tuple[float, float]] = {}
+        for current, following in zip(segments, segments[1:], strict=False):
+            if current not in timed or following not in timed:
+                continue
+            missing = timed[following][0] - timed[current][1]
+            if missing <= self.CLIP_GAP_MIN_SECONDS:
+                continue
+            try:
+                known = self._segment_duration_seconds(following, following.stat()) is not None
+            except OSError:
+                continue
+            if known:  # an estimated start says nothing about a gap
+                gaps[current] = (timed[following][0] - timed[current][0], missing)
+        return gaps
+
     def _run_prebuffer_concat(
         self,
         ffmpeg: str,
@@ -1402,14 +1460,23 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         list_path: Path,
         tmp_path: Path,
         content_seconds: float,
+        *,
+        spans: dict[Path, float] | None = None,
     ) -> subprocess.CompletedProcess[str] | None:
         """Remux ``segments`` into ``tmp_path``; ``None`` means ffmpeg timed out."""
-        # No per-file ``duration`` directives: ffmpeg reads each segment's real
+        # No per-file ``duration`` directives (but see ``spans`` below): ffmpeg reads each segment's real
         # timestamps. Declared durations were estimated from mtimes, and one
         # shorter than the real segment makes concat start the next file early,
         # squeezing every frame into a compressed timeline that -t then cuts
         # short (a 6s-keyframe camera lost ~2s per segment that way).
-        list_content = ''.join(self._concat_file_line(segment) for segment in segments)
+        # A segment before a dropout is the exception: its span runs up to the
+        # next segment, always longer than its own footage, so its last picture
+        # stands still until the stream is back.
+        spans = spans or {}
+        list_content = ''.join(
+            self._concat_file_line(segment) + (f'duration {spans[segment]:.3f}\n' if segment in spans else '')
+            for segment in segments
+        )
         list_path.write_text(list_content, encoding='utf-8')
         tmp_path.unlink(missing_ok=True)
         command = [
@@ -1634,6 +1701,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             logger.warning('Prebuffer ingest for %s cannot start RTSP redirect broker (%s); refusing direct capture.', camera_key, exc)
             return
         # Closed however the loop ends (see ``_run_continuous_chunk_worker``).
+        worker_state['broker'] = broker
         try:
             self._prebuffer_ingest_loop(
                 camera_key, broker.url if broker is not None else stream_url, ffmpeg, worker_state, stop_event,
@@ -1683,6 +1751,12 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         # Set once GPU decoding has failed for this camera: it then decodes on
         # the CPU for the rest of the worker's life (see app.video_decode).
         gpu_decode_failed = False
+        broker = worker_state.get('broker')
+        # Sound is taken up again when the camera offers it (it was switched on
+        # in the camera, or was missing just after a reboot), but not when it
+        # was listed all along and still could not be read.
+        audio_unusable = False
+        last_restart_note_at: float | None = None
 
         while not stop_event.is_set():
             from app.config_facades import effective_live_config as _elc
@@ -1899,6 +1973,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             else:
                 self._frame_clock.detach(camera_key)
             ffmpeg_started_at = time.time()
+            started_mono = time.monotonic()
             restart_reason = 'process_exit'
             try:
                 last_segment_ts = time.time()
@@ -1929,6 +2004,12 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                             restart_reason = 'video_decode_changed'
                             planned_restart = True
                             break
+                        if not audio_enabled and not audio_unusable and getattr(broker, 'offers_audio', None):
+                            audio_enabled = True
+                            self._audio_disabled_marker(camera_key).unlink(missing_ok=True)
+                            restart_reason = 'audio_available'
+                            planned_restart = True
+                            break
                     # Dead-stream detection: if the camera stops sending data
                     # ffmpeg can hang indefinitely. If no new segment has been
                     # written within several segment intervals, kill and restart.
@@ -1941,8 +2022,24 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                             last_segment_ts = newest
                     except OSError:
                         pass
-                    if time.time() - last_segment_ts > stall_seconds:
+                    last_data_at = getattr(broker, 'last_data_at', None)
+                    silent = (
+                        last_data_at is not None and last_data_at > started_mono
+                        and time.monotonic() - last_data_at > self.STREAM_SILENCE_SECONDS
+                    )
+                    if silent or time.time() - last_segment_ts > stall_seconds:
                         restart_reason = 'segment_stall'
+                        if broker is not None:
+                            # The end of the stream lets ffmpeg finish its open
+                            # files; a signal alone does not reach it while it
+                            # waits for the camera. It also writes out its last
+                            # picture, by now an old one: not for detection.
+                            self._ingest_started_at[camera_key] = time.time() + 60.0
+                            broker.disconnect()
+                            with contextlib.suppress(subprocess.TimeoutExpired):
+                                process.wait(timeout=5)
+                                self._restamp_stalled_files(camera_key, last_segment_ts)
+                            break
                         # SIGKILL rather than SIGTERM: the stream is already dead so
                         # graceful cleanup is pointless, and ffmpeg can segfault in its
                         # RTSP teardown path when the connection is in a broken state.
@@ -1957,6 +2054,8 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 return_code = process.poll()
                 if return_code is None:
                     process.terminate()
+                    if broker is not None:
+                        broker.disconnect()
                     try:
                         # A continuous chunk is a plain MP4 whose index is written
                         # on exit; give it the same 5s the dedicated recorder had.
@@ -2012,6 +2111,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                     and self.NO_AUDIO_FFMPEG_SUBSTRING in (stderr_content or '')
                 ):
                     audio_enabled = False
+                    audio_unusable = bool(getattr(broker, 'offers_audio', None))
                     just_disabled_audio = True
                     self._audio_disabled_marker(camera_key).touch()
                     self._emit_diagnostic(
@@ -2020,7 +2120,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                         'Camera ingest has switched to video-only mode because '
                         'the RTSP stream has no audio track. Sound detection '
                         'will be unavailable for this camera until the stream '
-                        'URL changes.',
+                        'has one.',
                         severity='info',
                         details={'reason': 'no_audio_stream'},
                     )
@@ -2036,7 +2136,14 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 # Emit a diagnostic when ffmpeg exits unexpectedly (not via stop_event)
                 # so operators can see frequent restarts that would leave the prebuffer
                 # empty at event time.
-                if not stop_event.is_set() and not planned_restart and return_code not in (None, 0):
+                # A camera that closes the connection ends ffmpeg with code 0. The
+                # first of a row of failures is logged, then one a minute.
+                if not stop_event.is_set() and not planned_restart and (
+                    consecutive_failures == 0
+                    or last_restart_note_at is None
+                    or time.monotonic() - last_restart_note_at >= self.PREBUFFER_FAILURE_LOG_INTERVAL_SECONDS
+                ):
+                    last_restart_note_at = time.monotonic()
                     uptime = time.time() - ffmpeg_started_at
                     camera_id = worker_state.get('camera_id') or camera_key
                     stderr_tail = self.redact_stream_credentials((stderr_content or '')[-500:])
@@ -2090,10 +2197,9 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                         ):
                             if restart_reason == 'segment_stall':
                                 logger.warning(
-                                    'Prebuffer ingest for %s stalled (no segment in %.0fs); '
+                                    'Prebuffer ingest for %s stalled (nothing received); '
                                     'reconnecting (attempt %d).',
                                     camera_key,
-                                    stall_seconds,
                                     consecutive_failures,
                                 )
                             else:
@@ -2104,9 +2210,11 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                                     consecutive_failures,
                                 )
                             last_failure_log_at = now
+                        login_refused = '401 Unauthorized' in stderr_content or '403 Forbidden' in stderr_content
                         backoff = min(
-                            self.PREBUFFER_RECONNECT_BACKOFF_MAX_SECONDS,
-                            self.PREBUFFER_RECONNECT_BACKOFF_BASE_SECONDS * (2 ** (consecutive_failures - 1)),
+                            self.LOGIN_REFUSED_BACKOFF_SECONDS if login_refused
+                            else self.PREBUFFER_RECONNECT_BACKOFF_MAX_SECONDS,
+                            self.PREBUFFER_RECONNECT_BACKOFF_BASE_SECONDS * (2 ** min(consecutive_failures - 1, 10)),
                         )
                         # Wake promptly if the worker is asked to stop mid-backoff.
                         stop_event.wait(backoff)
@@ -2127,6 +2235,37 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         if not selected:
             return [], None
         return [item[0] for item in selected], selected[0][1]
+
+    def _restamp_stalled_files(self, camera_key: str, last_written_ts: float) -> None:
+        """Give files finished only when a stall was noticed their real end time.
+
+        A segment's file time marks where its footage ends. The ones open when
+        the camera went silent are closed some 20 seconds later.
+        """
+        def newest_two(paths: Iterable[Path]) -> list[tuple[float, Path]]:
+            found: list[tuple[float, Path]] = []
+            for path in paths:
+                with contextlib.suppress(OSError):
+                    found.append((path.stat().st_mtime, path))
+            return sorted(found)[-2:]
+
+        videos = newest_two((self.prebuffer_dir / camera_key).glob(self.PREBUFFER_SEGMENT_GLOB))
+        sounds = newest_two((self.audio_dir / camera_key).glob('aud-*.wav'))
+        for files in (videos, sounds):
+            if not files or files[-1][0] <= last_written_ts + 1.0:
+                continue
+            closed_ts, path = files[-1]
+            end_ts = last_written_ts
+            with contextlib.suppress(OSError):
+                if len(files) > 1 and files is videos:
+                    seconds = self._segment_duration_seconds(path, path.stat())
+                    if seconds is not None:
+                        end_ts = max(end_ts, files[0][0] + seconds)
+                elif len(files) > 1:
+                    end_ts = files[0][0] + 1.0
+                end_ts = min(end_ts, closed_ts)
+                os.utime(path, (end_ts, end_ts))
+        self._invalidate_segment_timeline_cache()
 
     def _prune_prebuffer_segments(self, camera_dir: Path, keep_seconds: int) -> None:
         # ``keep_seconds`` is exactly the longest clip window (pre + max_clip +
@@ -2255,6 +2394,13 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             return path.stat().st_mtime >= self._ingest_started_at.get(camera_key, 0.0)
         except OSError:
             return False
+
+    def latest_frame_written_at(self, camera_id: str) -> float | None:
+        """When the picture ``latest_frame_jpeg`` returns was written."""
+        try:
+            return (self.frames_dir / self._camera_key(camera_id) / 'latest.jpg').stat().st_mtime
+        except OSError:
+            return None
 
     def latest_frame_size(self, camera_id: str) -> tuple[int, int] | None:
         """``(width, height)`` of the stream the running ingest is decoding.

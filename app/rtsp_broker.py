@@ -41,6 +41,7 @@ import re
 import socket
 import ssl
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from urllib.parse import urlsplit, urlunsplit
@@ -165,6 +166,11 @@ class RtspBroker:
         # Most recent upstream failure, so a caller (the connection test)
         # can report the real reason instead of FFmpeg's generic error.
         self.last_error: str | None = None
+        # Whether the camera's last stream description lists a sound track;
+        # None until one was seen.
+        self.offers_audio: bool | None = None
+        # ``time.monotonic()`` of the last bytes the camera sent.
+        self.last_data_at: float | None = None
 
     def start(self) -> RtspBroker:
         self._accept_thread = threading.Thread(
@@ -177,13 +183,7 @@ class RtspBroker:
         if self._closed:
             return
         self._closed = True
-        with self._lock:
-            sockets = list(self._sockets)
-        for sock in sockets:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+        for sock in self.disconnect():
             try:
                 sock.close()
             except OSError:
@@ -197,6 +197,20 @@ class RtspBroker:
             # threading.Thread install fakes without join().
             with suppress(AttributeError, RuntimeError):
                 self._accept_thread.join(timeout=2)
+
+    def disconnect(self) -> list[socket.socket]:
+        """End every open connection; new ones are still accepted.
+
+        A reader waiting on a camera that has gone silent sees the end of the
+        stream at once, and so finishes the files it has open. FFmpeg does not
+        react to a stop signal while it waits for the network.
+        """
+        with self._lock:
+            sockets = list(self._sockets)
+        for sock in sockets:
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+        return sockets
 
     def __enter__(self) -> RtspBroker:
         if self._accept_thread is None:
@@ -274,13 +288,24 @@ class RtspBroker:
                 client, _addr = self._listener.accept()
             except TimeoutError:
                 continue
-            except OSError:
-                return
+            except OSError as exc:
+                if self._closed:
+                    return
+                # Out of file handles, say. Giving up here would cut the camera
+                # off for good: every reconnect goes through this loop.
+                logger.warning('RTSP broker for %s:%s could not accept a connection: %s', self._hostname, self._port, exc)
+                time.sleep(0.5)
+                continue
             self._track(client)
-            threading.Thread(
-                target=self._handle_client, args=(client,),
-                name='rtsp-broker-client', daemon=True,
-            ).start()
+            try:
+                threading.Thread(
+                    target=self._handle_client, args=(client,),
+                    name='rtsp-broker-client', daemon=True,
+                ).start()
+            except RuntimeError as exc:  # no more threads; the reader tries again
+                logger.warning('RTSP broker for %s:%s could not serve a connection: %s', self._hostname, self._port, exc)
+                self._untrack(client)
+                client.close()
 
     def _handle_client(self, client: socket.socket) -> None:
         upstream: socket.socket | None = None
@@ -348,6 +373,7 @@ class RtspBroker:
             chunk = upstream.recv(_RECV_BYTES)
             if not chunk:
                 return
+            self.last_data_at = time.monotonic()
             buffer.extend(chunk)
             while buffer:
                 if buffer[:1] == b'$':
@@ -371,6 +397,8 @@ class RtspBroker:
                         break
                     message = bytes(buffer[:total])
                     del buffer[:total]
+                    if b'\nm=' in message[header_end:]:
+                        self.offers_audio = b'\nm=audio' in message
                     message = self._apply_redirect_policy(message)
                     if message is None:
                         return
