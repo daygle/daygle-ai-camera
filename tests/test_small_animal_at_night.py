@@ -210,3 +210,48 @@ def test_what_region_boost_almost_recognised_is_logged():
     assert asked == [0.2]
     assert detect_with_region_boost(Detector(), frame, mask, [], confidence=0.3) == kept
     assert asked == [0.2, 0.3]
+
+
+def _crops_of(areas):
+    """One entry per crop Region Boost looked at: whether the cat was in it."""
+    from app.region_detection import detect_with_region_boost
+
+    frame = np.zeros((2160, 3840, 3), np.uint8)
+    frame[640:690, 3080:3160] = 200
+    mask = np.zeros((480, 640), bool)
+    for x, y, width, height in areas:
+        mask[y:y + height, x:x + width] = True
+    crops = []
+
+    class Detector:
+        def detect_frame(self, image, confidence=None):
+            crops.append(bool(image.any()))
+            return []
+
+    detect_with_region_boost(Detector(), frame, mask, [], confidence=0.3)
+    return crops
+
+
+CAT_AREA = (510, 140, 20, 14)
+
+
+def test_a_small_animal_gets_its_close_up_while_bushes_move():
+    bushes = [(20 + 120 * index, 330, 50, 40) for index in range(5)]
+    crops = _crops_of([*bushes, CAT_AREA])
+    assert len(crops) == 6 and crops.count(True) == 1
+
+
+def test_the_number_of_close_ups_stays_limited():
+    bushes = [(20 + 60 * index, 330, 30, 30) for index in range(10)]
+    assert len(_crops_of(bushes)) == 6
+
+
+def test_small_movements_side_by_side_share_one_close_up():
+    assert _crops_of([CAT_AREA, (535, 150, 8, 8), (495, 150, 8, 8)]) == [True]
+
+
+def test_a_big_moving_area_does_not_stand_in_for_the_close_up_of_a_cat():
+    """A crop of half the frame shows the cat hardly any larger than before."""
+    # One L-shaped area along the top and left: the cat is within its bounds, not part of it.
+    around = [(330, 60, 270, 3), (330, 60, 3, 240)]
+    assert _crops_of([*around, CAT_AREA]) == [True, True]

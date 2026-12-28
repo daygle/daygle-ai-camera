@@ -401,7 +401,10 @@ and the crop detections are mapped back and merged (de-duplicated by IoU). A
 distant person in one corner is then detected at much higher effective
 resolution.
 
-Cost scales with the number of motion regions per frame (a few extra inferences),
+Up to six separate moving areas get a close-up, largest first, and small ones
+near each other share one. A small animal is therefore still looked at while
+bushes move in the wind. Cost scales with the number of areas (a few extra
+inferences, more on a busy scene),
 so it's off by default; enable it on cameras watching a large area where
 subjects appear small, ideally after checking the benefit with
 `scripts/evaluate_detection.py`.

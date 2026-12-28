@@ -41,6 +41,13 @@ _MIN_REGION_CELLS = 20
 # input, has no context left to recognise it by (the same floor Second Look
 # uses for its re-check crops).
 _MIN_CROP_FRACTION = 0.15
+# Most zoomed-in looks in one check, largest moving area first. A quiet scene
+# has one or two; with 3, a cat got none as soon as three bigger things moved
+# too (bushes in the wind).
+MAX_REGION_CROPS = 6
+# A crop up to this wide and tall (share of the frame) still zooms in enough for
+# a second, smaller moving area inside it: one look serves both.
+_SHARED_CROP_MAX = 0.25
 # A crop box this close to the crop's edge (share of the crop) was cut off by it.
 _CUT_EDGE = 0.01
 # A cut-off box is another view of a same-label box that covers this share of
@@ -51,12 +58,13 @@ _CUT_OVERLAP = 0.3
 def _motion_region_boxes(
     diff_mask: Any,
     *,
-    max_regions: int,
+    max_regions: int | None,
     min_area_frac: float,
     pad_frac: float,
 ) -> list[tuple[float, float, float, float]]:
     """Return up to ``max_regions`` padded, normalized ``(x, y, w, h)`` boxes
-    around the connected motion blobs in ``diff_mask`` (largest first).
+    around the connected motion blobs in ``diff_mask`` (largest first;
+    ``None`` returns them all).
 
     Regions covering more than half the frame are skipped - they gain nothing
     from cropping (they are already ~full-frame) and would just double the cost.
@@ -214,6 +222,14 @@ def _covered_by_another(detection: dict[str, Any], others: list[dict[str, Any]])
     return False
 
 
+def _inside(inner: tuple[float, float, float, float], outer: tuple[float, float, float, float]) -> bool:
+    """Whether a normalized ``(x, y, w, h)`` box lies completely within another."""
+    return (
+        inner[0] >= outer[0] and inner[1] >= outer[1]
+        and inner[0] + inner[2] <= outer[0] + outer[2] and inner[1] + inner[3] <= outer[1] + outer[3]
+    )
+
+
 def _with_min_size(x: float, y: float, w: float, h: float, minimum: float) -> tuple[float, float, float, float]:
     """Grow a normalized box to at least ``minimum`` per axis, around its
     centre, shifted (not shrunk) to stay inside the frame."""
@@ -233,7 +249,7 @@ def detect_with_region_boost(
     base_detections: list[dict[str, Any]],
     *,
     confidence: float | None = None,
-    max_regions: int = 3,
+    max_regions: int = MAX_REGION_CROPS,
     min_area_frac: float = _MIN_REGION_AREA_FRAC,
     pad_frac: float = 0.25,
     iou_dedup: float = 0.5,
@@ -258,7 +274,7 @@ def detect_with_region_boost(
 
     try:
         regions = _motion_region_boxes(
-            diff_mask, max_regions=max_regions, min_area_frac=min_area_frac, pad_frac=pad_frac,
+            diff_mask, max_regions=None, min_area_frac=min_area_frac, pad_frac=pad_frac,
         )
     except Exception:  # noqa: BLE001 - unusable motion data cannot discard the full-frame pass
         logger.debug('Region boost could not select motion crops', exc_info=True)
@@ -273,7 +289,13 @@ def detect_with_region_boost(
     crop_confidence = confidence
     if faint is not None and confidence is not None:
         crop_confidence = min(confidence, faint_floor)
+    crops: list[tuple[float, float, float, float]] = []
     for rx, ry, rw, rh in regions:
+        if len(crops) >= max_regions:
+            break
+        if any(cw <= _SHARED_CROP_MAX and ch <= _SHARED_CROP_MAX and _inside((rx, ry, rw, rh), (cx, cy, cw, ch))
+               for cx, cy, cw, ch in crops):
+            continue
         rx, ry, rw, rh = _with_min_size(rx, ry, rw, rh, _MIN_CROP_FRACTION)
         x1 = int(rx * frame_w)
         y1 = int(ry * frame_h)
@@ -282,6 +304,7 @@ def detect_with_region_boost(
         if x2 - x1 < 8 or y2 - y1 < 8:
             continue  # crop too small to help
         crop = frame[y1:y2, x1:x2]
+        crops.append((rx, ry, rw, rh))
         # Use the actual integer crop bounds when mapping detections back.
         rx, ry = x1 / frame_w, y1 / frame_h
         rw, rh = (x2 - x1) / frame_w, (y2 - y1) / frame_h
