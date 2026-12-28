@@ -276,6 +276,7 @@ def create_full_backup(prefix: str = 'daygle-full', *, restore_upload: Path | No
     snapshots_root = _resolve_storage_root(storage_config, 'snapshots_dir')
     events_root = _resolve_storage_root(storage_config, 'events_dir')
     models_root = MODELS_ROOT
+    _require_space_for_full_backup((recordings_root, snapshots_root, events_root, models_root))
     archive_path = _private_temp_path(backup_directory(), f'{prefix}-{safe_backup_timestamp()}-', '.zip')
     database_path = Path(_state.database.database_path).absolute()
     db_filename = database_path.name
@@ -980,15 +981,37 @@ _FREE_SPACE_RESERVE_BYTES = 2 * 1024 ** 3
 _FREE_SPACE_RESERVE_FRACTION = 0.05
 
 
-def free_space_shortfall(path: str | os.PathLike[str]) -> int:
-    """How many bytes the drive holding ``path`` is below its free-space reserve."""
+def free_space_shortfall(path: str | os.PathLike[str], *, planned_bytes: int = 0) -> int:
+    """How many bytes the drive holding ``path`` is below its free-space reserve,
+    or would be after writing ``planned_bytes`` more."""
     from app.storage_metrics import volume_usage
 
     usage = volume_usage(path)
     if usage is None:
         return 0
     reserve = min(_FREE_SPACE_RESERVE_BYTES, int(usage['total_bytes'] * _FREE_SPACE_RESERVE_FRACTION))
-    return max(0, reserve - int(usage['free_bytes']))
+    return max(0, reserve + planned_bytes - int(usage['free_bytes']))
+
+
+def _require_space_for_full_backup(media_roots: tuple[Path, ...]) -> None:
+    """Refuse a full backup that would fill the drive it is built on.
+
+    The archive is about as large as the media it holds. Building one without
+    the room for it stops recording, and then fails anyway.
+    """
+    from app.storage_metrics import database_size, directory_size
+
+    needed = database_size(_state.database.database_path) + sum(directory_size(root) for root in media_roots)
+    shortfall = free_space_shortfall(backup_directory(), planned_bytes=needed)
+    if shortfall:
+        raise HTTPException(
+            status_code=507,
+            detail=(
+                f'Not enough free space for a full backup. It needs about {needed / 1024 ** 3:.1f} GB on the data '
+                f'drive, {shortfall / 1024 ** 3:.1f} GB more than is available. Free up space, or download a '
+                'database backup and copy the recordings folder yourself.'
+            ),
+        )
 
 
 def purge_recordings_by_policy(

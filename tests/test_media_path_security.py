@@ -183,9 +183,10 @@ def test_database_media_checks_ignore_out_of_tree_recording_paths(monkeypatch, t
     monkeypatch.setattr(recordings_db, "safe_storage_path", lambda *_args, **_kwargs: None)
 
     assert database.get_recording(recording_id)["media_ready"] is False
-    removed = database.cleanup_incomplete_recordings()
-
-    assert [row["id"] for row in removed] == [recording_id]
+    # The row stays too: after the recordings folder is changed, every older
+    # row is outside it, and the next start must not forget them all.
+    assert database.cleanup_incomplete_recordings() == []
+    assert database.get_recording(recording_id) is not None
     assert external.read_bytes() == b"must remain"
 
 

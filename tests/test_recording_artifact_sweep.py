@@ -5,7 +5,7 @@ renames or deletes them on success, and registers continuous chunks through a
 callback as ffmpeg closes them. A crash between those steps leaves a temp file
 or an unregistered chunk behind forever, because retention is row-driven. The
 sweep reclaims those, and must never touch referenced footage, young files or
-the artifacts that are meant to stay (playback sidecars, failure markers).
+the artifacts of a clip that is still there (playback sidecars, failure markers).
 """
 
 from __future__ import annotations
@@ -127,8 +127,9 @@ def test_sweep_reclaims_event_clips_whose_row_is_gone(tmp_path):
     _recording_row(database, referenced)
     orphan = _write(root / 'event_2_20260101_000000_000000.mp4', old=True)
     young_orphan = _write(root / 'event_3_20260101_000000_000000.mp4')
-    # A surviving audio-mux output is cleaned by its own temp rule; the browser
-    # playback copy and the detection track are real artifacts and must stay.
+    # A surviving audio-mux output is cleaned by its own temp rule. The browser
+    # playback copy and the detection track go only once the clip is gone, so
+    # in the next sweep.
     audio_mux = _write(root / 'event_2_20260101_000000_000000.audio.mp4', old=True)
     browser_copy = _write(root / 'event_2_20260101_000000_000000.browser.mp4', old=True)
     track = _write(root / 'event_2_20260101_000000_000000.track.json', old=True)
@@ -144,6 +145,11 @@ def test_sweep_reclaims_event_clips_whose_row_is_gone(tmp_path):
     assert report['orphaned_event_clips'] == 1
     assert report['temp_files'] == 1
     assert report['files_deleted'] == 2
+
+    sweep_orphaned_recording_artifacts(root, referenced_paths=database.recording_file_paths())
+    assert not browser_copy.exists()
+    assert not track.exists()
+    assert referenced.exists()
 
 
 def test_lifespan_sweeps_before_the_ingest_workers_start(tmp_path, monkeypatch):

@@ -15,7 +15,7 @@ from app.db.batching import _SQLITE_BATCH_SIZE, batched as _batched
 from app.db.false_positives import recording_false_positive_filter, recording_false_positive_status
 from app.db.library_filters import recording_face_condition, recording_query_condition
 from app.detection_status import GENERIC_TRIGGER_LABELS
-from app.media_utils import recording_playback_sidecar_path, safe_storage_path
+from app.media_utils import _storage_roots, recording_playback_sidecar_path, safe_storage_path
 from app.utils import _normalize_iso_to_utc, parse_json_object
 
 logger = logging.getLogger('daygle.ai.recording')
@@ -58,6 +58,7 @@ class RecordingsMixin:
 
     # Keeps the repeating retention sweep from logging the same warning each run.
     _unavailable_media_reported = False
+    _saved_over_limit_reported = False
 
     def add_recording(
         self,
@@ -495,6 +496,34 @@ class RecordingsMixin:
             ).fetchall()
         return {str(row["file_path"]) for row in rows}
 
+    def relink_moved_recordings(self) -> int:
+        """Point rows from a previous recordings folder at files moved to this one.
+
+        After the folder is changed the rows still name the old one. Clip names
+        are unique, so a row outside the folder whose file is found inside it
+        belongs to that file. Rows without one are left as they are.
+        """
+        roots = _storage_roots(('recordings_dir',))
+        if not roots:
+            return 0
+        moved: list[tuple[str, int]] = []
+        with self.connect() as db:
+            for row in db.execute("SELECT id, file_path FROM recordings WHERE file_path != ''"):
+                old = Path(os.path.abspath(row['file_path']))
+                if any(old.is_relative_to(root) for root in roots):
+                    continue
+                # Continuous chunks sit in a folder per camera.
+                parent = roots[0] / old.parent.name if old.parent.name.startswith('continuous-') else roots[0]
+                new = parent / old.name
+                if new.is_file() and safe_storage_path(new, roots=('recordings_dir',)) is not None:
+                    moved.append((str(new), int(row['id'])))
+        for batch in _batched(moved):
+            with self.write_slot(), self.connect() as db:
+                db.executemany('UPDATE recordings SET file_path = ? WHERE id = ?', batch)
+        if moved:
+            logger.info('Found %d recording(s) in the new recordings folder.', len(moved))
+        return len(moved)
+
     def cleanup_incomplete_recordings(self) -> list[dict[str, Any]]:
         """Delete rows whose recordings are known to be incomplete.
 
@@ -523,9 +552,14 @@ class RecordingsMixin:
             last_id = int(rows[-1]['id'])
             page_incomplete: list[dict[str, Any]] = []
             for row in rows:
+                if not str(row['file_path'] or '').strip():
+                    page_incomplete.append(dict(row))
+                    continue
                 path = safe_storage_path(row['file_path'], roots=('recordings_dir',))
                 if path is None:
-                    page_incomplete.append(dict(row))
+                    # Outside the recordings folder: that setting was changed.
+                    # The footage may still be there, or be moved over later;
+                    # until then the age limit applies, as to a missing file.
                     continue
                 try:
                     media = path.stat()
@@ -645,6 +679,12 @@ class RecordingsMixin:
                 with contextlib.suppress(OSError):
                     retained_bytes += _recording_media_size(row['file_path'])
             storage_limit_crossed = retained_bytes > max_storage_bytes
+            if storage_limit_crossed and not self._saved_over_limit_reported:
+                logger.warning(
+                    'Saved recordings alone are over the Max Storage limit, so every other recording is deleted '
+                    'after ten minutes. Raise Max Storage or unsave some recordings.',
+                )
+            self._saved_over_limit_reported = storage_limit_crossed
             unavailable_count = 0
             last_started_at: str | None = None
             last_id: int | None = None
