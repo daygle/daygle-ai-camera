@@ -157,9 +157,13 @@ automatically, and any reload warning is surfaced in the Status panel.
 - **Device** - inference device. *Auto* detects a CUDA GPU at startup and falls
   back to CPU; *GPU (CUDA)* forces the GPU; *CPU* forces CPU. INT8 precision
   always runs on CPU regardless of this setting. Default: Auto.
-- **Concurrent Cameras** - how many cameras can run ONNX inference at the same
-  time. Default: 1 (serialised). Set this to your camera count so each camera
-  gets its own inference slot and one slow camera cannot block another.
+- **Concurrent Cameras** - how many cameras are checked at the same moment.
+  Default: 1. All cameras are always watched; the others wait their turn, and a
+  camera that is recording goes first. This is not your camera count: cameras
+  checked together share one processor or graphics card, so each check takes
+  longer, and with a slot for every camera none ever waits, so the recording one
+  has no head start. On one graphics card use 1 or 2. Four cameras on one card
+  went from about 1.1 to 0.7 seconds per 4K check when this went from 4 to 2.
   This is also the scheduler's global limit: cameras are admitted here, not by
   a pile of threads all blocking on the model's semaphore (see
   [Detection scheduling](#detection-scheduling)).
@@ -291,8 +295,9 @@ thread per camera. The rules it enforces:
   shows `wait / run` for the selected camera's last cycle, and the same numbers
   ride on `GET /api/live/detection-status` as `inference_wait_ms`,
   `inference_ms` and `inference_queue_depth`. A growing wait means the detector
-  is oversubscribed (raise Concurrent Cameras, or lengthen the detection
-  interval); a long run means the model itself is slow.
+  is oversubscribed (lengthen the detection interval of the less important
+  cameras, or give them a smaller model). A long run means the check itself is
+  slow: lower Concurrent Cameras if it is above 2, else use a smaller model.
 
 ## Region boost and tiled inference diagnostics
 
@@ -490,8 +495,8 @@ before changing thresholds or rules.
 ## Choosing a configuration
 
 - **CPU-only host** - start with `yolo11n` or `yolo26n` at 640. If CPU load is
-  high, try INT8 precision (biggest CPU win) or a smaller resolution. Set
-  Concurrent Cameras to your camera count only if you have spare cores.
+  high, try INT8 precision (biggest CPU win) or a smaller resolution. Raise
+  Concurrent Cameras above 1 only if you have spare cores.
 - **NVIDIA GPU host** - install the NVIDIA driver and `onnxruntime-gpu` (see the
   README), set Device to *Auto* or *CUDA*, and confirm *Current Backend* reads
   CUDA in the Object Models status card. FP16 precision and CUDA IO Binding can further reduce
