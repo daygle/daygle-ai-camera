@@ -18,7 +18,7 @@ from collections.abc import Callable
 import app.state as _state
 from app.camera_id import camera_storage_key
 from app.detection_status import GENERIC_TRIGGER_LABELS, json_safe_detections
-from app.media_utils import hevc_mp4_tag_args, newest_video_file
+from app.media_utils import hevc_mp4_tag_args, mp4_video_layout, newest_video_file
 from app.recording_audio import RecordingAudioMixin
 from app.recording_timeline import RecordingTimelineMixin
 from app.rtsp_broker import RtspBrokerError, camera_input_url, start_camera_broker
@@ -93,6 +93,11 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
     # no footage. A closed segment that cannot be probed and is smaller than
     # this holds no video (even 4s at 64 kbit/s is ~32 KB), so it is skipped.
     PREBUFFER_EMPTY_SEGMENT_MAX_BYTES = 16 * 1024
+    # Longest a clip waits, once its post-event time is over, for the segment
+    # holding its last seconds to be finished (see ``wait_for_buffered_footage``).
+    # A segment closes on the first keyframe after its nominal length, so this
+    # covers a camera that sends one only every 15 seconds or so.
+    PREBUFFER_FOOTAGE_WAIT_SECONDS = 20.0
     SEGMENT_TIMELINE_CACHE_MAX_ENTRIES = 64
     # Same bound rationale for the per-segment probed-duration cache. Unlike
     # the timeline cache it has no per-directory prune for cameras that have
@@ -1135,6 +1140,9 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             )
             return self._live_capture(stream_url, file_path, max_duration_seconds)
 
+        segments, content_start_ts = self._single_stream_segments(
+            camera_key, segments, content_start_ts, triggered_at.timestamp(), end_ts,
+        )
         if content_start_ts is None:
             content_start_ts = start_ts
         list_path = file_path.with_name(f'{file_path.stem}.concat.txt')
@@ -1173,6 +1181,9 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             retry_segments = [segment for segment in retry_segments if segment.exists()]
             if not retry_segments:
                 break
+            retry_segments, retry_start_ts = self._single_stream_segments(
+                camera_key, retry_segments, retry_start_ts, triggered_at.timestamp(), end_ts,
+            )
             logger.warning(
                 'Prebuffer render for %s lost %d segment(s) to buffer pruning; retrying with the %d remaining.',
                 camera_key, len(missing), len(retry_segments),
@@ -1286,6 +1297,80 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
         # alignment and short source footage make them differ, and a mismatch
         # shows up as playback that ends well before the stated length.
         return content_start_ts, effective_seconds
+
+    def wait_for_buffered_footage(self, camera_id: str, until_ts: float) -> bool:
+        """Wait until the rolling buffer holds finished footage up to ``until_ts``.
+
+        The newest segment is still being written, and its video reaches the
+        disk only a keyframe interval at a time, so a clip rendered the moment
+        its post-event time is over loses its last seconds - all of them, and
+        the trigger too, on a camera that sends keyframes rarely. A segment is
+        finished once the next one exists. Returns False without footage up to
+        ``until_ts``: no ingest or no segments to wait for, or none finished
+        within ``PREBUFFER_FOOTAGE_WAIT_SECONDS`` (the stream dropped).
+        """
+        camera_key = self._camera_key(camera_id)
+        camera_dir = self.prebuffer_dir / camera_key
+        give_up_at = time.monotonic() + self.PREBUFFER_FOOTAGE_WAIT_SECONDS
+        while True:
+            written: list[float] = []
+            for segment in camera_dir.glob(self.PREBUFFER_SEGMENT_GLOB):
+                with contextlib.suppress(OSError):
+                    written.append(segment.stat().st_mtime)
+            written.sort()
+            if len(written) > 1 and written[-2] >= until_ts:
+                return True
+            with self._prebuffer_lock:
+                thread = (self._prebuffer_workers.get(camera_key) or {}).get('thread')
+            if not written or not isinstance(thread, threading.Thread) or not thread.is_alive():
+                return False
+            remaining = give_up_at - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.25, remaining))
+
+    def _single_stream_segments(
+        self, camera_key: str, segments: list[Path], content_start_ts: float | None,
+        triggered_ts: float, end_ts: float,
+    ) -> tuple[list[Path], float | None]:
+        """Keep the segments recorded from the same stream as the trigger.
+
+        Right after a camera is switched to another stream (SUB to MAIN) the
+        buffer holds footage of both. Segments are joined without re-encoding,
+        and a file holds one codec and picture size, so everything after the
+        switch would be unplayable.
+        """
+        runs: list[list[Path]] = []
+        current: tuple[str, int, int] | None = None
+        for segment in segments:
+            layout = mp4_video_layout(segment)
+            if not runs or (layout is not None and current is not None and layout != current):
+                runs.append([])
+            runs[-1].append(segment)
+            current = layout or current
+        if len(runs) < 2:
+            return segments, content_start_ts
+        first = 0
+        for run in runs[:-1]:
+            try:
+                run_end_ts = run[-1].stat().st_mtime
+            except OSError:
+                run_end_ts = float('-inf')
+            if run_end_ts >= triggered_ts:
+                break
+            first += 1
+        kept = runs[first]
+        logger.info(
+            'The stream of %s changed during a clip; keeping the %d of %d segments around the trigger.',
+            camera_key, len(kept), len(segments),
+        )
+        if first:
+            # The start reported for the whole selection belongs to a dropped
+            # segment; look up where the kept ones begin.
+            with contextlib.suppress(OSError):
+                before_ts = runs[first - 1][-1].stat().st_mtime
+                _, content_start_ts = self._collect_prebuffer_segments(camera_key, before_ts, end_ts)
+        return kept, content_start_ts
 
     @staticmethod
     def _camera_key(camera_id: str) -> str:
