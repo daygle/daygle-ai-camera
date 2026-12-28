@@ -876,6 +876,12 @@ With the default **MOG2** engine and **Shadow Suppression** on, cast shadows are
 
 **Workaround:** Keep **Shadow Suppression** on for daytime/colour scenes; set **Ignore Small Light Changes** higher to filter minor brightness changes; and use zone geometry to avoid placing motion zones in areas prone to shadows or reflections. For false object labels, raise the matching object's minimum confidence (the screenshot's `Cat 35%` should not pass a rule configured above 0.35), or disable **Always Run Object Detection** to restore motion-gated inference. Using object rules (person/car) instead of motion rules still avoids motion-only shadow alerts, but it cannot make a low-confidence YOLO classification correct.
 
+### The camera changing its own brightness
+
+Someone close to an infrared camera makes it dim the whole picture (*Smart IR*, auto exposure), and brighten it again once they have left. That is not motion. When at least 85% of the picture gets brighter or darker together and still shows the same scene, Daygle works out what each brightness turned into and only counts the pixels that did something else. A person or animal there at that moment still counts, although a faint one can take a check longer. A light on part of the picture, such as headlights, still counts, and so does a covered lens.
+
+If a camera's infrared keeps flickering, a fixed infrared level in the camera's own settings gives steadier pictures as well.
+
 ### First frame after startup or camera reconnect
 
 When the app starts or a camera reconnects after an outage, the first delivered frame becomes the baseline background. If a person is already standing in the scene at that moment, the **motion gate** will not report them until they move - but with the default **Always Run Object Detection**, Layer 2 runs on that very cycle and identifies them anyway, so no wait is needed. On a motion-gated camera, the **Periodic Scan** setting is the mitigation: the first scheduled scan runs YOLO regardless of the gate and will detect anyone present.

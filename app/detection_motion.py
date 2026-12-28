@@ -295,6 +295,82 @@ def _is_global_luminance_shift(previous: Any, current: Any) -> bool:
     return abs(offset) >= 8 and float(np.mean(np.abs(delta - offset) <= 6)) >= 0.95
 
 
+# When a camera changes its own exposure or infrared level, nearly the whole
+# picture gets brighter or darker together. Each brightness of the scene then maps
+# to one new brightness, so a changed pixel that merely followed that mapping did
+# not move. Headlights light only part of the picture and never get this far.
+_EXPOSURE_MIN_STEP = 0.05        # relative brightness change of the typical block
+_EXPOSURE_AGREEING_BLOCKS = 0.85  # share of blocks that changed the same way ...
+_EXPOSURE_AGREEING_STEP = 0.25   # ... by at least this share of the typical change
+_EXPOSURE_SAME_SCENE = 0.8        # correlation of the blocks before and after
+_EXPOSURE_BLOCKS = (21, 16)
+_EXPOSURE_LEVELS = 32
+_EXPOSURE_TOLERANCE = (0.18, 8.0)  # share of the expected brightness, plus grey levels
+
+
+def _exposure_changed(before: Any, now: Any) -> bool:
+    """Whether the whole picture got brighter or darker between two frames, with
+    the same scene still in view (a covered lens darkens everything too)."""
+    import numpy as np
+
+    before, now = (
+        _grey(cv2.resize(picture, _EXPOSURE_BLOCKS, interpolation=cv2.INTER_AREA)) for picture in (before, now)
+    )
+    # Near-black blocks stay black and burnt-out ones stay white at any exposure.
+    telling = (np.maximum(before, now) > 12) & (np.minimum(before, now) < 245)
+    if telling.mean() < 0.3:
+        return False
+    before, now = before[telling], now[telling]
+    change = np.log((now + 4) / (before + 4))
+    typical = float(np.median(change))
+    if abs(typical) < _EXPOSURE_MIN_STEP:
+        return False
+    # A subject in view changes its own blocks differently: judge by the rest.
+    agreeing = change * np.sign(typical) > abs(typical) * _EXPOSURE_AGREEING_STEP
+    if float(np.mean(agreeing)) < _EXPOSURE_AGREEING_BLOCKS:
+        return False
+    before, now = before[agreeing], now[agreeing]
+    return min(before.std(), now.std()) >= 1 and float(np.corrcoef(before, now)[0, 1]) >= _EXPOSURE_SAME_SCENE
+
+
+def _grey(picture: Any) -> Any:
+    import numpy as np
+
+    return (cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY) if picture.ndim == 3 else picture).astype(np.float32, copy=False)
+
+
+def _unlike_exposure_change(current: Any, previous: Any, background: Any) -> Any:
+    """Where the picture did more than follow a camera-wide exposure change, as a
+    boolean mask, or ``None`` when the exposure did not change.
+
+    ``current`` is compared with the frame before it and with the learned
+    ``background``: the model needs a few frames to accept the new brightness.
+    What a subject covers does not follow the mapping, so it stays motion.
+    """
+    import numpy as np
+
+    if background is None or background.shape != current.shape:
+        return None
+    if not _exposure_changed(background, current) and (
+        previous is None or previous.shape != current.shape or not _exposure_changed(previous, current)
+    ):
+        return None
+    current, background = _grey(current), _grey(background)
+    level = np.clip(background * (_EXPOSURE_LEVELS / 256.0), 0, _EXPOSURE_LEVELS - 1).astype(np.uint8)
+    enough = max(8, background.size // 1500)
+    levels, mapped = [], []
+    for index in range(_EXPOSURE_LEVELS):
+        values = current[level == index]
+        if values.size >= enough:
+            levels.append((index + 0.5) * 256.0 / _EXPOSURE_LEVELS)
+            mapped.append(float(np.median(values)))
+    if len(levels) < 2:
+        return None
+    expected = np.interp(background, levels, mapped)
+    share, floor = _EXPOSURE_TOLERANCE
+    return np.abs(current - expected) > share * expected + floor
+
+
 def _detect_frame_motion_mog2(
     camera_id: str,
     image: Any,
@@ -392,6 +468,12 @@ def _detect_frame_motion_mog2(
         # MOG2 marks foreground as 255 and (when detectShadows) shadow as 127.
         # Dropping 127 rejects cast shadows; including it treats them as motion.
         mask = raw == 255 if shadow_on else raw >= 127
+        moved = (
+            _unlike_exposure_change(resized, previous_frame, subtractor.getBackgroundImage())
+            if mask.any() else None
+        )
+        if moved is not None:
+            mask &= moved
         if denoise:
             mask = _denoise_mask(mask)
         changed_fraction = float(np.mean(mask))
@@ -407,7 +489,7 @@ def _detect_frame_motion_mog2(
         # regular one: it may continue a clip already recording, never start one.
         shadow_inclusive = None
         if shadow_on:
-            shadow_inclusive = raw >= 127
+            shadow_inclusive = raw >= 127 if moved is None else (raw >= 127) & moved
             if denoise:
                 shadow_inclusive = _denoise_mask(shadow_inclusive)
 
@@ -644,6 +726,9 @@ def _detect_frame_motion_diff(camera_id: str, image: Any, *, pixel_threshold: fl
             else:
                 fine_temporal_diff = False
             diff_mask = background_diff | temporal_diff | fine_temporal_diff
+            moved = _unlike_exposure_change(current, previous_frame, background) if diff_mask.any() else None
+            if moved is not None:
+                diff_mask &= moved
             changed_fraction = float(np.mean(diff_mask))
             _state._frame_motion_last_frame[camera_id] = current
             _state._frame_motion_last_gray[camera_id] = full_gray
