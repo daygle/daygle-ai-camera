@@ -218,6 +218,8 @@ _frame_motion_scene_streak: dict = {}
 # when shadow suppression is on (see ``shadow_inclusive_motion_mask``).
 # codeql[py/unused-global-variable]
 _frame_motion_shadow_mask: dict = {}
+# Animals lately seen moving, per camera (see app.settled_animals).
+_animal_visits: dict = {}
 # PTZ / camera-motion state. ``command_until`` covers movement initiated by the
 # application; ``auto_until`` is refreshed by the frame-wide motion heuristic so
 # cameras that auto-track independently of the application are covered too.

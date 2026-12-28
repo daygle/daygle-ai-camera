@@ -213,6 +213,7 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
             _state._frame_motion_mog2_meta.pop(cam_id, None)
             _state._frame_motion_scene_streak.pop(cam_id, None)
             _state._frame_motion_shadow_mask.pop(cam_id, None)
+            _state._animal_visits.pop(cam_id, None)
             _state._frame_motion_error_cameras.discard(cam_id)
     with _state._camera_motion_lock:
         for cam_id in removed_ids:

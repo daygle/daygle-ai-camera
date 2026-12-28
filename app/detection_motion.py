@@ -88,6 +88,7 @@ def clear_frame_motion_state(camera_id: str) -> None:
         _state._frame_motion_mog2_meta.pop(camera_id, None)
         _state._frame_motion_scene_streak.pop(camera_id, None)
         _state._frame_motion_shadow_mask.pop(camera_id, None)
+        _state._animal_visits.pop(camera_id, None)
         _state._frame_motion_error_cameras.discard(camera_id)
 
 
@@ -156,14 +157,14 @@ def _denoise_mask(mask: Any) -> Any:
     return m.astype(bool)
 
 
-def _current_and_background(camera_id: str, diff_mask: Any) -> tuple[Any, Any] | None:
+def current_and_background(camera_id: str, diff_mask: Any = None) -> tuple[Any, Any] | None:
     """The last motion thumbnail and the scene the engine expected, both as grey
-    float arrays, or ``None`` when they are missing or do not fit ``diff_mask``."""
+    float arrays, or ``None`` when they are missing or do not fit ``diff_mask`` (if given)."""
     import numpy as np
 
     with frame_motion_lock(camera_id):
         current = _state._frame_motion_last_frame.get(camera_id)
-        if current is None or current.shape[:2] != diff_mask.shape:
+        if current is None or (diff_mask is not None and current.shape[:2] != diff_mask.shape):
             return None
         try:
             if current.ndim == 3:
@@ -223,7 +224,7 @@ def mark_light_only_changes(camera_id: str, detections: list[dict[str, Any]], di
             if not changed or surround <= 0 or int(wider.sum()) - changed < surround * _LIGHT_SURROUND_CHANGED:
                 continue
             if pictures is None:
-                pictures = _current_and_background(camera_id, diff_mask)
+                pictures = current_and_background(camera_id, diff_mask)
                 if pictures is None:
                     return detections
             now, before = (picture[cells(box, 0.0)] for picture in pictures)
@@ -242,7 +243,7 @@ def motion_localization_mask(camera_id: str, diff_mask: Any) -> Any:
     """Find changed scene detail for playback boxes within the raw motion mask."""
     import numpy as np
 
-    pictures = _current_and_background(camera_id, diff_mask)
+    pictures = current_and_background(camera_id, diff_mask)
     if pictures is None:
         return None
     current, background = pictures

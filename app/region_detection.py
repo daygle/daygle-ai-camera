@@ -100,14 +100,18 @@ def _motion_region_boxes(
     scored.sort(reverse=True)
 
     boxes: list[tuple[float, float, float, float]] = []
-    for _area, nx, ny, nw, nh in scored[:max_regions]:
-        px = max(0.0, nx - pad_frac * nw)
-        py = max(0.0, ny - pad_frac * nh)
-        pw = min(1.0, nx + nw * (1.0 + pad_frac)) - px
-        ph = min(1.0, ny + nh * (1.0 + pad_frac)) - py
+    for _area, *region in scored[:max_regions]:
+        px, py, pw, ph = _padded(tuple(region), pad_frac)
         if pw > 0 and ph > 0:
             boxes.append((px, py, pw, ph))
     return boxes
+
+
+def _padded(box: tuple[float, float, float, float], pad_frac: float) -> tuple[float, float, float, float]:
+    """A normalized box grown by ``pad_frac`` of itself on each side, within the frame."""
+    x, y, w, h = box
+    px, py = max(0.0, x - pad_frac * w), max(0.0, y - pad_frac * h)
+    return px, py, min(1.0, x + w * (1.0 + pad_frac)) - px, min(1.0, y + h * (1.0 + pad_frac)) - py
 
 
 def _dedup_by_iou(
@@ -273,9 +277,13 @@ def detect_with_region_boost(
     iou_dedup: float = 0.5,
     faint: list[dict[str, Any]] | None = None,
     faint_floor: float = 0.0,
+    watch: list[tuple[float, float, float, float]] | None = None,
 ) -> list[dict[str, Any]]:
     """Augment ``base_detections`` (the full-frame pass) with detections from
     zoomed-in crops around motion, merged and de-duplicated.
+
+    ``watch`` lists normalized boxes to look at even though nothing moves there:
+    where an animal that walked in now sits (see ``app.settled_animals``).
 
     Falls back to ``base_detections`` unchanged when there is no usable mask,
     no detector ``detect_frame`` method, or no qualifying motion region - so it
@@ -285,15 +293,17 @@ def detect_with_region_boost(
     ``faint_floor`` and ``confidence``, with a ``reason`` (diagnostics for the
     recording's detection log): for a distant animal the crop is often the only
     pass that sees anything."""
-    if diff_mask is None or frame is None or not hasattr(detector, "detect_frame"):
+    if (diff_mask is None and not watch) or frame is None or not hasattr(detector, "detect_frame"):
         return base_detections
     if not (hasattr(frame, "shape") and getattr(frame, "ndim", 0) == 3):
         return base_detections
 
     try:
-        regions = _motion_region_boxes(
-            diff_mask, max_regions=None, min_area_frac=min_area_frac, pad_frac=pad_frac,
-        )
+        regions = [_padded(box, pad_frac) for box in watch or ()]
+        if diff_mask is not None:
+            regions += _motion_region_boxes(
+                diff_mask, max_regions=None, min_area_frac=min_area_frac, pad_frac=pad_frac,
+            )
     except Exception:  # noqa: BLE001 - unusable motion data cannot discard the full-frame pass
         logger.debug('Region boost could not select motion crops', exc_info=True)
         return base_detections

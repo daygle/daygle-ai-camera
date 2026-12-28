@@ -566,7 +566,7 @@ def _confidence(detection: dict[str, Any]) -> float:
         return 0.0
 
 
-def _is_animal(label: str) -> bool:
+def is_animal(label: str) -> bool:
     """A built-in animal, or a label the user added to the Animal group (a
     custom detector's rabbit). Taking a cat out of that group changes which
     rules match it, not how far it walks between two checks."""
@@ -712,7 +712,7 @@ def update_object_tracks(
             label = _label_key(detection)
             if (
                 has_changed_pixels is None or detection_index in assigned_detection_indices
-                or not _is_animal(label) or not has_changed_pixels(detection)
+                or not is_animal(label) or not has_changed_pixels(detection)
             ):
                 continue
             for track_index, track in enumerate(tracks):
