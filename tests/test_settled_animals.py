@@ -154,6 +154,16 @@ def test_the_spot_is_watched_until_the_cat_leaves():
     assert _spots(watch) == []
 
 
+@pytest.mark.parametrize('labels', [('dog', 'cat'), ('cat', 'dog')])
+def test_the_spot_is_watched_whichever_check_called_it_a_cat(labels):
+    watch = _Watch()
+    _arrive(watch, label=labels[0])
+    sitting = _picture(cat=SEAT)
+    watch.check(sitting, SEAT, state='still', label=labels[0])
+    watch.check(sitting, SEAT, state='still', label=labels[1])
+    assert len(_spots(watch)) == 1
+
+
 def test_the_spot_is_not_watched_forever():
     watch = _Watch()
     _arrive(watch)

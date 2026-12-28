@@ -87,13 +87,13 @@ def spots_to_watch(
 ) -> list[tuple[float, float, float, float]]:
     """Where an animal that was seen arriving was last found, newest first, as
     long as something is still there. ``is_watched`` tells whether any rule is
-    after its label."""
+    after a label it was given: a distant cat may well be called a dog first."""
     with frame_motion_lock(camera_id):
         visits = [
             visit for visit in _state._animal_visits.get(camera_id, ())
             if 0 <= now - visit['moved_at'] <= SETTLED_SECONDS
         ]
-    visits = [visit for visit in reversed(visits) if is_watched(visit['label'])]
+    visits = [visit for visit in reversed(visits) if any(is_watched(label) for label in visit['labels'])]
     if not visits:
         return []
     try:
@@ -156,15 +156,16 @@ def _follow(camera_id: str, animals: list[Any], visits: list[dict[str, Any]], no
                 if kept_scene is None:
                     kept_scene = np.clip(scene, 0, 255).astype(np.uint8)
                 visits.append({
-                    'track': track, 'label': detection.get('label'), 'box': box, 'before': kept_scene, 'last': kept_now, 'moved_at': now,
+                    'track': track, 'labels': {detection.get('label')}, 'box': box,
+                    'before': kept_scene, 'last': kept_now, 'moved_at': now,
                 })
             elif _differs(box, current, visit['before']):
-                visit.update(track=track, box=box, moved_at=now)
+                visit.update(track=track, box=box, moved_at=now, labels=visit['labels'] | {detection.get('label')})
         elif (
             visit is not None and _differs(box, current, visit['before'])
             and not _differs(box, current, visit['last'])
         ):
-            visit.update(track=track, box=box)
+            visit.update(track=track, box=box, labels=visit['labels'] | {detection.get('label')})
             detection['_settled'] = True
             detection['motion_basis'] = 'settled'
     for visit in visits:
