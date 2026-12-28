@@ -37,14 +37,10 @@ from app.config_facades import (
     effective_push_notification_settings,
 )
 from app import alert_outbox
-from app.email_alerts import EmailAlertError, EmailAlertService, EmailAlertUnavailable
+from app.email_alerts import EmailAlertError, EmailAlertService
 from app.live_snapshot import filter_object_priority_detections, render_live_snapshot_jpeg_overlay
 from app.media_utils import safe_storage_path
-from app.push_notifications import (
-    PushNotificationError,
-    PushNotificationService,
-    PushNotificationUnavailable,
-)
+from app.push_notifications import PushNotificationError, PushNotificationService
 from app.alert_recipients import resolve_email_recipients, resolve_push_topics
 
 logger = logging.getLogger('daygle.ai.alerts')
@@ -222,8 +218,9 @@ def _now_hm_in_admin_tz() -> str:
     return now_local.strftime('%H:%M')
 
 
-def _rule_notify_active_now(rule: dict[str, Any]) -> bool:
-    """Return True if a rule's notify_start/notify_end window covers now.
+def _rule_notify_active_now(rule: dict[str, Any], at_hm: str | None = None) -> bool:
+    """Return True if a rule's notify_start/notify_end window covers now, or
+    ``at_hm`` (the ``HH:MM`` an alert was raised, see ``stamp_notify_time``).
 
     An empty or partial window means "notify any time". Uses
     ``_now_hm_in_admin_tz`` (defined alongside the cached admin prefs in
@@ -234,7 +231,7 @@ def _rule_notify_active_now(rule: dict[str, Any]) -> bool:
     end = str(rule.get('notify_end') or '').strip()
     if not start or not end or start == end:
         return True
-    now_hm = _now_hm_in_admin_tz()
+    now_hm = at_hm or _now_hm_in_admin_tz()
     if start <= end:
         return start <= now_hm <= end
     return now_hm >= start or now_hm <= end
@@ -316,6 +313,37 @@ def notification_pool_if_created():
         return pools._notification_pool
 
 
+def stamp_notify_time(triggered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Note the time each alert was raised, for its rule's notify window.
+
+    The window asks when something happened, not when the message got through:
+    an alert from the window's last minute must survive a slow AI check, a busy
+    queue or a restart.
+    """
+    now_hm = _now_hm_in_admin_tz()
+    return [{'notify_hm': now_hm, **alert} for alert in triggered]
+
+
+def _submit_held(kind: str, delivery: Any, triggered: list[dict[str, Any]], event_id: int, rules: Any) -> bool:
+    """Queue one delivery, recorded on disk until it has run (alert_outbox.hold)."""
+    from app.postprocess_pool import notification_pool
+
+    triggered = stamp_notify_time(triggered)
+    held = alert_outbox.hold(
+        kind, event_id, triggered, rules=[rules] if isinstance(rules, dict) else list(rules or []),
+    )
+    if notification_pool().submit(
+        alert_outbox.run_held, held, delivery, triggered, event_id, rules, block=False,
+        label=f'{kind}-event-{event_id}',
+    ):
+        return True
+    if alert_outbox.hand_over(held):
+        logger.warning('Alert notification queue full or shutting down; event %s will be notified later', event_id)
+        return True
+    logger.warning('Alert notification queue full or shutting down; dropping event %s notification', event_id)
+    return False
+
+
 def submit_alert_notification(
     delivery: Any,
     triggered: list[dict[str, Any]],
@@ -323,15 +351,7 @@ def submit_alert_notification(
     rules: list[dict[str, Any]] | None,
 ) -> bool:
     """Queue one delivery without ever backpressuring the detection callback."""
-    from app.postprocess_pool import notification_pool
-
-    accepted = notification_pool().submit(
-        delivery, list(triggered), event_id, rules, block=False,
-        label=f'event-{event_id}',
-    )
-    if not accepted:
-        logger.warning('Alert notification queue full or shutting down; dropping event %s notification', event_id)
-    return accepted
+    return _submit_held('alert', delivery, triggered, event_id, rules)
 
 
 def submit_sound_alert_notification(
@@ -341,15 +361,7 @@ def submit_sound_alert_notification(
     rule: dict[str, Any],
 ) -> bool:
     """Queue a sound notification without blocking its detector callback."""
-    from app.postprocess_pool import notification_pool
-
-    accepted = notification_pool().submit(
-        delivery, list(triggered), event_id, dict(rule), block=False,
-        label=f'sound-event-{event_id}',
-    )
-    if not accepted:
-        logger.warning('Alert notification queue full or shutting down; dropping sound event %s notification', event_id)
-    return accepted
+    return _submit_held('sound', delivery, triggered, event_id, dict(rule))
 
 
 def deliver_alert_notifications(
@@ -358,14 +370,16 @@ def deliver_alert_notifications(
     rules: list[dict[str, Any]] | None,
 ) -> None:
     event = _event_for_channels(triggered, event_id, email=True, push=True)
-    try:
-        deliver_email_alerts(triggered, event_id, rules=rules, event=event)
-    except Exception as exc:  # noqa: BLE001 - an email failure must not stop the push
-        logger.warning('Email alert delivery failed for event %s: %s', event_id, exc)
+    # Push first: it is the one meant to arrive at once, and a mail server that
+    # does not answer takes half a minute to fail.
     try:
         deliver_push_notifications(triggered, event_id, rules=rules, event=event)
-    except Exception as exc:  # noqa: BLE001 - delivery runs on a pool thread; never raise out of it
+    except Exception as exc:  # noqa: BLE001 - a push failure must not stop the email
         logger.warning('Push notification delivery failed for event %s: %s', event_id, exc)
+    try:
+        deliver_email_alerts(triggered, event_id, rules=rules, event=event)
+    except Exception as exc:  # noqa: BLE001 - delivery runs on a pool thread; never raise out of it
+        logger.warning('Email alert delivery failed for event %s: %s', event_id, exc)
 
 
 def _email_snapshot_bytes(event: dict[str, Any], event_id: int) -> bytes | None:
@@ -442,7 +456,7 @@ def deliver_email_alerts(
         (
             (rule := rules_by_name.get(str(alert.get('rule_name')), {})).get('email_enabled')
             and bool(rule.get('email_recipients'))
-            and _rule_notify_active_now(rule.get('schedule') or rule)
+            and _rule_notify_active_now(rule.get('schedule') or rule, alert.get('notify_hm'))
         )
         for alert in triggered
     )
@@ -509,29 +523,22 @@ def deliver_email_alerts(
             )
             return
         try:
-            mailer.send_alert(
-                alert,
-                event_id=event_id,
-                recipients=recipients,
-                camera_name=camera_name,
-                snapshot_bytes=snapshot_bytes,
-                triggered_labels=all_triggered_labels,
-                detected_at=detected_at,
-            )
-        except EmailAlertUnavailable as exc:
-            logger.warning(
-                'Failed to send %s email alert for event %s rule %s: %s',
-                kind, event_id, alert.get('rule_name'), exc,
-            )
-            # Nothing was handed to the server, so the whole batch can be
-            # retried later without duplicating an alert.
-            alert_outbox.enqueue(
-                'email', event_id, alert, recipients=recipients,
-                # The rule's own entries: the retry resolves them again so a
-                # user disabled while the row waited is skipped.
-                recipient_entries=recipient_entries,
+            alert_outbox.send_or_queue(
+                'email', event_id, alert,
+                lambda: mailer.send_alert(
+                    alert,
+                    event_id=event_id,
+                    recipients=recipients,
+                    camera_name=camera_name,
+                    snapshot_bytes=snapshot_bytes,
+                    triggered_labels=all_triggered_labels,
+                    detected_at=detected_at,
+                ),
+                # The rule's own entries are kept so a retry resolves them
+                # again and skips a user disabled in the meantime.
+                targets=recipients, entries=recipient_entries,
                 camera_name=camera_name, triggered_labels=all_triggered_labels,
-                detected_at=detected_at, error=str(exc),
+                detected_at=detected_at,
             )
         except EmailAlertError as exc:
             logger.warning(
@@ -549,7 +556,7 @@ def deliver_email_alerts(
         if rule is not None:
             if not rule.get('email_enabled'):
                 continue
-            if not _rule_notify_active_now(rule.get('schedule') or rule):
+            if not _rule_notify_active_now(rule.get('schedule') or rule, alert.get('notify_hm')):
                 logger.debug(
                     'Email skipped for event %s rule %r: outside notify window %s-%s '
                     '(the detection still recorded; widen the rule notify window to email it)',
@@ -644,7 +651,7 @@ def deliver_push_notifications(
                     rule_name,
                 )
                 continue
-            if not _rule_notify_active_now(rule.get('schedule') or rule):
+            if not _rule_notify_active_now(rule.get('schedule') or rule, alert.get('notify_hm')):
                 logger.debug(
                     'Push skipped for event %s rule %r: outside notify window %s-%s '
                     '(the detection still recorded; widen the rule notify window to push it)',
@@ -688,16 +695,24 @@ def deliver_push_notifications(
             )
             continue
         try:
-            notifier.send_alert(
-                alert,
-                event_id=event_id,
-                camera_name=camera_name,
-                camera_id=camera_id,
-                triggered_labels=all_triggered_labels,
-                detected_at=detected_at,
-                topics=topics,
+            sent = alert_outbox.send_or_queue(
+                'push', event_id, alert,
+                lambda alert=alert, topics=topics: notifier.send_alert(
+                    alert,
+                    event_id=event_id,
+                    camera_name=camera_name,
+                    camera_id=camera_id,
+                    triggered_labels=all_triggered_labels,
+                    detected_at=detected_at,
+                    topics=topics,
+                ),
+                targets=topics, entries=push_recipients,
+                camera_name=camera_name, camera_id=camera_id,
+                triggered_labels=all_triggered_labels, detected_at=detected_at,
             )
-            if push_configured:
+            if not sent:
+                logger.info('Push notification queued for event %s rule %r', event_id, rule_name)
+            elif push_configured:
                 logger.info('Push notification sent for event %s rule %r', event_id, rule_name)
             else:
                 logger.warning(
@@ -706,23 +721,6 @@ def deliver_push_notifications(
                     event_id,
                     rule_name,
                 )
-        except PushNotificationUnavailable as exc:
-            logger.error(
-                'Failed to send push notification for event %s rule %r: %s',
-                event_id,
-                rule_name,
-                exc,
-            )
-            # No topic accepted the push, so a later retry cannot duplicate it.
-            alert_outbox.enqueue(
-                'push', event_id, alert, topics=topics,
-                # The rule's own ``user:<id>`` recipients: the retry resolves
-                # them again so a user disabled while the row waited is skipped.
-                push_entries=push_recipients,
-                camera_name=camera_name, camera_id=camera_id,
-                triggered_labels=all_triggered_labels, detected_at=detected_at,
-                error=str(exc),
-            )
         except PushNotificationError as exc:
             logger.error(
                 'Failed to send push notification for event %s rule %r: %s',
@@ -743,17 +741,18 @@ def deliver_sound_alert_notifications(
         email=bool(rule.get('email_enabled')),
         push=bool(rule.get('push_enabled')),
     )
-    if rule.get('email_enabled'):
-        try:
-            deliver_email_alerts(triggered, event_id, rules=[rule], event=event)
-        except Exception as exc:  # noqa: BLE001 - an email failure must not stop the push
-            logger.warning(
-                'Sound alert email delivery failed for event %s: %s', event_id, exc,
-            )
+    # Push first, as in ``deliver_alert_notifications``.
     if rule.get('push_enabled'):
         try:
             deliver_push_notifications(triggered, event_id, rules=[rule], event=event)
-        except Exception as exc:  # noqa: BLE001 - delivery runs on a pool thread; never raise out of it
+        except Exception as exc:  # noqa: BLE001 - a push failure must not stop the email
             logger.warning(
                 'Sound alert push delivery failed for event %s: %s', event_id, exc,
+            )
+    if rule.get('email_enabled'):
+        try:
+            deliver_email_alerts(triggered, event_id, rules=[rule], event=event)
+        except Exception as exc:  # noqa: BLE001 - delivery runs on a pool thread; never raise out of it
+            logger.warning(
+                'Sound alert email delivery failed for event %s: %s', event_id, exc,
             )

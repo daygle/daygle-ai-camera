@@ -762,7 +762,7 @@ def test_alert_events_left_undescribed_start_the_catch_up(av, flow, monkeypatch,
     else:
         av.verify_and_forward(triggered, 4, [], 'Front Yard',
                               submitted_at=-1e9 if case == 'backlog' else None)
-    assert forwarded == [triggered] and catch_ups == [True]
+    assert [[alert['label'] for alert in alerts] for alerts in forwarded] == [['motion']] and catch_ups == [True]
 
 
 def test_describe_only_defers_to_catch_up_while_the_model_cools_down(av, monkeypatch):

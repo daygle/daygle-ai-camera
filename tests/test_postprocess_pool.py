@@ -156,6 +156,8 @@ def test_alert_notification_dispatch_is_async_bounded_and_waitable(monkeypatch) 
     pool.start()
     monkeypatch.setattr(pools, 'notification_pool', lambda: pool)
     monkeypatch.setattr(pools, '_notification_pool', pool)
+    # Without a database the rejected job has nowhere to wait.
+    monkeypatch.setattr(dispatch._state, 'database', None)
     release = threading.Event()
     started = threading.Event()
 

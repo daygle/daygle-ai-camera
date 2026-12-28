@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import logging
 import urllib.error
 import urllib.parse
@@ -14,7 +15,12 @@ from app.http_client import REDIRECT_HINT, is_redirect, urlopen_no_redirect
 
 
 class PushNotificationError(Exception):
-    pass
+    """A push that was not sent. The attributes are those of ``EmailAlertError``;
+    ``unsent`` holds the ntfy topics a retry should still try."""
+
+    temporary = False
+    server_down = False
+    unsent: list[str] | None = None
 
 
 class PushNotificationUnavailable(PushNotificationError):
@@ -23,7 +29,16 @@ class PushNotificationUnavailable(PushNotificationError):
     Separate from ``PushNotificationError`` so the dispatcher can queue the
     push for a later retry (app.alert_outbox); a 4xx response is a
     configuration problem that a retry would only repeat.
+
+    ``server_down`` is True when nothing answered, so the attempt cost the full
+    connection timeouts.
     """
+
+    temporary = True
+
+    def __init__(self, message: str = '', *, server_down: bool = False) -> None:
+        super().__init__(message)
+        self.server_down = server_down
 
 
 # Failures are logged here with their cause, not only raised as
@@ -120,25 +135,32 @@ class PushNotificationService:
             self._deliver(title, body, tags=tags)
             return
         errors: list[str] = []
-        delivered = 0
-        unavailable = True
-        for recipient_index, topic in enumerate(dict.fromkeys(topics), start=1):
+        unsent: list[str] = []
+        server_down = False
+        unique = list(dict.fromkeys(topics))
+        for index, topic in enumerate(unique):
             try:
                 self._deliver(title, body, tags=tags, topic=topic)
-                delivered += 1
-            except PushNotificationUnavailable as exc:
-                errors.append(f'Recipient {recipient_index}: {exc}')
             except PushNotificationError as exc:
-                errors.append(f'Recipient {recipient_index}: {exc}')
-                unavailable = False
+                errors.append(f'Recipient {index + 1}: {exc}')
+                if exc.server_down:
+                    # The rest would each wait out the same timeouts.
+                    server_down = True
+                    unsent.extend(unique[index:])
+                    break
+                if exc.temporary:
+                    unsent.append(topic)
         if errors:
             message = '; '.join(errors)
-            # Only a batch where nothing was accepted is safe to queue: a
-            # retry of it cannot duplicate the topics that already got the
-            # push, and when some did the dispatcher must not queue any.
-            if unavailable and delivered == 0:
-                raise PushNotificationUnavailable(message)
-            raise PushNotificationError(message)
+            if unsent == unique:
+                raise PushNotificationUnavailable(message, server_down=server_down)
+            # Some topics got the push (or never will): ``unsent`` keeps a
+            # retry from sending it to them again.
+            error = PushNotificationError(message)
+            error.temporary = bool(unsent)
+            error.server_down = server_down
+            error.unsent = unsent
+            raise error
 
     def send_test(self, topics: list[str] | None = None) -> None:
         """Send the test notification to ``topics`` (users' own topics), or
@@ -210,7 +232,9 @@ class PushNotificationService:
             # Network-layer failures only (DNS, connect, timeout, TLS), so
             # programming errors are not reported as "ntfy delivery failed".
             # HTTPError is a URLError subclass and is handled above first.
-            except (urllib.error.URLError, OSError) as exc:
+            # ``BadStatusLine`` is a reply that is not HTTP (a proxy or a
+            # half-started server), and is not an ``OSError``.
+            except (urllib.error.URLError, OSError, http.client.BadStatusLine) as exc:
                 if attempt < attempts:
                     delay = alert_retry.retry_backoff_seconds(attempt)
                     logger.warning(
@@ -223,4 +247,6 @@ class PushNotificationService:
                 logger.warning(
                     'ntfy push delivery failed: server=%s error=%s', log_target, type(exc).__name__,
                 )
-                raise PushNotificationUnavailable(f'Could not reach ntfy ({type(exc).__name__}).') from None
+                raise PushNotificationUnavailable(
+                    f'Could not reach ntfy ({type(exc).__name__}).', server_down=True,
+                ) from None

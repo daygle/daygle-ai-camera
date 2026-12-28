@@ -19,17 +19,19 @@ services as rule alerts.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import time
+from datetime import UTC, datetime
 from email.mime.text import MIMEText
 from typing import Any
 
 import app.state as _state
+from app import alert_outbox
+from app.alert_dispatch import _format_alert_datetime
 from app.alert_recipients import resolve_email_recipients, resolve_push_topics
 from app.config_facades import effective_email_alert_settings, effective_push_notification_settings
 from app.diagnostics import log_camera_diagnostic
-from app.email_alerts import EmailAlertService, _encode_subject, _stamp_originator_headers
+from app.email_alerts import EmailAlertService
 from app.push_notifications import PushNotificationService
 from app.utils import normalize_email_recipients, normalize_push_recipients
 
@@ -143,6 +145,14 @@ def _mark_camera_recovery_notified(camera_id: str) -> None:
             state['recovery_pending'] = False
 
 
+def send_camera_notice(channel: str, service: Any, title: str, body: str, targets: list[str]) -> None:
+    """Send one offline/online notice to email addresses or ntfy topics."""
+    if channel == 'email':
+        service.send_to_each(targets, title, lambda: MIMEText(body, 'plain', 'utf-8'))
+    else:
+        service._deliver_to_topics(title, body, topics=targets)
+
+
 def _deliver_camera_offline_notification(camera_id: str, camera_name: str, event_type: str) -> None:
     settings = effective_camera_offline_alert_settings()
     if not settings.get('enabled'):
@@ -153,108 +163,45 @@ def _deliver_camera_offline_notification(camera_id: str, camera_name: str, event
     else:
         title = f'Camera Online: {camera_name}'
         body = f'Camera {camera_name} ({camera_id}) is back online.'
+    now = datetime.now(UTC).isoformat()
+
+    def send(channel: str, service: Any, targets: list[str], entries: list[str]) -> None:
+        # The internet connection is often what took the camera down, so a
+        # notice that cannot be sent now is queued like any other alert. The
+        # label keeps one outage's notices apart from the next one's.
+        alert = {
+            'rule_name': title, 'label': f'{camera_id}:{now}', 'notice': {'title': title, 'body': body},
+        }
+        try:
+            alert_outbox.send_or_queue(
+                channel, 0, alert, lambda: send_camera_notice(channel, service, title, body, targets),
+                targets=targets, entries=entries, camera_name=camera_name, camera_id=camera_id,
+                detected_at=_format_alert_datetime(now),
+            )
+        except Exception as exc:  # noqa: BLE001 - one channel's failure must not stop the other
+            logger.warning('Could not send the %s notice for camera %s by %s: %s', event_type, camera_id, channel, exc)
+
     push_settings_obj = effective_push_notification_settings()
     if push_settings_obj.get('enabled'):
-        try:
-            notifier = PushNotificationService(push_settings_obj)
-            # Chosen users' own ntfy topics; the shared Settings topic only
-            # when nobody is chosen (as for the email From-address fallback).
-            push_recipients = settings.get('push_recipients') or []
-            topics = resolve_push_topics(push_recipients)
-            if topics or not push_recipients:
-                notifier._deliver_to_topics(title, body, topics=topics)
-        except Exception as exc:  # noqa: BLE001 - a push failure must not stop the email
-            logger.warning('Push notify failed for camera %s %s: %s', camera_id, event_type, exc)
+        # Chosen users' own ntfy topics; the shared Settings topic only
+        # when nobody is chosen (as for the email From-address fallback).
+        push_recipients = settings.get('push_recipients') or []
+        topics = resolve_push_topics(push_recipients)
+        if topics or not push_recipients:
+            send('push', PushNotificationService(push_settings_obj), topics, push_recipients)
     email_settings_obj = effective_email_alert_settings()
     if email_settings_obj.get('enabled'):
-        try:
-            mailer = EmailAlertService(email_settings_obj)
-            # Entries are addresses or ``user:<id>`` references, resolved to
-            # each user's current address. The From address is the fallback
-            # only when no recipients are configured at all: if every chosen
-            # user is deactivated or has no address, nobody is emailed, the
-            # same as rule alerts.
-            configured = [r for r in settings.get('recipients') or [] if isinstance(r, str) and r.strip()]
-            recipients = resolve_email_recipients(configured)
-            if not configured:
-                fallback = str(email_settings_obj.get('from_address') or '').strip()
-                if fallback and '@' in fallback:
-                    recipients = [fallback]
-            # Send a one-to-one envelope per recipient so subscribers' email
-            # addresses never leak to fellow recipients in the To: header.
-            # Reuse ONE SMTP session across the whole batch via the shared
-            # ``_create_smtp_session`` helper -- previously this loop opened
-            # N connections for an N-recipient fan-out. The per-recipient
-            # loop routes through ``mailer._deliver(msg, smtp=smtp)`` so
-            # tests that monkeypatch ``EmailAlertService._deliver`` to
-            # capture outbound messages still see each envelope (the
-            # patched lambda accepts the extra ``smtp=...`` kwarg silently).
-            # A failing recipient does NOT abort the remaining batch.
-            session_send_errors: list[str] = []
-            if recipients:
-                try:
-                    with mailer._create_smtp_session() as smtp:
-                        # ``active_smtp`` is the canonical reference --
-                        # if ``mailer._send_via`` reconnects mid-batch
-                        # on ``SMTPServerDisconnected`` it returns the
-                        # FRESH handle; we swap it in here so subsequent
-                        # recipients ride that fresh session instead of
-                        # triggering one reconnect each. See
-                        # ``EmailAlertService.send_alert`` for the full
-                        # comment on why the outer ``with`` __exit__
-                        # only knows about the ORIGINAL handle and we
-                        # must close ``active_smtp`` explicitly in
-                        # ``finally``. ``or active_smtp`` keeps the
-                        # active reference when the test fake returns
-                        # ``None`` (back-compat).
-                        active_smtp = smtp
-                        try:
-                            for recipient in recipients:
-                                msg = MIMEText(body, 'plain', 'utf-8')
-                                # Gate Subject encoding on non-ASCII so pure
-                                # ASCII strings render verbatim in strict mail
-                                # clients (and tests can assert them without
-                                # decoding) while non-ASCII camera names
-                                # (e.g. Cyrillic / accents) get RFC 2047-encoded.
-                                msg['Subject'] = _encode_subject(title)
-                                msg['From'] = str(email_settings_obj.get('from_address'))
-                                msg['To'] = recipient
-                                _stamp_originator_headers(msg, str(email_settings_obj.get('from_address') or ''))
-                                try:
-                                    # ``mailer._deliver`` returns the smtp
-                                    # it ended up using; swap
-                                    # ``active_smtp`` so after a mid-
-                                    # batch ``SMTPServerDisconnected``
-                                    # reconnect, subsequent recipients
-                                    # ride the FRESH session. ``or
-                                    # active_smtp`` preserves the active
-                                    # reference when the test fake
-                                    # returns ``None`` (back-compat).
-                                    active_smtp = mailer._deliver(msg, smtp=active_smtp) or active_smtp
-                                except Exception as exc:  # noqa: BLE001 - per-recipient: log and continue
-                                    session_send_errors.append(f'{recipient}: {exc}')
-                        finally:
-                            # Deterministic close of the LAST-recipient's
-                            # SMTP session -- see
-                            # ``EmailAlertService.send_alert`` for the
-                            # full rationale. Same disconnect graceful-
-                            # teardown pattern as ``_send_via``'s
-                            # reconnect path.
-                            # SMTP cleanup is best-effort after notification delivery.
-                            with contextlib.suppress(Exception):
-                                active_smtp.quit()
-                except Exception as exc:  # noqa: BLE001 - recorded per session, reported below
-                    # Session-level (connect / TLS / login) failure.
-                    session_send_errors.append(f'session: {exc}')
-            if session_send_errors:
-                logger.warning(
-                    'Offline email notify had partial failures for camera %s %s: %s',
-                    camera_id,
-                    event_type,
-                    '; '.join(session_send_errors),
-                )
-        except Exception as exc:  # noqa: BLE001 - runs on a pool thread, which must survive a bad delivery
-            logger.warning('Email notify failed for camera %s %s: %s', camera_id, event_type, exc)
+        # Entries are addresses or ``user:<id>`` references, resolved to
+        # each user's current address. The From address is the fallback
+        # only when no recipients are configured at all: if every chosen
+        # user is deactivated or has no address, nobody is emailed, the
+        # same as rule alerts.
+        configured = [r for r in settings.get('recipients') or [] if isinstance(r, str) and r.strip()]
+        if not configured:
+            configured = [str(email_settings_obj.get('from_address') or '').strip()]
+        recipients = resolve_email_recipients(configured)
+        if recipients:
+            send('email', EmailAlertService(email_settings_obj), recipients, configured)
 
 
 def _check_cameras_health() -> None:
@@ -302,10 +249,16 @@ def _submit_camera_notification(camera_id: str, camera_name: str, event_type: st
         return
     from app.postprocess_pool import notification_pool
 
+    # A camera still offline after a restart is noticed again, but nothing would
+    # repeat a lost recovery notice: record that one until it has been sent.
+    held = alert_outbox.hold(
+        'camera', 0, [], camera_id=camera_id, camera_name=camera_name, event_type=event_type,
+    ) if event_type == 'recovery' else None
+    job = _deliver_camera_offline_notification, camera_id, camera_name, event_type
     accepted = notification_pool().submit(
-        _deliver_camera_offline_notification, camera_id, camera_name, event_type,
+        *(job if held is None else (alert_outbox.run_held, held, *job)),
         block=False, label=f'camera-{event_type}-{camera_id}',
-    )
+    ) or alert_outbox.hand_over(held)
     if not accepted:
         # Claim the flag only after the job is queued. Claiming it first lost
         # the notification for the whole outage when the queue was full or

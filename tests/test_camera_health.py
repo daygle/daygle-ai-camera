@@ -126,6 +126,8 @@ def stub_logger(ch, monkeypatch):
 @pytest.fixture
 def stub_delivery_services(ch, monkeypatch):
     """Capture push + email notifications without an outbound network call."""
+    from app.email_alerts import EmailAlertService
+
     push_calls: list[tuple[str, str]] = []
     email_calls: list[tuple[str, dict, str]] = []
 
@@ -139,14 +141,12 @@ def stub_delivery_services(ch, monkeypatch):
         def __init__(self, settings):
             self.settings = settings
 
+        send_to_each = EmailAlertService.send_to_each
+
         @contextmanager
         def _create_smtp_session(self):
-            # Yield a sentinel so the production ``send_alert`` /
-            # ``_deliver_camera_offline_notification`` shared-session loop
-            # enters the ``with`` block. The real ``smtp.send_message`` is
-            # never reached because the fake ``_deliver`` short-circuits
-            # to the capture list -- this keeps the batched dispatcher
-            # exercised without ever opening a real SMTP connection.
+            # A sentinel, so ``send_to_each`` runs for real without opening an
+            # SMTP connection: the fake ``_deliver`` captures each message.
             yield 'fake-smtp-session'
 
         def _deliver(self, msg, **kwargs):
@@ -642,7 +642,7 @@ def test_deliver_push_failure_logs_warning(ch, app_state, monkeypatch, stub_logg
     class FailingPush:
         def __init__(self, settings):
             pass
-        def _deliver(self, title, body):
+        def _deliver_to_topics(self, title, body, *, tags=None, topics=None):
             raise RuntimeError('push service unavailable')
     monkeypatch.setattr(ch, 'PushNotificationService', FailingPush)
     monkeypatch.setattr(
@@ -658,7 +658,7 @@ def test_deliver_push_failure_logs_warning(ch, app_state, monkeypatch, stub_logg
     # The exception is caught and logged.
     ch._deliver_camera_offline_notification('cam-1', 'Front Yard', 'offline')
     assert len(warnings) == 1
-    assert 'Push notify failed' in warnings[0][0][0]
+    assert 'Could not send' in warnings[0][0][0]
 
 
 def test_camera_recovering_during_a_slow_delivery_still_alerts_next_outage(

@@ -1225,8 +1225,10 @@ def _describe_and_store_claimed(
 def verify_and_forward(
     triggered: list[dict[str, Any]], event_id: int, rules: list[dict[str, Any]] | None,
     camera_name: str = '', submitted_at: float | None = None, camera_id: Any = None,
-    background_clock: float | None = None,
+    background_clock: float | None = None, held: int | None = None,
 ) -> None:
+    """``held`` is the job's row in the outbox, cleared once its alerts are
+    forwarded (or rejected)."""
     try:
         _verify_and_forward(triggered, event_id, rules, camera_name, submitted_at, camera_id, background_clock)
     except Exception:
@@ -1234,6 +1236,10 @@ def verify_and_forward(
         # in PostProcessPool. Verification is an optional, fail-open filter.
         logger.exception('AI alert processing failed for event %s; forwarding unverified', event_id)
         _forward(_unverified_ok(triggered), event_id, rules)
+    finally:
+        from app import alert_outbox
+
+        alert_outbox.release(held)
 
 
 def _verify_and_forward(
@@ -1631,8 +1637,10 @@ def submit_alert_notification_with_verification(
     the camera's alert events are not described, or the queue is full,
     notifications are queued directly, exactly as without this feature.
     """
-    from app.alert_dispatch import deliver_alert_notifications, submit_alert_notification
+    from app import alert_outbox
+    from app.alert_dispatch import deliver_alert_notifications, stamp_notify_time, submit_alert_notification
 
+    triggered = stamp_notify_time(triggered)
     try:
         settings = effective_ai_verification_settings()
         # Other-event descriptions alone never hold an alert in the AI queue,
@@ -1647,11 +1655,14 @@ def submit_alert_notification_with_verification(
     if needs_ai:
         from app.postprocess_pool import PRIORITY_CLIP, verification_pool
 
+        held = alert_outbox.hold(
+            'verify', event_id, triggered, rules=list(rules or []), camera_id=camera_id, camera_name=camera_name,
+        )
         # Alert jobs run ahead of background describe-only jobs.
         try:
             accepted = verification_pool().submit(
-                verify_and_forward, list(triggered), event_id, rules, camera_name, time.monotonic(), camera_id,
-                _background_pool_clock(),
+                verify_and_forward, triggered, event_id, rules, camera_name, time.monotonic(), camera_id,
+                _background_pool_clock(), held=held,
                 priority=PRIORITY_CLIP, block=False, label=f'verify-event-{event_id}',
             )
         except Exception:
@@ -1659,6 +1670,8 @@ def submit_alert_notification_with_verification(
             accepted = False
         if accepted:
             return True
+        # Goes straight to delivery below, which records it itself.
+        alert_outbox.release(held)
         log_ai_diagnostic(
             'ai_verification_queue_full',
             f'AI verification queue full; delivering event #{event_id} notification unverified',
