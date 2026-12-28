@@ -124,6 +124,35 @@ def test_snapshot_list_takes_the_same_filters(tmp_path):
     assert snapshot_ids(sort='oldest') == [ids['person_front'], ids['car_back']]
 
 
+def test_search_finds_an_event_or_recording_by_its_id(tmp_path):
+    from app.database import EventDatabase
+
+    db = EventDatabase(str(tmp_path / 'ev.sqlite3'))
+    seeded = _seed(db)
+    # Enough events that one id is part of another (1 and 1x).
+    ids = [*seeded.values(), *(
+        add_event(db, created_at='2026-06-03T08:00:00+00:00', source='rtsp', snapshot_path=None,
+                  detections=[_det('dog')], metadata={'camera_id': 'front'}) for _ in range(12)
+    )]
+    for event_id in ids:
+        # A bare number is also a word that text (a face, a tag) may contain.
+        assert event_id in _event_ids(db, query=str(event_id))
+        assert _event_ids(db, query=f'#{event_id}') == [event_id], 'as the Events page writes it'
+    assert _event_ids(db, query=f'{seeded["car_back"]} car') == [seeded['car_back']], 'words still AND together'
+    assert _event_ids(db, query=f'{seeded["car_back"]} person') == []
+    for not_an_id in ('#', '99999', '9' * 40, '\u00b2'):
+        assert _event_ids(db, query=not_an_id) == []
+
+    recording = db.add_recording(
+        event_id=ids[-1], camera_id='front', trigger_type='object', trigger_label='dog',
+        started_at='2026-06-03T08:00:00+00:00', ended_at='2026-06-03T08:00:10+00:00',
+        created_at='2026-06-03T08:00:00+00:00', duration_seconds=10, file_path='c.mp4', thumbnail_path=None,
+        source='rtsp')
+    for query in (f'#{recording}', str(recording), f'#{ids[-1]}'):
+        items, _cursor = db.list_recordings_page(limit=50, query=query)
+        assert [item['id'] for item in items] == [recording], query
+
+
 def test_malformed_metadata_never_breaks_the_filter_sql(tmp_path):
     """json_extract raises on a malformed blob; the filters guard every call so
     one bad row cannot fail a whole search."""

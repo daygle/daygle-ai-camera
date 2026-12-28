@@ -60,7 +60,7 @@ def events(
     since: str | None = Query(None),
     until: str | None = Query(None, description='ISO timestamp; include events created at or before this time.'),
     camera_id: str | None = Query(None, max_length=200),
-    q: str | None = Query(None, max_length=300, description='Keywords; every word must appear in a label, zone, camera, AI tag/description or face name.'),
+    q: str | None = Query(None, max_length=300, description='Keywords; every word must be the event id or appear in a label, zone, camera, AI tag/description or face name.'),
     face: str | None = Query(None, max_length=200, description='Recognised face: any, unknown, id:<person_id> or name:<name>.'),
     sort: str = Query('newest', pattern='^(newest|oldest)$'),
     ai_check: str | None = Query(None, pattern='^(filtered|confirmed|unverified|object_confirmed|object_rejected)$',

@@ -1222,7 +1222,7 @@ loadAuth().then(async () => {
       // Motion-only clips carry no concrete label, so Motion is offered
       // explicitly (it filters client-side, see loadRecordings).
       extraLabels: [{ value: 'motion', label: 'Motion' }],
-      searchPlaceholder: 'Search recordings: person, driveway, red car, a face name…',
+      searchPlaceholder: 'Search recordings: person, driveway, red car, a face name, #ID…',
       showFalsePositive: true,
       onChange: (_query, reason) => {
         // Picking an explicit server order drops any column sort so the
