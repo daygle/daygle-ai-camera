@@ -40,7 +40,7 @@ def snapshots(
     until: str | None = Query(None, description='ISO timestamp; include snapshots captured at or before this time.'),
     label: str | None = Query(None, max_length=200),
     camera_id: str | None = Query(None, max_length=200),
-    q: str | None = Query(None, max_length=300, description='Keywords; every word must appear in a label, zone, camera, AI tag/description or face name.'),
+    q: str | None = Query(None, max_length=300, description='Keywords; every word must be the event id or appear in a label, zone, camera, AI tag/description or face name.'),
     alerted_only: bool = False,
     face: str | None = Query(None, max_length=200, description='Recognised face: any, unknown, id:<person_id> or name:<name>.'),
     sort: str = Query('newest', pattern='^(newest|oldest)$'),

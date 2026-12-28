@@ -44,9 +44,20 @@ def _like_pattern(word: str) -> str:
     return f'%{escaped}%'
 
 
+def _id_match(alias: str, word: str) -> tuple[str, list[Any]]:
+    """SQL true when ``word`` is row ``alias``'s id as the pages show it:
+    ``117582`` or ``#117582``. Exact, so ``12`` does not list every id with a
+    12 in it. False for a word that is no id (or too long for SQLite)."""
+    digits = word.removeprefix('#')
+    if not (digits.isascii() and digits.isdigit() and len(digits) <= 18):
+        return '0', []
+    return f'{alias}.id = ?', [int(digits)]
+
+
 def event_word_match(alias: str, word: str) -> tuple[str, list[Any]]:
     """SQL true when event ``alias`` mentions ``word`` anywhere searchable:
-    a detection label or zone, the event source, or a metadata field above."""
+    its id, a detection label or zone, the event source, or a metadata field
+    above."""
     pattern = _like_pattern(word)
     metadata_clauses = [
         f"lower(COALESCE(json_extract({alias}.metadata, '{path}'), '')) LIKE ? ESCAPE '\\'"
@@ -54,13 +65,15 @@ def event_word_match(alias: str, word: str) -> tuple[str, list[Any]]:
     ]
     # CASE (not AND) guarantees json_extract never runs on a malformed blob,
     # which would raise and fail the whole list request.
+    id_sql, id_params = _id_match(alias, word)
     clauses = [
+        id_sql,
         f"(CASE WHEN json_valid({alias}.metadata) THEN ({' OR '.join(metadata_clauses)}) ELSE 0 END)",
         f"lower(COALESCE({alias}.source, '')) LIKE ? ESCAPE '\\'",
         f'EXISTS (SELECT 1 FROM detections dq WHERE dq.event_id = {alias}.id AND '
         "(lower(dq.label) LIKE ? ESCAPE '\\' OR lower(COALESCE(dq.zone_name, '')) LIKE ? ESCAPE '\\'))",
     ]
-    return '(' + ' OR '.join(clauses) + ')', [pattern] * (len(metadata_clauses) + 3)
+    return '(' + ' OR '.join(clauses) + ')', [*id_params, *[pattern] * (len(metadata_clauses) + 3)]
 
 
 def event_query_condition(alias: str, query: str | None) -> tuple[str, list[Any]] | None:
@@ -78,7 +91,7 @@ def event_query_condition(alias: str, query: str | None) -> tuple[str, list[Any]
 
 
 def recording_query_condition(alias: str, query: str | None) -> tuple[str, list[Any]] | None:
-    """Every word of ``query`` must match recording ``alias``: its camera,
+    """Every word of ``query`` must match recording ``alias``: its id, camera,
     trigger, a detection or AI label, or any event linked to the clip."""
     words = query_words(query)
     if not words:
@@ -88,8 +101,10 @@ def recording_query_condition(alias: str, query: str | None) -> tuple[str, list[
     for word in words:
         pattern = _like_pattern(word)
         event_sql, event_params = event_word_match('eq', word)
+        id_sql, id_params = _id_match(alias, word)
         parts.append(
             '('
+            f'{id_sql} OR '
             f"lower(COALESCE({alias}.camera_id, '')) LIKE ? ESCAPE '\\'"
             f" OR lower(COALESCE({alias}.trigger_label, '')) LIKE ? ESCAPE '\\'"
             f" OR EXISTS (SELECT 1 FROM recording_labels rlq WHERE rlq.recording_id = {alias}.id"
@@ -98,7 +113,7 @@ def recording_query_condition(alias: str, query: str | None) -> tuple[str, list[
             f' AND {event_sql})'
             ')'
         )
-        params.extend([pattern, pattern, pattern, *event_params])
+        params.extend([*id_params, pattern, pattern, pattern, *event_params])
     return '(' + ' AND '.join(parts) + ')', params
 
 

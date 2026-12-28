@@ -634,7 +634,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     kind: 'events',
     noun: 'events',
     types: ['all', 'object', 'motion', 'sound'],
-    searchPlaceholder: 'Search events: person, driveway, red car, a face name…',
+    searchPlaceholder: 'Search events: person, driveway, red car, a face name, #event ID…',
     showAiCheck: true,
     showFalsePositive: true,
     onAiSearch: runEventSearch,
