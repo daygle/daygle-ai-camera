@@ -112,10 +112,17 @@ let liveAiTrackUsesFrameTimestamp = false;
 // Capture timestamp (seconds) of the image currently displayed: the source
 // clock the RAF loop places boxes at.
 let liveAiTrackFrameTimestamp = 0;
-// updated_at of the last ingested monitor sample, so polling faster than the
-// monitor's detection interval does not re-ingest the same cycle (which would
-// zero out the projection velocity).
+// updated_at of the last ingested sample without a frame timestamp, so polling
+// faster than the monitor's detection interval does not re-ingest the same
+// cycle (which would zero out the projection velocity).
 let lastServerTrackUpdatedAt = null;
+// How much older than the shown check an answer may be and still count as late.
+const LIVE_AI_TRACK_LATE_ANSWER_MS = 5000;
+// Boxes are fetched with each new picture, but no faster than this while PTZ
+// control speeds the picture up: checks do not run any faster then.
+const LIVE_BOXES_MIN_INTERVAL_MS = 400;
+let liveBoxesRequestedAt = -Infinity;
+let liveBoxesLoading = false;
 let liveRafId = null;
 // The status endpoint is polled every 2s by default, so allow projection over
 // one full poll interval. A hard cap still prevents an old box from drifting
@@ -880,19 +887,24 @@ function ingestServerTrackDetections(payload) {
   // not let that transient empty sample clear the last good box while ONNX is
   // still running; the completed status update will arrive in the same cycle.
   if (payload.reason === 'Motion sample measured.') return;
-  if (payload.updated_at && payload.updated_at === lastServerTrackUpdatedAt) return;
-  lastServerTrackUpdatedAt = payload.updated_at || null;
   const frameTimestamp = Number(payload.frame_timestamp);
   const hasFrameTimestamp = Number.isFinite(frameTimestamp) && frameTimestamp > 0;
-  if (liveAiTrackUsesFrameTimestamp !== hasFrameTimestamp) {
-    // Do not calculate a velocity between an epoch timestamp and performance.now();
-    // the first timestamped sample must establish a new clock domain.
-    liveAiTrackPrevDetections = null;
-    liveAiTrackPrevCaptureMs = 0;
+  if (hasFrameTimestamp && liveAiTrackUsesFrameTimestamp && liveAiTrackCaptureMs > 0) {
+    // One check is served many times (the motion meter updates in between), and
+    // two requests can answer out of order. Only a newer check moves the boxes;
+    // a clock that was set back further than a late answer is accepted.
+    const olderBy = liveAiTrackCaptureMs - frameTimestamp * 1000;
+    if (olderBy >= 0 && olderBy < LIVE_AI_TRACK_LATE_ANSWER_MS) return;
+  } else if (!hasFrameTimestamp && payload.updated_at && payload.updated_at === lastServerTrackUpdatedAt) {
+    return;
   }
+  lastServerTrackUpdatedAt = payload.updated_at || null;
+  // Do not calculate a velocity between an epoch timestamp and performance.now():
+  // the first sample on a new clock has no predecessor.
+  const sameClock = liveAiTrackUsesFrameTimestamp === hasFrameTimestamp;
   liveAiTrackUsesFrameTimestamp = hasFrameTimestamp;
-  liveAiTrackPrevDetections = liveAiTrackDetections;
-  liveAiTrackPrevCaptureMs = liveAiTrackCaptureMs;
+  liveAiTrackPrevDetections = sameClock ? liveAiTrackDetections : null;
+  liveAiTrackPrevCaptureMs = sameClock ? liveAiTrackCaptureMs : 0;
   liveAiTrackDetections = (payload.detections || [])
     .filter((d) => d && d.box && !d.motion_event && String(d.label || '').trim().toLowerCase() !== 'motion')
     // track_id rides along so the overlay can show each object's stable
@@ -900,6 +912,27 @@ function ingestServerTrackDetections(payload) {
     .map((d) => ({ label: d.label, confidence: d.confidence, box: d.box, motion_state: d.motion_state, track_id: d.track_id }));
   liveAiTrackCaptureMs = hasFrameTimestamp ? frameTimestamp * 1000 : performance.now();
   drawLiveOverlay();
+}
+
+// The status card refreshes every couple of seconds, which is longer than a
+// check takes, so the boxes would trail what is on screen. Ask for the latest
+// ones with each new picture instead (one small request, never two at a time).
+async function refreshLiveBoxes() {
+  if (!liveEls.liveAiTrackCanvas || !liveAiTrackEnabled || liveBoxesLoading) return;
+  if (document.hidden || !selectedCamera || isAllCameraMode()) return;
+  const now = performance.now();
+  if (now - liveBoxesRequestedAt < LIVE_BOXES_MIN_INTERVAL_MS) return;
+  liveBoxesRequestedAt = now;
+  liveBoxesLoading = true;
+  const requestedCamera = selectedCamera;
+  try {
+    const payload = await api(`/api/live/detection-status?camera_id=${encodeURIComponent(requestedCamera.id)}`);
+    if (selectedCamera?.id === requestedCamera.id && !isAllCameraMode()) ingestServerTrackDetections(payload);
+  } catch {
+    // The status card reports a server that does not answer.
+  } finally {
+    liveBoxesLoading = false;
+  }
 }
 
 function detectionStatusInterval() {
@@ -1130,6 +1163,7 @@ liveEls.frame.addEventListener('load', () => {
   }
   if (liveAiTrackEnabled && !isAllCameraMode()) {
     startLiveRaf();
+    refreshLiveBoxes();
   } else {
     stopLiveRaf();
   }

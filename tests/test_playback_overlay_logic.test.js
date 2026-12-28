@@ -556,3 +556,33 @@ test('playback does not fill long gaps or bridge between different track IDs ami
     assert.equal(sandbox.sampleTrackAtTime(samples, 0.75).some((row) => row.label === 'cat'), false);
   }
 });
+
+const motionBox = (x, extra = {}) => ({ label: 'motion', confidence: 0.5, box: box(x), ...extra });
+
+test('a parked car does not hide what moves across it', () => {
+  const car = { label: 'car', confidence: 0.9, box: { x: 0, y: 0, width: 0.8, height: 0.8 } };
+  const moving = motionBox(0.3);
+  const labels = (state) => sandbox.filterObjectPriorityDetections([{ ...car, motion_state: state }, moving])
+    .map((item) => item.label);
+  assert.deepEqual([...labels('still')], ['car', 'motion']);
+  assert.deepEqual([...labels('moving')], ['car'], 'a moving car explains the motion on it');
+});
+
+test('one zone\'s motion box never slides across to another zone\'s', () => {
+  const twoZones = [
+    { t: 0, detections: [motionBox(0.1, { zone_id: 'left' })] },
+    { t: 1, detections: [motionBox(0.3, { zone_id: 'right' })] },
+  ];
+  assert.deepEqual(Array.from(sandbox.sampleTrackAtTime(twoZones, 0.5), (item) => item.box.x), [0.1]);
+  const oneZone = twoZones.map((sample) => ({ ...sample, detections: [{ ...sample.detections[0], zone_id: 'left' }] }));
+  assert.ok(Math.abs(sandbox.sampleTrackAtTime(oneZone, 0.5)[0].box.x - 0.2) < 1e-9);
+});
+
+test('an object leaving the picture gets narrower instead of keeping its size', () => {
+  const at = (x) => [{ label: 'car', track_id: 1, box: { x, y: 0.2, width: 0.2, height: 0.3 } }];
+  const [leaving] = sandbox.projectDetections(at(0.2), at(0.05), 0, 1, 2, 5);
+  assert.equal(leaving.box.x, 0);
+  assert.ok(Math.abs(leaving.box.width - 0.1) < 1e-9, `width ${leaving.box.width}`);
+  const [gone] = sandbox.projectDetections(at(0.4), at(0.05), 0, 1, 2, 5);
+  assert.equal(gone.box.width, 0, 'nothing is drawn once it is out of the picture');
+});

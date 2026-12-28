@@ -148,6 +148,103 @@ def _zone_motion_pixel_box(diff_mask: Any, zone: dict[str, Any]) -> dict[str, fl
         return None
 
 
+# One subject often changes in separate patches (a car's bonnet and boot, a
+# person's shirt and legs). Patches this close, as a share of the box so far,
+# are boxed together when they are more than specks beside the main one.
+_SUBJECT_JOIN_GAP = 0.2
+_SUBJECT_MIN_PATCH = 0.08
+
+
+def _subject_bounds(region: Any) -> tuple[int, int, int, int] | None:
+    """``(x0, y0, x1, y1)`` (end exclusive) around the main moving subject in
+    ``region``: its largest patch of changed pixels plus the patches near it."""
+    import cv2
+
+    dilated = cv2.dilate(region.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2)
+    count, labels, _stats, _centroids = cv2.connectedComponentsWithStats(dilated, connectivity=8)
+    if count <= 1:
+        return None
+    labels = np.where(region, labels, 0)
+    changed = np.bincount(labels.ravel(), minlength=count)
+    changed[0] = 0
+    main = int(changed.argmax())
+    patches = []
+    # Only patches of a real size are looked at, so noise adds no work.
+    for label in np.flatnonzero(changed >= max(1.0, changed[main] * _SUBJECT_MIN_PATCH)):
+        columns = np.flatnonzero((labels == label).any(axis=0))
+        rows = np.flatnonzero((labels == label).any(axis=1))
+        bounds = (int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1)
+        if label == main:
+            subject = bounds
+        else:
+            patches.append(bounds)
+    joined = True
+    while joined:
+        joined = False
+        reach = _SUBJECT_JOIN_GAP * max(subject[2] - subject[0], subject[3] - subject[1])
+        for patch in patches:
+            gap_x = max(subject[0], patch[0]) - min(subject[2], patch[2])
+            gap_y = max(subject[1], patch[1]) - min(subject[3], patch[3])
+            if max(gap_x, gap_y) <= reach:
+                subject = (
+                    min(subject[0], patch[0]), min(subject[1], patch[1]),
+                    max(subject[2], patch[2]), max(subject[3], patch[3]),
+                )
+                patches.remove(patch)
+                joined = True
+                break
+    return subject
+
+
+def _inside_zone_shape(shape: tuple[int, int], zone: dict[str, Any]) -> Any:
+    """Boolean mask of the zone as drawn, or ``None`` when it has no outline."""
+    import cv2
+
+    points = zone.get('points')
+    if not isinstance(points, (list, tuple)) or len(points) < 3:
+        return None
+    height, width = shape
+    outline = np.array([[float(point['x']) * width, float(point['y']) * height] for point in points])
+    inside = np.zeros(shape, dtype=np.uint8)
+    cv2.fillPoly(inside, [np.rint(outline).astype(np.int32)], 1)
+    return inside.astype(bool)
+
+
+def zone_motion_subject_box(mask: Any, zone: dict[str, Any], *, min_pixels: float = 0.0) -> dict[str, float] | None:
+    """Normalised box around the main moving subject in a zone, for display.
+
+    Movement inside the zone as drawn comes first; the zone's surrounding
+    rectangle, which is what the trigger measures, is only used when nothing
+    moved inside the outline. ``None`` when fewer than ``min_pixels`` changed.
+    """
+    try:
+        bounds = _zone_pixel_bounds(mask, zone)
+        if bounds is None:
+            return None
+        left, top, right, bottom = bounds
+        region = np.asarray(mask[top:bottom, left:right], dtype=bool)
+        outline = _inside_zone_shape(mask.shape, zone)
+        if outline is not None:
+            drawn = region & outline[top:bottom, left:right]
+            if drawn.any():
+                region = drawn
+        if not region.any() or int(region.sum()) < min_pixels:
+            return None
+        subject = _subject_bounds(region)
+        if subject is None:
+            return None
+        height, width = mask.shape
+        return {
+            'x': round((left + subject[0]) / width, 4),
+            'y': round((top + subject[1]) / height, 4),
+            'width': round((subject[2] - subject[0]) / width, 4),
+            'height': round((subject[3] - subject[1]) / height, 4),
+        }
+    except Exception as exc:  # noqa: BLE001 - a display box must not fail the detection cycle
+        logger.debug('Could not box the moving subject for zone %r: %s', zone.get('id') or zone.get('name'), exc)
+        return None
+
+
 def _zone_pixel_motion_fraction(
     diff_mask: Any,
     zone: dict[str, Any],

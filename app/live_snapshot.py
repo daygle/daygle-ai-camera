@@ -7,7 +7,6 @@ detections and returns annotated JPEG bytes. It uses inline ``cv2`` /
 
 from __future__ import annotations
 
-from html import escape
 from typing import Any
 
 from app.detection_status import GENERIC_TRIGGER_LABELS
@@ -85,6 +84,7 @@ SNAPSHOT_THUMB_MAX_WIDTH = 416
 # frames this module draws on.
 _OVERLAY_BOX_BGR = (163, 230, 73)  # #49e6a3 teal accent
 _OVERLAY_LABEL_BG_BGR = (19, 11, 7)  # #070b13 dark navy
+_OVERLAY_BASE_HEIGHT = 720  # the picture height the line and label sizes were chosen for
 
 
 def _hex_to_bgr(color: Any) -> tuple[int, int, int] | None:
@@ -250,6 +250,10 @@ def render_live_snapshot_jpeg_overlay(
             interpolation=cv2.INTER_AREA,
         )
         height, width = image.shape[:2]
+    # A 4K picture is shown shrunk, so a fixed line and label would all but
+    # vanish on it. Pictures up to 720p keep the original size.
+    size = max(1.0, min(width, height) / _OVERLAY_BASE_HEIGHT)
+    line = max(2, round(2 * size))
     for detection in detections:
         if not isinstance(detection, dict):
             continue
@@ -265,7 +269,7 @@ def render_live_snapshot_jpeg_overlay(
             y2 = min(height - 1, y + box_height)
             # Same underscore-strip as the SVG renderer so snapshot JPEG labels
             # match the email/push title case (``Cat_Meow`` -> ``Cat Meow``).
-            label = escape(str(detection.get('label') or 'object').replace('_', ' ').title())
+            label = str(detection.get('label') or 'object').replace('_', ' ').title()
             confidence = round(float(detection.get('confidence') or 0) * 100)
         except (AttributeError, TypeError, ValueError):
             # One malformed row (junk confidence, non-numeric box) must not turn
@@ -273,10 +277,15 @@ def render_live_snapshot_jpeg_overlay(
             continue
         text = f'{label} {confidence}%'
         box_bgr = _box_color_bgr(detection, box_colors)
-        cv2.rectangle(image, (x, y), (x2, y2), box_bgr, 2)
-        text_y = max(22, y - 8)
-        (text_width, text_height), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.62, 2)
-        cv2.rectangle(image, (x, text_y - text_height - 8), (min(width - 1, x + text_width + 10), text_y + 4), _OVERLAY_LABEL_BG_BGR, -1)
-        cv2.putText(image, text, (x + 5, text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.62, box_bgr, 2, cv2.LINE_AA)
+        cv2.rectangle(image, (x, y), (x2, y2), box_bgr, line)
+        (text_width, text_height), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.62 * size, line)
+        text_y = max(round(22 * size), y - round(8 * size))
+        # A box near the right edge keeps its whole label in the picture.
+        text_x = max(0, min(x, width - 1 - text_width - round(10 * size)))
+        cv2.rectangle(
+            image, (text_x, text_y - text_height - round(8 * size)),
+            (min(width - 1, text_x + text_width + round(10 * size)), text_y + round(4 * size)), _OVERLAY_LABEL_BG_BGR, -1,
+        )
+        cv2.putText(image, text, (text_x + round(5 * size), text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.62 * size, box_bgr, line, cv2.LINE_AA)
     ok, encoded = cv2.imencode('.jpg', image, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     return encoded.tobytes() if ok else image_bytes

@@ -879,7 +879,13 @@ You can combine both on the same zone - the object rule is authoritative when YO
 
 Motion confidence is computed independently for each zone by slicing the pixel-diff mask to that zone's bounding rectangle. Movement in Zone A does not inflate Zone B's confidence score.
 
-When a zone fires, the green overlay box on snapshots / playback is the bounding box of the largest connected group of changed pixels *inside* that zone (not the whole zone, and not every scattered change in it), so the overlay points at the main thing that moved. Unrelated movement elsewhere in the same zone -- a bush in the wind, a shadow, noise specks -- still counts towards the zone's trigger but no longer stretches the box. Without a diff mask (first frame, fail-open, forced scan) the box falls back to the zone's full rectangle.
+When a zone fires, the green overlay box on snapshots, events and playback surrounds the main thing that moved, not the whole zone and not every scattered change in it:
+
+- Patches of change close together (a shirt and legs, a bonnet and a boot) are boxed as one subject. Movement further away, such as a bush in the wind, still counts towards the zone's trigger but does not stretch the box.
+- Pixels where only the light changed are left out, so the box goes around a car rather than the ground its headlights light up. While the beam is larger than the car and bright enough to wash out the ground's texture, the box can still sit on the lit ground for a check or two.
+- In a zone drawn as a shape, movement inside the shape is boxed first. The trigger measures the shape's bounding rectangle, so if only the area outside the shape moved, that is what the box shows.
+
+Without a diff mask (first frame, fail-open, forced scan) the box falls back to the zone's full rectangle. On playback, a motion box is hidden when a moving object's box explains it, but not by a parked car or a resting animal.
 
 This per-zone path requires the internal diff mask - a 240×320 boolean array produced by the background comparison. In rare error conditions (first frame after startup, numpy exception), the diff mask is unavailable and the system falls back to the frame-wide confidence score for all zones. The fallback is temporary and resolves on the next frame.
 

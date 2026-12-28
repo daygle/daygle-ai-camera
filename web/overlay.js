@@ -92,8 +92,10 @@ function filterObjectPriorityDetections(detections, minMotionOverlap = 0.15) {
   const objectBoxes = detections
     .filter((detection) => {
       const label = String(detection?.label || '').trim().toLowerCase();
+      // A parked car or a resting animal does not explain what moves across it.
       return detection?.box
         && !detection.track_continued
+        && detection.motion_state !== 'still'
         && !OVERLAY_GENERIC_LABELS.has(label)
         && detection?.motion_event !== true;
     })
@@ -233,6 +235,9 @@ function matchDetection(candidates, target) {
   );
   for (const candidate of candidates) {
     if (String(candidate?.label || '').toLowerCase() !== targetLabel) continue;
+    // Motion boxes have no identity, but one zone's movement never becomes
+    // another zone's: gliding between them would cross empty ground.
+    if (candidate?.zone_id && target?.zone_id && candidate.zone_id !== target.zone_id) continue;
     const candidateTrackId = Number.isInteger(candidate?.track_id) && candidate.track_id > 0 ? candidate.track_id : null;
     // A stable tracker id is stronger evidence than label/overlap when two
     // same-class objects cross. Without this guard interpolation can jump a
@@ -323,16 +328,15 @@ function projectDetections(prevDetections, curDetections, prevTime, curTime, tar
   return curDetections.map((curDet, index) => {
     const prevDet = matches[index];
     if (!prevDet?.box || !curDet?.box) return curDet;
-    const project = (a, b) => Math.max(0, Math.min(1, b + (b - a) * factor));
-    return {
-      ...curDet,
-      box: {
-        x: project(prevDet.box.x, curDet.box.x),
-        y: project(prevDet.box.y, curDet.box.y),
-        width: project(prevDet.box.width, curDet.box.width),
-        height: project(prevDet.box.height, curDet.box.height),
-      },
-    };
+    const project = (key) => curDet.box[key] + (curDet.box[key] - prevDet.box[key]) * factor;
+    // Clip the edges, not the position and size separately: an object leaving
+    // the left or top of the picture gets narrower, it does not stay whole.
+    const x = Math.max(0, Math.min(1, project('x')));
+    const y = Math.max(0, Math.min(1, project('y')));
+    const width = Math.min(1, project('x') + project('width')) - x;
+    const height = Math.min(1, project('y') + project('height')) - y;
+    if (!(width > 0 && height > 0)) return { ...curDet, box: { x, y, width: 0, height: 0 } };
+    return { ...curDet, box: { x, y, width, height } };
   });
 }
 

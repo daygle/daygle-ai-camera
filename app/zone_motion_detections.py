@@ -11,7 +11,12 @@ import logging
 from typing import Any
 
 import app.state as _state
-from app.zone_motion_pixels import _zone_motion_pixel_box, _zone_pixel_motion_fraction
+from app.zone_motion_pixels import (
+    _zone_motion_pixel_box,
+    _zone_pixel_bounds,
+    _zone_pixel_motion_fraction,
+    zone_motion_subject_box,
+)
 from app.zone_schema import zone_motion_confirm_cycles, zone_motion_trigger_fraction
 
 logger = logging.getLogger('daygle.ai.detection')
@@ -155,14 +160,23 @@ def zone_motion_follow_detections(
     return result
 
 
+# Below this share of a zone's changed pixels, what is left without the light
+# is specks rather than the subject, and all the changed pixels are boxed.
+_SUBJECT_MIN_SHARE = 0.05
+
+
 def localize_playback_motion(
     settings: dict[str, Any],
     detections: list[dict[str, Any]],
     detail_mask: Any,
+    diff_mask: Any = None,
 ) -> list[dict[str, Any]]:
-    """Prefer scene-detail changes when drawing a motion zone on playback."""
-    if detail_mask is None:
-        return detections
+    """Box what moved in each motion zone, for playback, snapshots and events.
+
+    ``detail_mask`` is ``diff_mask`` without the pixels where only the light
+    changed (see ``motion_localization_mask``). Only ``box`` changes; whether a
+    zone fired was decided before.
+    """
     zones = {
         str(zone.get('id') or zone.get('name') or id(zone)): zone
         for zone in (settings.get('detection') or {}).get('zones', [])
@@ -171,7 +185,15 @@ def localize_playback_motion(
     result = []
     for detection in detections:
         zone = zones.get(detection.get('zone_id'))
-        box = _zone_motion_pixel_box(detail_mask, zone) if zone is not None else None
+        box = None
+        if zone is not None and detail_mask is not None:
+            changed = 0
+            if diff_mask is not None and (bounds := _zone_pixel_bounds(diff_mask, zone)) is not None:
+                left, top, right, bottom = bounds
+                changed = int(diff_mask[top:bottom, left:right].sum())
+            box = zone_motion_subject_box(detail_mask, zone, min_pixels=changed * _SUBJECT_MIN_SHARE)
+        if zone is not None and box is None and diff_mask is not None:
+            box = zone_motion_subject_box(diff_mask, zone)
         result.append({**detection, 'box': box} if box is not None else detection)
     return result
 

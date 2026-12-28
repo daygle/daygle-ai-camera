@@ -27,6 +27,9 @@ def _history_entry(detection: dict[str, Any]) -> dict[str, Any]:
         **({'motion_state': detection['motion_state']} if detection.get('motion_state') in ('moving', 'still') else {}),
         **({'track_id': detection['track_id']} if isinstance(detection.get('track_id'), int) and detection['track_id'] > 0 else {}),
         **({'motion_fraction': detection['motion_fraction']} if isinstance(detection.get('motion_fraction'), (int, float)) else {}),
+        # A motion box has no track id. Its zone keeps playback from sliding
+        # one zone's box across to another's.
+        **({'zone_id': detection['zone_id']} if detection.get('motion_event') is True and isinstance(detection.get('zone_id'), str) else {}),
         # Why it was judged moving/still, and the tracker evidence behind
         # it, so a wrong verdict in a recording can be traced afterwards.
         **({'motion_basis': detection['motion_basis']} if isinstance(detection.get('motion_basis'), str) else {}),

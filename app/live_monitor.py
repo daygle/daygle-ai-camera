@@ -58,7 +58,7 @@ from app.detection_state import (
     update_camera_motion,
     record_live_detection_history,
 )
-from app.detection_status import _camera_has_live_alert_stream, update_live_detection_status
+from app.detection_status import _camera_has_live_alert_stream, motion_sample_status, update_live_detection_status
 from app.pipeline_timing import (
     STAGE_ALERTS,
     STAGE_BEHAVIOUR,
@@ -1211,17 +1211,13 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # or the result is later rejected by a rule. motion_confidence carries the
     # scaled zone-gate level (fraction / scale, the same 0-1 scale the zone
     # Sensitivity slider gates on); motion_fraction is the raw changed-pixel
-    # fraction for context. This status-only update does not alter detections,
-    # alerts, recordings, or detector inputs.
-    update_live_detection_status(
+    # fraction for context. The previous check's detections and their frame
+    # stay published until this check has its own.
+    update_live_detection_status(camera_id, **motion_sample_status(
         camera_id,
-        state='checked',
-        reason='Motion sample measured.',
-        detections=[],
-        frame_timestamp=frame_capture_ts,
         motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction, motion_signal=motion_signal,
         camera_motion=camera_motion,
-    )
+    ))
     if not frame_has_motion:
         frame_motion_confidence = 0.0
     # Decoding can briefly start on a damaged reference frame. Suppress
@@ -1963,6 +1959,13 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     motion_detections = filter_motion_detections_by_objects(motion_detections, _priority_objects)
     shadow_motion_detections = filter_motion_detections_by_objects(shadow_motion_detections, _priority_objects)
     follow_motion_detections = filter_motion_detections_by_objects(follow_motion_detections, _priority_objects)
+    # From here on a motion box is only something to look at (playback, the
+    # event, its snapshot), so it goes around what moved rather than around
+    # everything a headlight lit up.
+    if zone_diff_mask is not None and (motion_detections or follow_motion_detections):
+        _subject_mask = motion_localization_mask(camera_id, zone_diff_mask)
+        motion_detections = localize_playback_motion(settings, motion_detections, _subject_mask, zone_diff_mask)
+        follow_motion_detections = localize_playback_motion(settings, follow_motion_detections, _subject_mask, zone_diff_mask)
     try:
         _motion_grace = min(MOTION_OBJECT_MAX_GRACE_SECONDS, max(0.0, float(
             live_settings.get('motion_object_grace_seconds', MOTION_OBJECT_DEFAULT_GRACE_SECONDS)
@@ -1991,10 +1994,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         for motion in motion_detections + follow_motion_detections
         if str(motion.get('zone_id') or motion.get('zone_name') or '').strip() not in _attributed_zones
     ]
-    if motion_history_detections and zone_diff_mask is not None:
-        motion_history_detections = localize_playback_motion(
-            settings, motion_history_detections, motion_localization_mask(camera_id, zone_diff_mask),
-        )
     # A watched object the still/moving filter dropped (a cat sitting down
     # under Moving Only) rides along display-only, so clip playback keeps
     # drawing it like the live view does (see record_live_detection_history).
@@ -2026,6 +2025,9 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         except Exception as exc:  # noqa: BLE001
             logger.warning('Recording continuation failed on %s: %s', camera_id, exc)
     motion_detections = _arbitration.motion_detections
+    # Released motion moves the event back to when it began. The live status
+    # keeps the frame these detections were found on.
+    _checked_frame_ts = frame_capture_ts
     if _arbitration.event_ts is not None:
         frame_capture_ts = _arbitration.event_ts
         image = _arbitration.image
@@ -2060,7 +2062,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         ), None)
         _continued_reason = 'Displaying a recent confirmed track below its rule minimum.' if _continued else None
         reason = _motion_hold_reason or _held_reason or _continued_reason or _no_object_match_reason(detections, raw_labels, _monitored_zones)
-        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=[det for det in detections if det.get('_diag_id') not in _continued_by_id] + _still_in_view + _continued, frame_timestamp=frame_capture_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=[det for det in detections if det.get('_diag_id') not in _continued_by_id] + _still_in_view + _continued, frame_timestamp=_checked_frame_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
         _telemetry_finish(_telemetry_mode)
         return None
     _alerts_started = time.perf_counter()
@@ -2246,7 +2248,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
                 if extended_recording_id is not None
                 else 'Ongoing detection; nothing new in view.'
             )
-            update_live_detection_status(camera_id, state='checked', reason=_suppressed_reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, recording_id=extended_recording_id, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+            update_live_detection_status(camera_id, state='checked', reason=_suppressed_reason, object_reason=object_reason, frame_timestamp=_checked_frame_ts, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, recording_id=extended_recording_id, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
             _telemetry_finish(_telemetry_mode)
             return None
     event_time = frame_capture_time
@@ -2342,6 +2344,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         and _rule_notify_active_now(rule.get('schedule') or rule)
     ]
     email_recipients = sorted(resolve_email_recipients([recipient for rule in email_rules for recipient in rule.get('email_recipients', [])])) if email_rules else []
-    update_live_detection_status(camera_id, state='alerted' if triggered else 'checked', reason='Alert matched.' if triggered else 'Event recorded without an alert: no alert rule notifies for what is new in view.', object_reason=object_reason, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, triggered_alerts=triggered, event_id=event_id, recording_id=recording_id, recording_state='linked' if recording_id is not None else 'skipped', recording_reason='Recording linked.' if recording_id is not None else recording_skip_reason(recording_detections, _state.camera_event_recording_config(settings)), email_enabled_rules=len(email_rules), email_recipients=email_recipients, email_attempted=bool(triggered and email_recipients and effective_email_alert_settings().get('enabled')), motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+    update_live_detection_status(camera_id, state='alerted' if triggered else 'checked', reason='Alert matched.' if triggered else 'Event recorded without an alert: no alert rule notifies for what is new in view.', object_reason=object_reason, frame_timestamp=_checked_frame_ts, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, triggered_alerts=triggered, event_id=event_id, recording_id=recording_id, recording_state='linked' if recording_id is not None else 'skipped', recording_reason='Recording linked.' if recording_id is not None else recording_skip_reason(recording_detections, _state.camera_event_recording_config(settings)), email_enabled_rules=len(email_rules), email_recipients=email_recipients, email_attempted=bool(triggered and email_recipients and effective_email_alert_settings().get('enabled')), motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
     _telemetry_finish(_telemetry_mode, event_created=event_id is not None)
     return event_id

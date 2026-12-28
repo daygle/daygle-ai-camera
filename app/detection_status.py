@@ -99,6 +99,20 @@ def update_live_detection_status(camera_id: str, **updates: Any) -> None:
         }
 
 
+def motion_sample_status(camera_id: str, **motion: Any) -> dict[str, Any]:
+    """Status updates for a frame that is measured but not yet checked for objects.
+
+    The last finished check's detections, state, reason and ``frame_timestamp``
+    stay: emptying them for the length of every check hid the live view's boxes
+    most of the time on a camera with a slow model.
+    """
+    with _state.live_detection_status_lock:
+        finished = _state.live_detection_status.get(camera_id, {}).get('state') in ('checked', 'alerted')
+    if finished:
+        return motion
+    return {'state': 'checked', 'reason': 'Motion sample measured.', 'detections': [], 'frame_timestamp': None, **motion}
+
+
 def detection_label_strings(detections: list[dict[str, Any]]) -> list[str]:
     """Return the sorted, de-duplicated, non-generic labels from a detections list.
 
