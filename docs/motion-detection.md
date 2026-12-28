@@ -49,7 +49,10 @@ fresh anonymous box each frame. The tracker is a lightweight greedy IoU matcher
 own box between cycles (a walking person at a 0.5-1.5s cadence) no longer
 overlaps its previous box, so an unmatched detection may also claim a recently
 seen same-label track when it sits near where that track's last step predicts
-and is a similar size. A stationary track (one whose measured velocity is near
+and is a similar size. An animal may be further away: up to five body lengths for
+every second since it was last seen, because a cat crossing the view covers more
+than its own length between two checks. That needs changed pixels where it now
+is, and two clear sightings (50% or more) to start with. A stationary track (one whose measured velocity is near
 zero) only accepts a detection within half its box size, so two cars parked side
 by side never swap identities. Once a track has stayed still for a full
 history window it is anchored to its settled box: a passing car briefly hiding
@@ -259,6 +262,9 @@ This solves the standing-still problem: even if a person has been absorbed into 
 - Set to `120` seconds or higher if CPU is limited and you mainly care about the moment of entry
 - Leave at `0` (disabled) if you only need to detect activity, not sustained presence
 
+It does nothing while **Always Run Object Detection** is on (the default): every
+check already runs YOLO.
+
 ---
 
 ## Per-object still / moving detection
@@ -277,9 +283,8 @@ pixels is *moving*; otherwise it is *still*. A subject that stops (a parked
 car, someone standing still) is absorbed into the background model over
 roughly `1 / background alpha` frames and naturally reads as still,
 while a subject that keeps moving lands on fresh pixels every frame and stays
-moving. When no pixel change was measured at all (a periodic scan on a quiet
-frame, the first frame after a camera reconnect), the detection is treated as
-still.
+moving. When no pixel change was measured at all (the first frame after a camera
+reconnect), the detection is treated as still.
 
 **Settings.** The page has a **Default Mode** selector (`Moving Only`,
 `Moving & Still`, or `Still Only`) plus one row per label the loaded
@@ -358,7 +363,7 @@ Each camera runs a **Day** profile and a **Night** profile: named sets of detect
 
 **Upgrading.** On the first start after the upgrade, every camera keeps its detection settings: a mode with no values is linked to Global Default, a mode whose values match a profile is linked to it, and any other mode gets a new profile named after the camera (for example *Driveway (Night)*). Cameras with identical values share one profile.
 
-The built-in Day profiles set **Ignore Shadows** to *Auto*, and the Night profiles set it to *Off* because IR frames carry no colour. **Cat / Small Animal**, **Maximum Recall** and **Night / IR (Night)** turn **Second Look** on; the others turn it off. Every built-in profile sets **Low-Light Enhancement** to *Off*: it did not find more in tests (see below). Cameras already on a built-in Night profile that used *Auto* switch to *Off* at the first start after the upgrade; your own profiles keep their setting. **Adaptive Cadence** is off for **Fast Motion**, **Maximum Recall** and **Cat / Small Animal (Night)**, because short visits must not wait out a stretched interval.
+The built-in Day profiles set **Ignore Shadows** to *Auto*, and the Night profiles set it to *Off* because IR frames carry no colour. **Cat / Small Animal**, **Maximum Recall** and **Night / IR (Night)** turn **Second Look** on; the others turn it off. Every built-in profile sets **Low-Light Enhancement** to *Off*: it did not find more in tests (see below). Cameras already on a built-in Night profile that used *Auto* switch to *Off* at the first start after the upgrade; your own profiles keep their setting. **Adaptive Cadence** is off for **Fast Motion**, **Maximum Recall** and **Cat / Small Animal (Night)**, because short visits must not wait out a stretched interval. **Cat / Small Animal** compares movement at 640 × 480: at 320 × 240 the speckle clean-up can erase a distant cat, and **Region Boost** then has nothing to zoom in on.
 
 Profile selection can be manual, schedule-based (Day Starts / Night Starts in the camera's timezone), driven by the camera's ONVIF IR state, or solar - sunrise/sunset recalculated daily from the camera's coordinates and timezone. A camera that has both coordinates and a timezone is switched to solar automatically (and returns to manual if the location is cleared), so the manual, schedule and ONVIF modes are for cameras without a complete location.
 
@@ -396,7 +401,10 @@ and the crop detections are mapped back and merged (de-duplicated by IoU). A
 distant person in one corner is then detected at much higher effective
 resolution.
 
-Cost scales with the number of motion regions per frame (a few extra inferences),
+Up to six separate moving areas get a close-up, largest first, and small ones
+near each other share one. A small animal is therefore still looked at while
+bushes move in the wind. Cost scales with the number of areas (a few extra
+inferences, more on a busy scene),
 so it's off by default; enable it on cameras watching a large area where
 subjects appear small, ideally after checking the benefit with
 `scripts/evaluate_detection.py`.

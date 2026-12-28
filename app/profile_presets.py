@@ -52,8 +52,11 @@ _BUILTIN_PRESET_GROUPS: tuple[dict[str, Any], ...] = (
             'object_detection_region_boost': True,
             'object_detection_tiling': 'off',
             'periodic_scan_interval_seconds': 15,
-            'motion_frame_width': 320,
-            'motion_frame_height': 240,
+            # Speckle clean-up erases anything under 3 cells across, and at
+            # 320x240 a cat sitting down the driveway is narrower than that:
+            # Region Boost then has nothing to zoom in on.
+            'motion_frame_width': 640,
+            'motion_frame_height': 480,
             'motion_pixel_threshold': 25,
             'motion_denoise': True,
             'motion_shadow_suppression': 'auto',
@@ -81,8 +84,8 @@ _BUILTIN_PRESET_GROUPS: tuple[dict[str, Any], ...] = (
             # tiles. So night spends region boost + 2x2, not 3x3.
             'object_detection_tiling': '2x2',
             'periodic_scan_interval_seconds': 10,
-            'motion_frame_width': 320,
-            'motion_frame_height': 240,
+            'motion_frame_width': 640,
+            'motion_frame_height': 480,
             'motion_pixel_threshold': 45,
             'motion_denoise': True,
             'motion_shadow_suppression': 'off',

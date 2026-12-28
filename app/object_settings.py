@@ -715,9 +715,13 @@ def _could_be_redraw(detection: dict[str, Any], displacement: float) -> bool:
         # carries on through a camera pan while the box history starts again.
         sightings = int(detection.get('_track_history') or TRACK_DISPLACEMENT_HISTORY)
         size = max(float(box[2]), float(box[3]))
+        # The displacement scores growth relative to the box, so a small box
+        # redrawn a few pixels shorter exceeds any share of its own size: the
+        # corner of a parked car, taken for a cat, alerted that way.
+        moved = min(displacement, float(detection.get('_track_shift', displacement)))
     except (TypeError, ValueError, IndexError):
         return False
-    return sightings < TRACK_DISPLACEMENT_HISTORY and displacement < size * _TRACK_YOUNG_MOVE_BOX_SHARE
+    return sightings < TRACK_DISPLACEMENT_HISTORY and moved < size * _TRACK_YOUNG_MOVE_BOX_SHARE
 
 
 def classify_motion_state(
@@ -856,6 +860,11 @@ def _mask_motion_state(detection: dict[str, Any], diff_mask: Any) -> tuple[str, 
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - unexpected mask/box shapes
         logger.debug('Unexpected error classifying detection motion state: %s', exc)
         return MODE_STILL, 'mask'
+
+
+def detection_has_changed_pixels(detection: dict[str, Any], diff_mask: Any) -> bool:
+    """Whether enough of the picture changed inside the detection's box to call it moving."""
+    return _mask_motion_state(detection, diff_mask)[0] == MODE_MOVING
 
 
 def detection_motion_state(
