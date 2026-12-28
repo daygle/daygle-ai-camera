@@ -20,10 +20,11 @@ works without them.
 
 ## What you need
 
-- A Linux computer that is always on, with Docker 28 or newer, 2 processor
-  cores, 4 GB of memory and 30 GB of free disk. A small rented server is the
-  best choice: strangers will be using it, and it stays up when your own server
-  is off.
+- A Linux computer that is always on, with 2 processor cores, 4 GB of memory and
+  30 GB of free disk. A small rented server is the best choice: strangers will be
+  using it, and it stays up when your own server is off.
+- Docker 28 or newer with its
+  [Compose plugin](https://docs.docker.com/compose/install/linux/), and Git.
 - A domain name on Cloudflare (the free plan is enough).
 
 ## Set it up
