@@ -190,6 +190,42 @@ def test_read_ingest_frame_decodes_latest_jpeg(tmp_path, monkeypatch):
     assert mods.camera_instance.read_ingest_frame('no-such-camera') is None
 
 
+def test_status_reports_the_size_of_the_stream_not_the_configured_default(tmp_path, monkeypatch):
+    # A camera moved to its 4K main stream still showed 1280x720: the ingest
+    # decodes the stream, so the camera instance never learns its real size.
+    Image = pytest.importorskip('PIL.Image')
+    _load_app(tmp_path, monkeypatch)
+    import app.main as main
+    from app.api.status_router import status
+    state = _m().state
+    monkeypatch.setattr(state, 'recording_service', main.recording_service)
+    camera = {'id': 'cam1', 'name': 'Drive', 'backend': 'onvif', 'width': 1280, 'height': 720}
+    monkeypatch.setattr(state, 'cameras_config', [camera])
+    instance = _m().camera_instance.create_camera(camera)
+    monkeypatch.setattr(instance, '_schedule_fps_probe', lambda: None)
+    monkeypatch.setattr(state, 'camera_instances', {'cam1': instance})
+
+    def shown():
+        payload = status('cam1', [camera], main.recording_service)
+        return payload['resolution'], payload['resolution_source']
+
+    default = ({'width': 1280, 'height': 720}, 'configured')
+    assert shown() == default
+
+    key = main.RecordingService._camera_key('cam1')
+    latest = main.recording_service.frames_dir / key / 'latest.jpg'
+    latest.parent.mkdir(parents=True, exist_ok=True)
+    Image.new('RGB', (3840, 2160)).save(latest)
+    assert shown() == ({'width': 3840, 'height': 2160}, 'detected')
+
+    # Reconnected (e.g. to another stream): the old ingest's frame is no evidence.
+    monkeypatch.setitem(main.recording_service._ingest_started_at, key, time.time() + 5)
+    assert shown() == default
+    monkeypatch.setitem(main.recording_service._ingest_started_at, key, 0.0)
+    latest.write_bytes(b'not a jpeg')
+    assert shown() == default
+
+
 def test_shared_ingest_worker_command_fans_out_three_outputs(tmp_path, monkeypatch):
     # One ffmpeg invocation, one input (-i), three outputs: video .ts segments,
     # a latest.jpg frame, and PCM-WAV audio segments. (The 3-output ffmpeg itself
