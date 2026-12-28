@@ -92,6 +92,9 @@ def test_viewer_settings_reads(clients):
     assert not {'server', 'storage', 'alerts'} & config.keys()
     assert {'server', 'storage', 'alerts'} <= admin.request('/api/config')[2].keys()
 
+    # Playback draws the cat an ``animal`` rule is for, for viewers too.
+    assert 'cat' in config['label_groups']['animal']
+
     # The Android app needs these to receive pushes for a viewer account.
     push = viewer.request('/api/settings/alert-push')[2]
     assert {'server_url', 'topic', 'username', 'user_topic'} <= push.keys()

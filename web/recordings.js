@@ -956,23 +956,7 @@ async function loadLiveSettings() {
     // Detection-zone rules are viewer-visible; avoid the admin-gated
     // /api/settings/system (403 for non-admin roles).
     const settings = await api('/api/config');
-
-    const labels = new Map([['motion', 0.45]]);
-    const setMin = (label, conf) => {
-      if (!label) return;
-      if (!labels.has(label) || conf < labels.get(label)) labels.set(label, conf);
-    };
-    for (const camera of (settings?.cameras || [])) {
-      for (const zone of (camera?.detection?.zones || [])) {
-        for (const rule of (zone?.object_rules || [])) {
-          if (rule.enabled !== false && (rule.email_enabled === true || rule.push_enabled === true || rule.record_on_detect !== false)) {
-            const label = String(rule.label || '').trim().toLowerCase();
-            setMin(label, Number(rule.min_confidence ?? 0.5));
-          }
-        }
-      }
-    }
-    configuredLabels = labels;
+    configuredLabels = configuredOverlayLabels(settings?.cameras, settings?.label_groups);
   } catch (_error) {
     // Silent api() fallback (no UI mutation) - redirect guard skipped by design.
   }
