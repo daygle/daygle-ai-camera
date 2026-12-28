@@ -24,6 +24,9 @@ logger = logging.getLogger('daygle.ai.cameras')
 # is being torn down or re-established. Keep retries bounded so a dead camera
 # does not block a request indefinitely or spin in a tight reconnect loop.
 CAPTURE_READ_ATTEMPTS = 3
+# An open capture nobody reads is closed after this long. Short enough that a
+# read never has more buffered pictures to skip than it skips anyway.
+CAPTURE_IDLE_SECONDS = 3.0
 CAPTURE_RETRY_BASE_SECONDS = 0.25
 CAPTURE_RETRY_MAX_SECONDS = 2.0
 CAPTURE_FAILURE_LOG_INTERVAL_SECONDS = 15.0
@@ -187,6 +190,8 @@ class OpenCvStreamCamera:
         self._consecutive_read_failures = 0
         self._last_capture_failure_log_at = 0.0
         self._next_capture_retry_at = 0.0
+        self._last_read_at = 0.0
+        self._idle_watch: threading.Thread | None = None
 
     @property
     def backend(self) -> str:
@@ -382,6 +387,35 @@ class OpenCvStreamCamera:
         if broker is not None:
             broker.close()
 
+    def _release_when_idle(self) -> None:
+        """Close the connection once nobody has read from it for a while.
+
+        It is only a stand-in while the shared ingest has no picture. Left
+        open it took a second place on the camera for good, and its buffers
+        kept the pictures from when it was last read: the next reader got
+        those, hours old, as the current view.
+        """
+        while True:
+            idle = time.monotonic() - self._last_read_at
+            if idle < CAPTURE_IDLE_SECONDS:
+                time.sleep(CAPTURE_IDLE_SECONDS - idle)
+                continue
+            with self._lock:
+                if time.monotonic() - self._last_read_at < CAPTURE_IDLE_SECONDS:
+                    continue
+                self._release_capture()
+                self._idle_watch = None
+                return
+
+    def _note_read(self) -> None:
+        """Called with ``self._lock`` held after a successful read."""
+        self._last_read_at = time.monotonic()
+        if self._idle_watch is None:
+            self._idle_watch = threading.Thread(
+                target=self._release_when_idle, name='camera-idle-release', daemon=True,
+            )
+            self._idle_watch.start()
+
     @staticmethod
     def _frame_contains_data(image: Any) -> bool:
         """Return whether a decoded OpenCV image is usable.
@@ -464,6 +498,7 @@ class OpenCvStreamCamera:
                 raise RuntimeError('Camera closed.')
             if ok and self._frame_contains_data(image):
                 self._record_capture_success()
+                self._note_read()
                 height, width = image.shape[:2]
                 self.width = int(width)
                 self.height = int(height)

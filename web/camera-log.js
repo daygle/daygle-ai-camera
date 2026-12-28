@@ -82,6 +82,7 @@ const EVENT_TYPE_LABELS = {
   prebuffer_partial: 'Prebuffer Partial',
   prebuffer_short_preroll: 'Prebuffer Short Pre-Roll',
   prebuffer_restart: 'Prebuffer Restart',
+  recording_gap: 'Recording Gap',
   // PTZ
   ptz_track_acquired: 'PTZ Track Acquired',
   ptz_track_switched: 'PTZ Track Switched',

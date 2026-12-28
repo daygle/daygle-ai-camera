@@ -93,12 +93,51 @@ _CHECK_GAP_SECONDS = 120.0
 _no_frame_lock = threading.Lock()
 # camera id -> (monotonic time of the first check without a frame, and the last)
 _no_frame: dict[str, tuple[float, float]] = {}
+_awaiting_frame: set[str] = set()
+
+
+# camera id -> write time of the ingest picture its last check used.
+_checked_pictures: dict[str, float] = {}
+
+
+def already_checked(camera_id: str, written_at: float | None) -> bool:
+    """True when the last check used this very picture; otherwise remembers it.
+
+    The ingest's last picture stays on disk when the camera stops sending.
+    Checking it again and again confirmed a one-off mistake as a real object
+    and kept a recording going on an object nobody could see any more.
+    """
+    if written_at is None:
+        return False
+    if _checked_pictures.get(camera_id) == written_at:
+        return True
+    _checked_pictures[camera_id] = written_at
+    return False
 
 
 def note_frame(camera_id: str) -> None:
     """A check got a frame from this camera."""
     with _no_frame_lock:
         _no_frame.pop(camera_id, None)
+        _awaiting_frame.discard(camera_id)
+
+
+def note_awaiting_frame(camera_id: str) -> None:
+    """The next check waits for a retry time, only because there was no frame."""
+    with _no_frame_lock:
+        _awaiting_frame.add(camera_id)
+
+
+def frame_has_arrived(camera_id: str, service: Any) -> bool:
+    """True when a camera waited for since ``note_awaiting_frame`` sends again."""
+    with _no_frame_lock:
+        if camera_id not in _awaiting_frame:
+            return False
+    written_at_of = getattr(service, 'latest_frame_written_at', None)
+    if not callable(written_at_of) or not service.ingest_has_produced_frame(camera_id):
+        return False
+    written_at = written_at_of(camera_id)
+    return written_at is not None and time.time() - written_at < LATE_FRAME_SECONDS
 
 
 def note_no_frame(camera_id: str) -> float:
@@ -115,3 +154,4 @@ def note_no_frame(camera_id: str) -> float:
 def forget_camera(camera_id: str) -> None:
     direct_frames.forget(camera_id)
     note_frame(camera_id)
+    _checked_pictures.pop(camera_id, None)
