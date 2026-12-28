@@ -187,6 +187,10 @@ def _startup() -> None:
 @asynccontextmanager
 async def app_lifespan(_app: FastAPI):
     _startup()
+    try:
+        state.database.relink_moved_recordings()
+    except Exception:
+        _logger.warning('Looking for moved recordings failed', exc_info=True)
     removed = state.database.cleanup_incomplete_recordings()
     if removed:
         _logger.info(f'Cleaned up {len(removed)} incomplete recording(s) from previous session')

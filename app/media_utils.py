@@ -73,7 +73,11 @@ def _storage_roots(keys: tuple[str, ...]) -> tuple[Path, ...]:
         root = Path(str(raw)).expanduser()
         if not root.is_absolute():
             root = Path.cwd() / root
-        roots.append(root.resolve(strict=False))
+        # Both spellings: with the media folder (or a parent) symlinked to
+        # another drive, stored paths carry the configured one.
+        for spelling in (root.absolute(), root.resolve(strict=False)):
+            if spelling not in roots:
+                roots.append(spelling)
     return tuple(roots)
 
 
@@ -114,8 +118,8 @@ def safe_storage_path(
         # Reject symlinks in every component below the configured root. Merely
         # resolving the final path is not enough: a restored path such as
         # ``recordings/camera-link/clip.mp4`` could otherwise follow a planted
-        # symlinked directory. The configured root itself is the trust anchor;
-        # a symlink root does not match the lexical check above.
+        # symlinked directory. The configured root itself is the trust anchor:
+        # the admin chose it, so it may be a symlink.
         current = candidate
         has_symlink = False
         while current != root and current != current.parent:
@@ -273,6 +277,12 @@ def _convert_for_playback(file_path: Path, playback_path: Path, failed_marker: P
                 os.replace(name, failed_marker)
             finally:
                 Path(name).unlink(missing_ok=True)
+        return file_path
+    if not file_path.exists():
+        # The clip was deleted while it was being converted: its copy would
+        # belong to nothing.
+        with contextlib.suppress(OSError):
+            playback_path.unlink(missing_ok=True)
         return file_path
     with contextlib.suppress(OSError):
         failed_marker.unlink(missing_ok=True)

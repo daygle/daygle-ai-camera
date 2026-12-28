@@ -130,10 +130,15 @@ ORPHAN_ARTIFACT_MIN_AGE_SECONDS = 3600.0
 # -- all of which are either rebuilt on demand or cleaned by their own rule.
 _EVENT_CLIP_NAME_RE = re.compile(r'^event_\d+_\d{8}_\d{6}_\d{6}\.[a-z0-9]+$')
 
+# Files made from a clip, named ``<clip stem><suffix>``.
+_DERIVED_SUFFIXES = (
+    '.h264-audio.mp4', '.h264.mp4', '.browser.mp4', '.playback.mp4', '.playback.failed', '.track.json',
+)
 
-def _normalise_media_path(path: str | Path) -> str:
-    """Comparable form of a persisted path: absolute, case-folded on Windows."""
-    return os.path.normcase(os.path.abspath(str(path)))
+
+def _derived_clip_stem(name: str) -> str | None:
+    """The stem of the clip that ``name`` was made from, or None."""
+    return next((name[:-len(suffix)] for suffix in _DERIVED_SUFFIXES if name.endswith(suffix)), None)
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -156,10 +161,14 @@ def sweep_orphaned_recording_artifacts(
     ``referenced_paths`` is every path the database still knows about (see
     ``RecordingsMixin.recording_file_paths``); a continuous chunk that is not in
     it and is older than ``min_age_seconds`` was never registered, so nothing
-    else will ever delete it. Temp intermediates and aged-out ``.prebuffer`` /
-    ``.audio`` ingest segments are matched by name and age alone - no row ever
-    references them. ``.frames`` (last-frame fallbacks), playback sidecars and
-    the ``.playback.failed`` retry markers are deliberately left alone.
+    else will ever delete it. Clips are matched by file name, which is unique
+    per clip, and not by folder: after the recordings folder was changed the
+    rows still name the old one, and that must not cost the footage. Temp
+    intermediates and aged-out ``.prebuffer`` / ``.audio`` ingest segments are
+    matched by name and age alone - no row ever references them. Playback
+    copies, detection tracks and ``.playback.failed`` retry markers go only once
+    their clip is gone from both the folder and the database. ``.frames``
+    (last-frame fallbacks) are deliberately left alone.
 
     Returns per-category counts plus the total bytes reclaimed. A single locked
     or unreadable artifact is logged and left for the next start instead of
@@ -175,13 +184,15 @@ def sweep_orphaned_recording_artifacts(
         'temp_files': 0,
         'orphaned_chunks': 0,
         'orphaned_event_clips': 0,
+        'orphaned_copies': 0,
         'ingest_segments': 0,
         'staging_dirs': 0,
     }
     if not root.is_dir():
         return report
     cutoff = time.time() - max(0.0, float(min_age_seconds))
-    referenced = {_normalise_media_path(path) for path in referenced_paths}
+    referenced = {os.path.normcase(os.path.basename(str(path))) for path in referenced_paths}
+    referenced_stems = {os.path.splitext(name)[0] for name in referenced}
     prebuffer_root = root / '.prebuffer'
     audio_root = root / '.audio'
 
@@ -230,6 +241,7 @@ def sweep_orphaned_recording_artifacts(
         in_prebuffer = _is_within(current, prebuffer_root)
         in_audio = _is_within(current, audio_root)
         in_chunks = current.parent == root and current.name.startswith('continuous-')
+        clip_stems = {os.path.splitext(os.path.normcase(name))[0] for name in filenames}
         for name in filenames:
             path = current / name
             try:
@@ -253,6 +265,18 @@ def sweep_orphaned_recording_artifacts(
                 if lower.startswith('segment-') and lower.endswith(('.mp4', '.ts')) and aged_out(path) and remove(path):
                     report['ingest_segments'] += 1
                 continue
+            stem = _derived_clip_stem(os.path.normcase(name))
+            if stem is not None:
+                made_from_clip = (
+                    (current == root and _EVENT_CLIP_NAME_RE.match(f'{stem.lower()}.mp4'))
+                    or (in_chunks and stem.lower().startswith('continuous_'))
+                )
+                if (
+                    made_from_clip and stem not in clip_stems and stem not in referenced_stems
+                    and aged_out(path) and remove(path)
+                ):
+                    report['orphaned_copies'] += 1
+                continue
             if current == root and _EVENT_CLIP_NAME_RE.match(lower):
                 # Event clips are row-backed from the moment of trigger, so an
                 # unreferenced one is footage whose row retention (or an admin
@@ -262,17 +286,17 @@ def sweep_orphaned_recording_artifacts(
                 # index to that file, so without this rule its space is never
                 # reclaimed. Age-guarded like every other category so a clip
                 # being written right now is never at risk.
-                if _normalise_media_path(path) not in referenced and aged_out(path) and remove(path):
+                if os.path.normcase(name) not in referenced and aged_out(path) and remove(path):
                     report['orphaned_event_clips'] += 1
                 continue
             if lower.endswith('.audio.mp4'):
                 # Audio-mux output: the mux renames it over the silent render,
                 # so a surviving one belongs to a session that died mid-mux.
-                if _normalise_media_path(path) not in referenced and aged_out(path) and remove(path):
+                if os.path.normcase(name) not in referenced and aged_out(path) and remove(path):
                     report['temp_files'] += 1
                 continue
             if in_chunks and lower.startswith('continuous_') and lower.endswith('.mp4'):
-                if _normalise_media_path(path) in referenced:
+                if os.path.normcase(name) in referenced:
                     continue
                 if aged_out(path) and remove(path):
                     report['orphaned_chunks'] += 1

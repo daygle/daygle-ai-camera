@@ -417,6 +417,12 @@ def apply_storage_and_recording_settings() -> None:
         # alive that could race a NEW ffmpeg on the same per-camera directory.
         _state.storage = new_storage
         _state.recording_service = new_service
+    # Recordings already copied to a changed folder show up at once; ones
+    # copied later are found by the retention sweep.
+    try:
+        _state.database.relink_moved_recordings()
+    except Exception:  # noqa: BLE001 - the settings are applied; the sweep tries again
+        logger.warning('Looking for moved recordings failed', exc_info=True)
 
 
 def _rebuild_face_detector(ai_settings: dict[str, Any]) -> None:
