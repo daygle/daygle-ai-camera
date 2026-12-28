@@ -327,8 +327,9 @@ another box of the same label already covers that object.
 
 ## Object size and shape limits
 
-Each object rule on the Zones page has a **Size & Shape** panel with four
-optional limits. A box outside them still shows on the live view, but never
+Each object rule on the Zones page has a **Size & Shape** button (the ruler icon
+beside Remove; its badge counts the limits set) that opens four optional limits.
+A box outside them still shows on the live view, but never
 alerts or records for that rule:
 
 - **Min Size / Max Size (% of Frame)** - the box's share of the whole picture.
