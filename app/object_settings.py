@@ -983,7 +983,8 @@ def filter_detections_by_motion_mode(
         label = canonical_label(detection.get('label'))
         mode = motion_mode_for_label(label, resolved) if label else MODE_ANY
         state = _resolved_motion_state(detection, diff_mask)
-        if mode == MODE_ANY or mode == state:
+        # ``_settled``: an animal seen walking in, now sitting (app.settled_animals).
+        if mode == MODE_ANY or mode == state or (mode == MODE_MOVING and detection.get('_settled')):
             filtered.append({**detection, 'motion_state': state})
     return filtered
 

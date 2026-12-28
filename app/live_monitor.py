@@ -136,6 +136,7 @@ from app.ai_near_miss import (
     is_confirmed as ai_near_miss_confirmed,
     submit as submit_ai_near_miss,
 )
+from app.settled_animals import mark_settled_animals, spots_to_watch
 from app.second_look import (
     confirm_borderline_detections,
     second_look_enabled,
@@ -534,6 +535,7 @@ def _prune_frame_motion_state() -> None:
             | set(_state._frame_motion_mog2_meta)
             | set(_state._frame_motion_scene_streak)
             | set(_state._frame_motion_shadow_mask)
+            | set(_state._animal_visits)
             | set(_state._frame_motion_error_cameras)
         )
         stale = [cid for cid in tracked_ids if cid not in active_ids]
@@ -546,6 +548,7 @@ def _prune_frame_motion_state() -> None:
             _state._frame_motion_mog2_meta.pop(cid, None)
             _state._frame_motion_scene_streak.pop(cid, None)
             _state._frame_motion_shadow_mask.pop(cid, None)
+            _state._animal_visits.pop(cid, None)
             _state._frame_motion_error_cameras.discard(cid)
     for cid in stale:
         _state._periodic_scan_last_ts.pop(cid, None)
@@ -1389,12 +1392,17 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             # into the moving regions so small/distant subjects that vanish in
             # the full-frame downscale are recovered, then merge + de-dup. Safe
             # to call unconditionally -- it returns the base list when disabled,
-            # when there is no diff mask, or when no region qualifies.
-            if diff_mask is not None and region_boost_enabled(live_settings):
+            # when there is no diff mask, or when no region qualifies. A cat
+            # that sat down no longer moves, but keeps its close-up for a while.
+            if region_boost_enabled(live_settings):
                 _boost_started = time.perf_counter()
+                _watch = [] if camera_motion['active'] else spots_to_watch(
+                    camera_id, now=frame_capture_ts, is_watched=lambda label: camera_watches_label(settings, label),
+                )
                 detections = detect_with_region_boost(
                     detector, detector_frame, diff_mask, detections, confidence=min_conf,
                     faint=_early_dropped, faint_floor=_diagnostic_floor,
+                    **({'watch': _watch} if _watch else {}),
                 )
                 _cycle_timer.add(STAGE_REGION_BOOST, (time.perf_counter() - _boost_started) * 1000.0)
             # Tiled / sliced inference (opt-in): re-run the detector on a grid of
@@ -1564,6 +1572,9 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     detections = annotate_motion_states(
         detections, diff_mask, camera_motion=camera_motion['active'],
     )
+    # A cat that walked in and sat down still counts for a while.
+    if not camera_motion['active']:
+        mark_settled_animals(camera_id, detections, now=frame_capture_ts)
     # Kept for continue_active_recording below: the still/moving filter drops
     # still objects, but a still object an active clip already follows may
     # keep that clip going for a moment.

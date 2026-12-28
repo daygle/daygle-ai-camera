@@ -89,7 +89,7 @@ and the object is judged still (`light`). An animal or person covers that
 pattern, so one walking through the beam still reads *moving*. If the two cannot
 be compared, for example on a flat or burnt-out patch, nothing changes. Each detection in a
 recording's track also records why it was judged moving or still
-(`motion_basis`: `displacement`, `track_step`, `mask`, `light` or `no_mask`) with its
+(`motion_basis`: `displacement`, `track_step`, `mask`, `light`, `settled` or `no_mask`) with its
 `track_age` and `track_displacement`, so a wrong verdict can be traced. These ids flow into
 the detection history and recording rows, giving the playback overlay continuity
 and providing the foundation for de-duplicated events, dwell-time, and
@@ -293,6 +293,17 @@ while a subject that keeps moving lands on fresh pixels every frame and stays
 moving. When no pixel change was measured at all (the first frame after a camera
 reconnect), the detection is treated as still.
 
+**Animals that sit down.** A cat that walks in and then sits still would
+otherwise stop counting the moment it stops, often before it was confirmed. So
+under **Moving Only**, an animal that was seen moving keeps counting for up to
+60 seconds after it last moved, for alerts and recordings alike, as long as its
+box still shows something that was not there before it came. It keeps its
+**`Still`** tag, and playback logs give `settled` as the basis. Part of a parked
+car that the detector mistakes for a cat was there all along, so it stays
+ignored. This applies to the built-in animals and to labels added to the
+*Animal* group; an animal that was already sitting there when it was first seen
+does not count (use **Moving & Still** for that).
+
 **Settings.** The page has a **Default Mode** selector (`Moving Only`,
 `Moving & Still`, or `Still Only`) plus one row per label the loaded
 model can identify, each with `Inherit` (use the default) or an explicit
@@ -412,7 +423,9 @@ Up to six separate moving areas get a close-up, largest first, and small ones
 near each other share one. A small animal is therefore still looked at while
 bushes move in the wind. An animal walking straight at the camera changes only
 its narrow outline, so a few small patches are enough for a close-up; a single
-speck of noise is not. Cost scales with the number of areas (a few extra
+speck of noise is not. An animal that walked in and sat down keeps its close-up
+for up to a minute after it last moved, or until it is gone.
+Cost scales with the number of areas (a few extra
 inferences, more on a busy scene),
 so it's off by default; enable it on cameras watching a large area where
 subjects appear small, ideally after checking the benefit with
