@@ -86,6 +86,13 @@ function matching(sandbox, query) {
   return vm.runInContext('__recordings.filter((r) => matchesTimelineFilters(r, __query)).map((r) => r.id)', sandbox);
 }
 
+test('a clip is found by its own id or its event id, exactly', () => {
+  const sandbox = createSandbox();
+  for (const [q, ids] of [['#2', [2]], ['2', [2]], ['#12', [3]], ['#1', [1]], ['#99', []], ['#', []], ['#10 parcel', [1]], ['#11 parcel', []]]) {
+    assert.deepEqual(matching(sandbox, { q }), ids, q);
+  }
+});
+
 test('the Timeline mounts the shared bar without its range, camera or sort', async () => {
   const page = await loadPage('timeline.html', {
     url: 'http://camera.test/timeline',

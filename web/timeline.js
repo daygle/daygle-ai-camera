@@ -477,6 +477,15 @@ function recordingSearchText(recording) {
   return parts.filter(Boolean).join(' ').toLowerCase();
 }
 
+// The clip's own id or a linked event's, as the pages show it: 117582 or
+// #117582. Exact, like the server-side search on the list pages.
+function recordingHasId(recording, word) {
+  const id = /^#?(\d+)$/.exec(word)?.[1];
+  if (!id) return false;
+  return [recording.id, recording.event_id, recording.event?.id, ...(recording.events || []).map((event) => event?.id)]
+    .some((value) => value != null && Number(value) === Number(id));
+}
+
 function recordingHasLabel(recording, label) {
   if (label === 'motion') return !isSoundRecording(recording) && isMotionOnlyRecording(recording);
   if (recordingFilterTokens(recording).has(label)) return true;
@@ -492,7 +501,7 @@ function matchesTimelineFilters(recording, query) {
   if (query.q) {
     // Every word must match, as on the list pages.
     const text = recordingSearchText(recording);
-    if (!query.q.toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word))) return false;
+    if (!query.q.toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word) || recordingHasId(recording, word))) return false;
   }
   return true;
 }
