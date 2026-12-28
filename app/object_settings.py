@@ -82,6 +82,7 @@ from app.label_groups import cached_label_groups
 # module on purpose, but this is logic with real branches and two copies of it
 # would drift. app.box_geometry is deliberately free of app dependencies.
 from app.box_geometry import EXTENT_CONTAINMENT, extent_unstable as _extent_unstable
+from app.object_tracking import TRACK_DISPLACEMENT_HISTORY
 from app.runtime_config import cached_snapshot
 from app.zone_schema import canonical_label
 
@@ -144,6 +145,15 @@ _TRACK_DISPLACEMENT_STILL = 0.01
 # available.
 _TRACK_STEP_MOVING = 0.03
 _TRACK_DISPLACEMENT_MIN_AGE = 3
+# Until a track has a full history window (``TRACK_DISPLACEMENT_HISTORY``
+# sightings) its displacement compares only a few boxes - at age 3, one against
+# two - so a single box redrawn a little differently reads as motion (recording
+# 65902: the corner of a parked van, taken for a person, one box ~20% shorter,
+# displacement 0.028, not one changed pixel in the box). A young track that
+# moved less than this share of its own larger side is therefore moving only if
+# pixels in its box changed too. Further than that is no redraw: a distant cat
+# walks its own length in a few cycles while changing too few pixels to count.
+_TRACK_YOUNG_MOVE_BOX_SHARE = 0.5
 # A young track's one-cycle step below this is detector jitter on a
 # stationary box (that wobble is well under 1% of the frame, see
 # ``_TRACK_STEP_MOVING``); at or above it the box really moved, and the mask
@@ -617,6 +627,15 @@ def _step_components(detection: dict[str, Any]) -> tuple[float, float] | None:
     return center_step, (size_change / mean_size) * _TRACK_SIZE_REFERENCE
 
 
+def _size_step(detection: dict[str, Any]) -> float:
+    """How much a track's larger side changed since its last sighting, in frame units."""
+    current, previous = detection.get('track_box'), detection.get('track_prev_box')
+    try:
+        return abs(max(float(current[2]), float(current[3])) - max(float(previous[2]), float(previous[3])))
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+
+
 def _step_floor(detection: dict[str, Any]) -> float:
     """The one-cycle step below which a young track has not moved (see
     ``_TRACK_STEP_MIN_MOVE``), scaled down for a small box."""
@@ -686,6 +705,21 @@ def _emerging(detection: dict[str, Any], diff_mask: Any) -> bool:
         return False
 
 
+def _could_be_redraw(detection: dict[str, Any], displacement: float) -> bool:
+    """Whether a moving-sized displacement may just be a still box redrawn: a
+    track without a full history window yet, moved by little for its size (see
+    ``_TRACK_YOUNG_MOVE_BOX_SHARE``)."""
+    box = detection.get('track_box')
+    try:
+        # Sightings the displacement was measured over: not ``track_age``, which
+        # carries on through a camera pan while the box history starts again.
+        sightings = int(detection.get('_track_history') or TRACK_DISPLACEMENT_HISTORY)
+        size = max(float(box[2]), float(box[3]))
+    except (TypeError, ValueError, IndexError):
+        return False
+    return sightings < TRACK_DISPLACEMENT_HISTORY and displacement < size * _TRACK_YOUNG_MOVE_BOX_SHARE
+
+
 def classify_motion_state(
     detection: dict[str, Any],
     diff_mask: Any,
@@ -712,9 +746,9 @@ def classify_motion_state(
     to trust). When the tracker has enough history it OVERRIDES the mask verdict:
     a stationary track is ``still`` even if background change inside its large
     box crosses the mask threshold (the parked-car flap), and a traversing
-    track is ``moving`` even when the mask reads quiet. The mask is the sole
-    signal for young tracks, so first-seen detections behave exactly as
-    before.
+    track is ``moving`` even when the mask reads quiet - except a short move of
+    a young track, which the mask must back up (see ``_could_be_redraw``). The
+    mask is the sole signal for a first-seen detection.
     """
     if detection.get('track_id') is not None and _emerging(detection, diff_mask):
         return MODE_MOVING, 'emerging'
@@ -722,6 +756,8 @@ def classify_motion_state(
         try:
             if float(track_displacement) <= _TRACK_DISPLACEMENT_STILL:
                 return MODE_STILL, 'displacement'
+            if diff_mask is not None and _could_be_redraw(detection, float(track_displacement)):
+                return _mask_motion_state(detection, diff_mask)
             return MODE_MOVING, 'displacement'
         except (TypeError, ValueError):
             pass  # corrupt annotation -> fall through to mask classification
@@ -769,7 +805,14 @@ def classify_motion_state(
             # adjacent parked cars translates too (event 47935), so the mask
             # decides it as it would a first sighting - a walker's box is full
             # of changed pixels, a parked car's is not.
-            if components[1] >= _TRACK_STEP_MOVING:
+            # Growth is relative to the box, so on a small one a redraw of a
+            # few pixels gets here too (see ``_TRACK_YOUNG_MOVE_BOX_SHARE``):
+            # unless the box moved or changed size by a full step of the
+            # frame, the mask decides that as well when there is one.
+            if components[1] >= _TRACK_STEP_MOVING and (
+                diff_mask is None or components[0] >= _TRACK_STEP_MOVING
+                or _size_step(detection) >= _TRACK_STEP_MOVING
+            ):
                 return MODE_MOVING, 'track_step'
     return _mask_motion_state(detection, diff_mask)
 

@@ -427,6 +427,53 @@ def test_approaching_subject_size_annotations_are_exposed():
     assert max(os_._step_components(second)) >= os_._TRACK_STEP_MOVING
 
 
+def _verdicts(cam, boxes, mask, *, label='person'):
+    """Each sighting's ``(state, basis)``, through the real tracker."""
+    states = []
+    for box in boxes:
+        detection = ot.update_object_tracks(cam, [_det(label, *box)])[0]
+        states.append(os_.classify_motion_state(detection, mask, detection['track_displacement']))
+    return states
+
+
+# Recording 65902: the back corner of a parked van taken for a person, with the
+# second box drawn a fifth shorter than the first.
+_VAN_CORNER = [(0.671, 0.222, 0.031, 0.119), (0.671, 0.222, 0.031, 0.095), (0.668, 0.222, 0.033, 0.112)]
+
+
+def test_redrawn_box_on_a_parked_object_is_not_moving():
+    """Nothing in the box changed; a cat walking beside it did. The box being
+    drawn at a slightly different size must not pass a Moving Only rule."""
+    mask = np.zeros((240, 320), dtype=bool)
+    mask[50:62, 238:246] = True  # the cat, right of the van
+    _reset('trk-van')
+    assert [state for state, _ in _verdicts('trk-van', _VAN_CORNER, mask)] == [os_.MODE_STILL] * 3
+    with st._object_tracks_lock:
+        track = st._object_tracks['trk-van']['tracks'][0]
+    assert track['hits'] == 3, 'one track, as in the recording'
+    assert ot._recent_displacement(track) > ot.TRACK_STILL_DISPLACEMENT, 'the box did wobble past the threshold'
+
+    # The same again once a long-lived track's history restarts after a pan.
+    _reset('trk-van-pan')
+    _verdicts('trk-van-pan', [_VAN_CORNER[0]] * 10, mask)
+    ot.rebase_object_tracks('trk-van-pan')
+    assert [state for state, _ in _verdicts('trk-van-pan', _VAN_CORNER, mask)] == [os_.MODE_STILL] * 3
+
+
+def test_young_track_that_really_moves_still_counts():
+    # The cat of recording 65902 walks away, too small and faint to change
+    # enough pixels: it covers half its own length, which no redraw does.
+    quiet = np.zeros((240, 320), dtype=bool)
+    cat = [(0.759, 0.255, 0.009, 0.038), (0.755, 0.239, 0.009, 0.038), (0.752, 0.221, 0.009, 0.038)]
+    _reset('trk-cat')
+    assert _verdicts('trk-cat', cat, quiet, label='cat')[-1] == (os_.MODE_MOVING, 'displacement')
+    # The van-sized change with changed pixels in the box: someone is there.
+    busy = np.zeros((240, 320), dtype=bool)
+    busy[56:80, 216:224] = True
+    _reset('trk-person')
+    assert _verdicts('trk-person', _VAN_CORNER, busy)[-1][0] == os_.MODE_MOVING
+
+
 def test_approaching_person_survives_the_age_two_bias():
     """A walker toward the camera on its SECOND sighting: the box has not
     translated, so the age-2 still bias used to swallow it under a Moving Only

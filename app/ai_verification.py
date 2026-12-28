@@ -579,6 +579,13 @@ MAX_MODEL_IMAGE_SIDE = 1280
 # Objects whose boxes span at most this fraction of the frame are described
 # from a close-up (with context) rather than the whole frame.
 SMALL_OBJECT_FRACTION = 0.2
+# A close-up is this share of the frame at least, so the model sees what
+# surrounds a small object. A high-resolution frame has the detail to go
+# closer: there the share shrinks until the close-up is this many pixels
+# across (a sixth of a 4K frame, a quarter of a 2560 px one). Frames up to
+# about 1830 px wide have no such detail to spare and keep the full share.
+CLOSE_UP_FRACTION = 0.35
+CLOSE_UP_MIN_PIXELS = 640
 
 
 def _shrink_for_model(image_bytes: bytes) -> bytes:
@@ -722,9 +729,10 @@ def _label_box(detections: list[dict[str, Any]], label: str | None) -> tuple[flo
 def focus_image(image_bytes: bytes, detections: list[dict[str, Any]], label: str | None) -> bytes:
     """Crop around the label's boxes with generous context; else the frame.
 
-    The crop keeps a margin of one box size on every side (and at least a
-    quarter of the frame) so the model still sees what surrounds the object,
-    which is what separates a person from their reflection or a shadow.
+    The crop keeps a margin of one box size on every side (and a minimum
+    size, see CLOSE_UP_FRACTION) so the model still sees what surrounds the
+    object, which is what separates a person from their reflection or a
+    shadow.
     """
     box = _label_box(detections, label)
     if box is None:
@@ -736,9 +744,10 @@ def focus_image(image_bytes: bytes, detections: list[dict[str, Any]], label: str
         return image_bytes
     height, width = frame.shape[:2]
     x0, y0, x1, y1 = box
-    # The box plus one box size on every side, never less than 35% of the
-    # frame, shifted (not shrunk) to stay inside it.
-    size = min(1.0, max(3.0 * max(x1 - x0, y1 - y0), 0.35))
+    # The box plus one box size on every side, never less than the minimum,
+    # shifted (not shrunk) to stay inside the frame.
+    minimum = min(CLOSE_UP_FRACTION, CLOSE_UP_MIN_PIXELS / max(height, width))
+    size = min(1.0, max(3.0 * max(x1 - x0, y1 - y0), minimum))
     if size >= 0.9:
         return image_bytes
     left = min(max(0.0, (x0 + x1) / 2 - size / 2), 1.0 - size)
@@ -747,6 +756,17 @@ def focus_image(image_bytes: bytes, detections: list[dict[str, Any]], label: str
     crop = frame[int(top * height):int(bottom * height), int(left * width):int(right * width)]
     if crop.size == 0:
         return image_bytes
+    if size < CLOSE_UP_FRACTION:
+        # Some vision models work at the size they are given, so a smaller
+        # crop alone would show them no more. Enlarge it to what a
+        # CLOSE_UP_FRACTION crop would have been sent as: the object gets
+        # bigger and the request does not.
+        crop_height, crop_width = crop.shape[:2]
+        side = min(MAX_MODEL_IMAGE_SIDE, CLOSE_UP_FRACTION * max(height, width))
+        scale = side / max(crop_height, crop_width)
+        if scale > 1:
+            crop = cv2.resize(crop, (max(1, round(crop_width * scale)), max(1, round(crop_height * scale))),
+                              interpolation=cv2.INTER_CUBIC)
     ok, encoded = cv2.imencode('.jpg', crop, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
     return encoded.tobytes() if ok else image_bytes
 
@@ -773,7 +793,7 @@ def _read_snapshot(event: dict[str, Any]) -> bytes | None:
 
 def _crops(box: tuple[float, float, float, float] | None) -> bool:
     """Whether focus_image crops around ``box`` (see its size rule)."""
-    return box is not None and max(3.0 * max(box[2] - box[0], box[3] - box[1]), 0.35) < 0.9
+    return box is not None and 3.0 * max(box[2] - box[0], box[3] - box[1]) < 0.9
 
 
 def _object_labels(detections: list[dict[str, Any]]) -> list[str]:
