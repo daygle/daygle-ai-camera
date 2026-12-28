@@ -22,6 +22,7 @@ from app.config_facades import (
 )
 from app.deps import get_auth_enabled, get_database, get_detector
 from app.detector import DetectorUnavailableError
+from app.label_groups import cached_label_groups
 from app.request_helpers import SQLITE_MAX_INT, write_audit_log, _read_uploaded_image
 from app.utils import _parse_iso_datetime
 from app.alert_dispatch import compute_minimum_rule_confidence
@@ -173,6 +174,9 @@ def runtime_config(
         },
         'live': effective_live_config(),
         'recording': effective_recording_config(),
+        # The playback pages expand a rule on a group (``animal``) to its members;
+        # /api/settings/label_groups is admin-only.
+        'label_groups': {name: sorted(members) for name, members in cached_label_groups().items()},
         # Profile presets carry detection parameters, not credentials, so they
         # are viewer-safe. Admin-only pages read the same list through the
         # admin-gated /api/settings/system endpoint.

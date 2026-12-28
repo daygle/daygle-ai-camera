@@ -586,3 +586,30 @@ test('an object leaving the picture gets narrower instead of keeping its size', 
   const [gone] = sandbox.projectDetections(at(0.4), at(0.05), 0, 1, 2, 5);
   assert.equal(gone.box.width, 0, 'nothing is drawn once it is out of the picture');
 });
+
+
+test('playback draws the members of a group rule and of an alert-only rule', () => {
+  const rules = [
+    { label: 'Animal', enabled: true, record_on_detect: true, min_confidence: 0.3 },
+    // Alerts live on the schedules, so a rule that never records still counts.
+    { label: 'person', record_on_detect: false, min_confidence: 0.6, alert_schedules: [{ push_enabled: false }, { push_enabled: true }] },
+    { label: 'car', record_on_detect: false, alert_schedules: [{ push_enabled: false }] },
+    { label: 'dog', enabled: true, min_confidence: 0.2 },
+    { label: 'truck', enabled: false },
+  ];
+  const cameras = [{ detection: { zones: [{ object_rules: rules }] } }, {}];
+  const labels = sandbox.configuredOverlayLabels(cameras, { animal: ['cat', 'dog'], pet: ['hamster'] });
+  assert.deepEqual(Object.fromEntries(labels), { motion: 0.45, animal: 0.3, cat: 0.3, dog: 0.2, person: 0.6 });
+  // A server that sends no groups still gives the rules' own labels.
+  assert.deepEqual([...sandbox.configuredOverlayLabels(cameras).keys()], ['motion', 'animal', 'person', 'dog']);
+
+  for (const page of ['recordings.js', 'timeline.js']) {
+    const source = readFileSync(path.resolve(here, '../web', page), 'utf8');
+    assert.ok(source.includes('configuredOverlayLabels(settings?.cameras, settings?.label_groups)'), page);
+    const start = source.indexOf('function filterByConfiguredLabels(');
+    const context = vm.createContext({ configuredLabels: labels });
+    vm.runInContext(source.slice(start, source.indexOf('\n}\n', start) + 3), context);
+    const kept = context.filterByConfiguredLabels([{ label: 'cat' }, { label: 'bench' }, { label: 'motion' }]);
+    assert.deepEqual(kept.map((d) => d.label), ['cat', 'motion'], page);
+  }
+});

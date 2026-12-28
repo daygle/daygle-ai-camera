@@ -25,6 +25,34 @@ const OVERLAY_LABEL_BACKGROUND = 'rgba(7, 11, 19, 0.58)';
 // Teal reuses the motion accent; amber matches the app's warning palette.
 const MOTION_STATE_COLORS = { moving: MOTION_OVERLAY_COLOR, still: '#fbbf24' };
 
+// The labels the playback pages draw, label -> lowest minimum confidence:
+// motion, plus every object an enabled zone rule alerts on or records. A rule
+// can name one of the Objects page's groups (``animal``); the detector only
+// reports members (``cat``), so those are listed too or the box a rule is for
+// would be hidden.
+// eslint-disable-next-line no-unused-vars -- used by recordings.js and timeline.js
+function configuredOverlayLabels(cameras, labelGroups) {
+  const labels = new Map([['motion', 0.45]]);
+  const setMin = (label, confidence) => {
+    if (!labels.has(label) || confidence < labels.get(label)) labels.set(label, confidence);
+  };
+  for (const camera of (cameras || [])) {
+    for (const zone of (camera?.detection?.zones || [])) {
+      for (const rule of (zone?.object_rules || [])) {
+        // Delivery lives on the rule's alert schedules; the rule-level flags
+        // are the legacy shape, still honoured for older saved configs.
+        const delivers = [rule, ...(rule.alert_schedules || [])]
+          .some((item) => item?.email_enabled === true || item?.push_enabled === true);
+        const label = String(rule.label || '').trim().toLowerCase();
+        if (!label || rule.enabled === false || !(delivers || rule.record_on_detect !== false)) continue;
+        const confidence = Number(rule.min_confidence ?? 0.5);
+        for (const name of [label, ...(labelGroups?.[label] || [])]) setMin(name, confidence);
+      }
+    }
+  }
+  return labels;
+}
+
 // Operator-chosen per-label box colours (Objects page), label -> '#rrggbb'.
 // Loaded once per page by loadOverlayBoxColors(); until it resolves (or if it
 // fails) every object keeps OBJECT_OVERLAY_COLOR, so drawing never waits.
