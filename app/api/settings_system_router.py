@@ -55,10 +55,12 @@ from app.backup import (
     validate_full_backup,
     validate_restore_database,
 )
+from app.backup_drives import list_drives
 from app.backup_upload import InvalidUpload, receive_backup_upload
 from app.utils import _current_version
 from app.profile_automation import profile_status
 from app.profile_presets import list_presets
+from app import scheduled_backup
 import app.state as _state
 
 router = APIRouter()
@@ -168,6 +170,33 @@ def backup_database_full(request: Request, db=Depends(get_database)):
         headers={'Cache-Control': 'no-store'},
         background=BackgroundTask(backup_path.unlink, missing_ok=True),
     )
+
+
+@router.get('/api/settings/system/backup-schedule')
+def get_backup_schedule(request: Request, drives: bool = True):
+    """``drives=0`` skips looking at the drives, for a page waiting on a running backup."""
+    require_admin(request)
+    return {
+        'settings': scheduled_backup.effective_settings(),
+        'status': scheduled_backup.status(),
+        **({'drives': list_drives()} if drives else {}),
+    }
+
+
+@router.put('/api/settings/system/backup-schedule')
+def update_backup_schedule(request: Request, db=Depends(get_database), payload: dict[str, Any] = Depends(admin_json_object)):
+    require_admin(request)
+    settings = scheduled_backup.save(scheduled_backup.validate(payload))
+    write_audit_log(request, db, 'update', 'settings.backup_schedule', details={'enabled': settings['enabled']})
+    return {'settings': settings, 'status': scheduled_backup.status()}
+
+
+@router.post('/api/settings/system/backup-schedule/run')
+def run_backup_now(request: Request, db=Depends(get_database)):
+    require_admin(request)
+    scheduled_backup.request_backup()
+    write_audit_log(request, db, 'backup', 'database.scheduled')
+    return {'status': scheduled_backup.status()}
 
 
 @router.post('/api/settings/system/database/restore')

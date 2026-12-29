@@ -23,7 +23,7 @@ Daygle AI Camera is a self-hosted AI camera platform for Linux servers and local
 - Recording, timeline playback, retention, and manual purge
 - User roles: `admin` and `viewer`. Viewers can watch every camera and clip, mark false positives and edit their own profile; everything else is admin only
 - Audit log of admin actions, camera diagnostics, and an in-browser application log viewer
-- Database backup / restore (database-only or full with media and model assets) and over-the-air updates
+- Database backup / restore (database-only or full with media and model assets), automatic backups to another drive, and over-the-air updates
 - Optional local vision model (alert verification, event descriptions, plain-English search), with one-click Ollama install and model downloads on the AI page
 - Debian install script with a systemd service bundle
 - Optional Docker / Docker Compose packaging (CPU image by default, Pascal/Tesla P4 GPU build supported)
