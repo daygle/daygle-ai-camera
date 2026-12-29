@@ -7929,6 +7929,7 @@ body.has-sidebar .card { border-radius: 10px; padding: 16px; background: var(--p
 .brand-text { font-size: 15px; font-weight: 700; }
 .app-nav-links { padding: 4px 14px 16px; }
 .nav-section { gap: 4px; }
+.nav-support { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .nav-item {
   min-height: 38px;
   padding: 9px 12px;
