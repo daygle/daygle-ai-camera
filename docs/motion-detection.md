@@ -323,6 +323,17 @@ comes from the same Layer-1 diff-mask decision the filter uses, so what you
 see on the feed is exactly the decision being applied. Motion-zone boxes,
 sound alerts, and older recordings recorded before this feature have no tag.
 
+**What the Live page shows.** The Live overlay and its AI Detection Status card
+show only objects your settings ask for: an object rule on the camera matches
+the object, where it is and how sure the detector is, and its Detection Mode
+allows it. A parked car set to **Moving Only** is not drawn, and neither is a car
+outside every zone that watches cars. An object that matches is drawn straight
+away, also while it waits for a second sighting or for a moving camera to
+settle. It keeps its box for up to three seconds after it stops or the detector
+is less sure of it, so a slow walker does not blink. A camera without object rules shows everything it detects. To see what was
+found and left out, open a recording's detection log. Its playback also draws
+still objects that were left out, tagged `Still`.
+
 **Still alerts ("still for N minutes").** Each row also has a **Still alert
 after (min)** field. When set, the monitor watches how long that object has
 been detected **continuously still** (its pixels absorbed into the background

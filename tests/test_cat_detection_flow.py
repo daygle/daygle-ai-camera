@@ -345,22 +345,60 @@ def test_cat_stepping_out_from_cover_is_followed_and_alerts_on_time(tmp_path, mo
     assert all(result['cats'] and result['cats'][0]['motion_state'] == 'moving' for result in results)
 
 
-def test_sitting_cat_stays_on_the_live_view_without_alerting(tmp_path, monkeypatch):
-    positions = [0.10, 0.14, 0.18] + [0.20] * 12
+def test_sitting_cat_leaves_the_live_view_under_moving_only(tmp_path, monkeypatch):
+    positions = [0.10, 0.14, 0.18] + [0.20] * 18
     _state, _settings, results, routed = _drive(tmp_path, monkeypatch, positions)
     assert len(routed) == 1
-    assert all(result['cats'] for result in results), 'never vanishes from the live view'
-    assert results[-1]['cats'][0]['motion_state'] == 'still'
+    drawn = [[cat['motion_state'] for cat in result['cats']] for result in results]
+    walked = max(index for index, states in enumerate(drawn) if states == ['moving'])
+    kept = int(3.0 / CYCLE_SECONDS)
+    assert drawn[:walked + 1] == [['moving']] * (walked + 1), 'drawn while it walks'
+    assert drawn[walked + 1:walked + 1 + kept] == [['still']] * kept, 'a short pause does not blink'
+    assert all(states == [] for states in drawn[walked + 1 + kept:]) and drawn[-1] == []
     assert 'Moving Only' in results[-1]['reason']
+
+
+def test_live_view_shows_only_what_a_rule_matches(tmp_path, monkeypatch):
+    def left_half(lm):
+        zone = lm._state.cameras_config[0]['detection']['zones'][0]
+        zone['points'] = [{'x': 0, 'y': 0}, {'x': 0.5, 'y': 0}, {'x': 0.5, 'y': 1}, {'x': 0, 'y': 1}]
+
+    def drawn(frames, **kwargs):
+        _state, _settings, results, routed = _drive(tmp_path, monkeypatch, frames, **kwargs)
+        return [len(result['cats']) for result in results], len(routed)
+
+    faint = [[{**_seen('cat', x), 'confidence': 0.35}] for x in (0.10, 0.15, 0.20)]
+    assert drawn(faint) == ([0, 0, 0], 0), 'below the rule minimum'
+    assert drawn([0.70, 0.75, 0.80], setup=left_half) == ([0, 0, 0], 0), 'outside the zone'
+    assert drawn([0.10, 0.15, 0.20], setup=left_half) == ([1, 1, 1], 1)
+
+
+def test_live_view_shows_a_match_that_waits_for_confirmation(tmp_path, monkeypatch):
+    live = {'detection_confirm_frames': 2, 'detection_confirm_window': 3}
+    _state, _settings, results, _routed = _drive(tmp_path, monkeypatch, [0.10, 0.15, 0.20], live=live)
+    assert [len(result['cats']) for result in results] == [1, 1, 1]
+    assert [result['event_id'] is not None for result in results] == [False, True, False]
+
+
+def test_a_waiting_match_stays_drawn_when_something_else_fires(tmp_path, monkeypatch):
+    def dog(x):
+        return {**_seen('dog', x), 'box': {'x': x, 'y': 0.1, 'width': 0.1, 'height': 0.1}}
+
+    frames = [[dog(0.60)], [dog(0.65), _seen('cat', 0.10)], [dog(0.70), _seen('cat', 0.15)]]
+    _state, _settings, results, _routed = _drive(
+        tmp_path, monkeypatch, frames, rules=[_rule('cat', verify=False), _rule('dog', verify=False)],
+        live={'detection_confirm_frames': 2, 'detection_confirm_window': 3},
+    )
+    assert results[1]['event_id'] is not None, 'the dog fires while the cat still waits'
+    assert [len(result['cats']) for result in results] == [0, 1, 1]
 
 
 def test_sitting_cat_stays_on_clip_playback_display_only(tmp_path, monkeypatch):
     positions = [0.10, 0.14, 0.18] + [0.20] * 8
     start = time.time()
-    _state, _settings, results, _routed = _drive(tmp_path, monkeypatch, positions)
+    _drive(tmp_path, monkeypatch, positions)
     # Imported after _drive: the test app reloads the app modules.
     from app.detection_state import build_track_from_live_history
-    assert results[-1]['cats'][0]['motion_state'] == 'still'
     track = build_track_from_live_history('cam-garden', start - 5, start + 60)
     last = track[-1]
     assert [(d['label'], d.get('motion_state'), d.get('display_only')) for d in last['detections']] == [

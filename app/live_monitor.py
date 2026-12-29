@@ -183,7 +183,7 @@ from app.motion_follow import (
 from app.motion_levels import QUIET_FRACTION as MOTION_QUIET_FRACTION
 from app.track_continuation import (
     CONTINUATION_SECONDS, WEAK_TRACK_MIN_CONFIDENCE, continued_object_detections,
-    weak_track_candidates,
+    just_stopped_detections, weak_track_candidates,
 )
 from app.zone_schema import zone_motion_trigger_fraction
 from app.zone_detection import (
@@ -1649,11 +1649,11 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     ))
     _telemetry_candidates['after_motion_mode'] = len(detections)
     # Watched objects the still/moving filter dropped (a cat sitting down under
-    # Moving Only) stay on the live view, tagged still: they are still there,
-    # and a box vanishing the moment the cat sat down read as the overlay
-    # losing it. Display only - they never reach a rule, event or recording.
+    # Moving Only) are kept for clip playback and for the status reason. The
+    # live view leaves them out: it shows only what the settings ask for (but
+    # see ``just_stopped_detections``).
     _kept_moving_ids = {det.get('_diag_id') for det in detections}
-    _still_in_view = filter_detections_for_camera([
+    _still_dropped = filter_detections_for_camera([
         det for det in _before_motion_mode
         if det.get('_diag_id') not in _kept_moving_ids and det.get('motion_state') == 'still'
         and camera_watches_label(settings, det.get('label'))
@@ -1938,6 +1938,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         camera_id, settings, _before_confirmation + _weak_candidates, object_alert_detections + record_only_detections,
         sample_ts=frame_capture_ts,
     ) if _zone_match_needed and not camera_motion['active'] else []
+    _just_stopped = just_stopped_detections(settings, _still_dropped, sample_ts=frame_capture_ts)
     _continued_by_id = {det['_diag_id']: det for det in _continued if '_diag_id' in det}
     _continued_weak_indices = {det['_weak_detection_index'] for det in _continued if '_weak_detection_index' in det}
     _early_dropped = _faint_log_entries([
@@ -2002,11 +2003,11 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     ]
     # A watched object the still/moving filter dropped (a cat sitting down
     # under Moving Only) rides along display-only, so clip playback keeps
-    # drawing it like the live view does (see record_live_detection_history).
+    # drawing it (see record_live_detection_history).
     record_live_detection_history(
         camera_id,
         list(object_alert_detections) + record_only_detections + motion_history_detections + dwell_detections
-        + [{**det, 'display_only': True} for det in _still_in_view] + _continued,
+        + [{**det, 'display_only': True} for det in _still_dropped] + _continued,
         sample_ts=frame_capture_ts,
         live_config=live_settings,
         dropped=[
@@ -2055,11 +2056,28 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         if z.get('enabled', True) and z.get('monitor_objects', True)
     ]
     object_reason = _below_threshold_object_reason(detections, _monitored_zones)
+    # The live view shows only objects a rule matches, also while they wait
+    # for confirmation or for the camera to settle. Without object rules
+    # there is nothing to match; faces have rules of their own (People).
+    _confirmed_ids = {det.get('_diag_id') for det in object_detections}
+    _live_detections = [
+        det for det in object_detections + [
+            det for det in _before_confirmation if det.get('_diag_id') not in _confirmed_ids
+        ]
+        if det.get('_diag_id') not in _continued_by_id and (
+            not has_object_zone_rules or str(det.get('label') or '').strip().lower() == 'face'
+            or zone_object_rule_matches(settings, det, action='alert')
+            or zone_object_rule_matches(settings, det, action='record')
+        )
+    ]
+    # Shown beside what did alert or record this cycle.
+    _alertable_ids = {det.get('_diag_id') for det in alertable_object_detections}
+    _waiting = [det for det in _live_detections if det.get('_diag_id') not in _alertable_ids]
     if not alert_detections and not _unknown_face_alerts and not _known_face_rule_alerts:
         # An object held back by confirmation or a moving camera is named with
         # that reason: the generic explanation below would say no rule
         # matched it, sending the operator to rules that are fine.
-        _still_ids = {det.get('_diag_id') for det in _still_in_view}
+        _still_ids = {det.get('_diag_id') for det in _still_dropped}
         _held_reason = next((
             f"{str(det.get('label') or 'Object').capitalize()}: {det['reason']}"
             for det in _dropped.values()
@@ -2068,7 +2086,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         ), None)
         _continued_reason = 'Displaying a recent confirmed track below its rule minimum.' if _continued else None
         reason = _motion_hold_reason or _held_reason or _continued_reason or _no_object_match_reason(detections, raw_labels, _monitored_zones)
-        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=[det for det in detections if det.get('_diag_id') not in _continued_by_id] + _still_in_view + _continued, frame_timestamp=_checked_frame_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+        update_live_detection_status(camera_id, state='checked', reason=reason, object_reason=object_reason, detected_labels=raw_labels, matched_labels=[], detections=_live_detections + _just_stopped + _continued, frame_timestamp=_checked_frame_ts, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
         _telemetry_finish(_telemetry_mode)
         return None
     _alerts_started = time.perf_counter()
@@ -2254,7 +2272,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
                 if extended_recording_id is not None
                 else 'Ongoing detection; nothing new in view.'
             )
-            update_live_detection_status(camera_id, state='checked', reason=_suppressed_reason, object_reason=object_reason, frame_timestamp=_checked_frame_ts, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, recording_id=extended_recording_id, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+            update_live_detection_status(camera_id, state='checked', reason=_suppressed_reason, object_reason=object_reason, frame_timestamp=_checked_frame_ts, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _waiting + _just_stopped + _continued, recording_id=extended_recording_id, motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
             _telemetry_finish(_telemetry_mode)
             return None
     event_time = frame_capture_time
@@ -2350,6 +2368,6 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         and _rule_notify_active_now(rule.get('schedule') or rule)
     ]
     email_recipients = sorted(resolve_email_recipients([recipient for rule in email_rules for recipient in rule.get('email_recipients', [])])) if email_rules else []
-    update_live_detection_status(camera_id, state='alerted' if triggered else 'checked', reason='Alert matched.' if triggered else 'Event recorded without an alert: no alert rule notifies for what is new in view.', object_reason=object_reason, frame_timestamp=_checked_frame_ts, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _still_in_view + _continued, triggered_alerts=triggered, event_id=event_id, recording_id=recording_id, recording_state='linked' if recording_id is not None else 'skipped', recording_reason='Recording linked.' if recording_id is not None else recording_skip_reason(recording_detections, _state.camera_event_recording_config(settings)), email_enabled_rules=len(email_rules), email_recipients=email_recipients, email_attempted=bool(triggered and email_recipients and effective_email_alert_settings().get('enabled')), motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
+    update_live_detection_status(camera_id, state='alerted' if triggered else 'checked', reason='Alert matched.' if triggered else 'Event recorded without an alert: no alert rule notifies for what is new in view.', object_reason=object_reason, frame_timestamp=_checked_frame_ts, detected_labels=raw_labels, matched_labels=matched_labels, detections=recording_detections + _waiting + _just_stopped + _continued, triggered_alerts=triggered, event_id=event_id, recording_id=recording_id, recording_state='linked' if recording_id is not None else 'skipped', recording_reason='Recording linked.' if recording_id is not None else recording_skip_reason(recording_detections, _state.camera_event_recording_config(settings)), email_enabled_rules=len(email_rules), email_recipients=email_recipients, email_attempted=bool(triggered and email_recipients and effective_email_alert_settings().get('enabled')), motion_confidence=frame_motion_confidence, motion_fraction=raw_motion_fraction)
     _telemetry_finish(_telemetry_mode, event_created=event_id is not None)
     return event_id
