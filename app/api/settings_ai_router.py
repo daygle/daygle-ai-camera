@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import urllib.error
 from typing import Any
 
@@ -27,7 +28,9 @@ from app.model_management import (
     _read_installed_models,
     delete_model,
     model_export_info,
+    variant_size,
 )
+from app.model_sizes import exportable_model_size, model_size_label, parse_model_size
 from app.request_helpers import admin_json_object, write_audit_log
 from app.media_utils import ONE_PIXEL_PNG
 
@@ -153,13 +156,14 @@ def list_ai_models():
             'exported_imgsz': None,
             'export_info': None,
         })
-        for variant in sorted(variants.values(), key=lambda item: int(item.get('imgsz', info.get('input_size', 640)))):
+        for variant in sorted(variants.values(), key=lambda item: math.prod(parse_model_size(variant_size(item)))):
+            size = variant_size(variant)
             path = str(variant['path'])
             absolute = BASE_DIR / path
             result.append({
                 'id': model_id,
-                'variant_id': f"{model_id}-{int(variant['imgsz'])}",
-                'label': f"{info['label']} · {int(variant['imgsz'])}×{int(variant['imgsz'])}",
+                'variant_id': f'{model_id}-{size}',
+                'label': f"{info['label']} · {model_size_label(size)}",
                 'description': info['description'],
                 'approx_mb': info['approx_mb'],
                 'input_size': info.get('input_size'),
@@ -179,7 +183,10 @@ def list_ai_models():
                 'recommended': recommended,
                 'size_bytes': absolute.stat().st_size if absolute.is_file() else None,
                 'installed_version': variant.get('version'),
+                # The width, and the size the other endpoints take as
+                # ``imgsz``: 640, or '640x384' for a widescreen export.
                 'exported_imgsz': int(variant['imgsz']),
+                'export_size': size,
                 'export_info': model_export_info(absolute) if absolute.is_file() else None,
             })
     return result
@@ -194,14 +201,12 @@ def download_ai_model(
     if model_name not in YOLO_MODELS:
         raise HTTPException(status_code=400, detail=f"Unknown model '{model_name}'.")
     info = YOLO_MODELS[model_name]
+    # Clamped to 32-1280 (Ultralytics goes to 4096) and rounded to a multiple
+    # of 32, for optimal Ultralytics export.
     try:
-        imgsz = int(body.get('imgsz') or info.get('input_size', 640))
-    except (TypeError, ValueError):
-        imgsz = info.get('input_size', 640)
-    # Clamp to reasonable range: Ultralytics supports 32-4096, we cap at 1280
-    imgsz = max(32, min(1280, imgsz))
-    # Round to nearest multiple of 32 for optimal Ultralytics export
-    imgsz = ((imgsz + 16) // 32) * 32
+        imgsz = exportable_model_size(body.get('imgsz') or info.get('input_size', 640))
+    except ValueError:
+        imgsz = exportable_model_size(info.get('input_size', 640))
     # Audit-log gate (audit-trail finding): admin downloads of
     # bin/exported artefacts must leave a trail, mirroring
     # ``update_ai_settings``. Without this row, an admin replacement
@@ -301,9 +306,9 @@ def update_ai_model(
     # This prevents silently downgrading from e.g. 1024 to 640 on update.
     info = YOLO_MODELS[model_name]
     installed_meta = _read_installed_models()
-    stored_imgsz = installed_meta.get(model_name, {}).get('imgsz', info.get('input_size', 640))
+    stored_imgsz: int | str
     try:
-        stored_imgsz = int(stored_imgsz)
+        stored_imgsz = variant_size(installed_meta.get(model_name, {}), info.get('input_size', 640))
     except (TypeError, ValueError):
         stored_imgsz = int(info.get('input_size', 640))
     requested_imgsz = body.get('imgsz')
@@ -325,16 +330,14 @@ def update_ai_model(
             ),
             None,
         )
-        requested_imgsz = (active_variant or {}).get('imgsz', stored_imgsz)
-    try:
-        imgsz = int(requested_imgsz)
-    except (TypeError, ValueError):
-        imgsz = stored_imgsz
-    imgsz = max(32, min(1280, imgsz))
+        requested_imgsz = variant_size(active_variant) if active_variant else stored_imgsz
     # Round to the nearest multiple of 32 (Ultralytics requirement) so the
     # value we store in installed.json matches the model the export actually
     # produces, mirroring ``download_ai_model``.
-    imgsz = ((imgsz + 16) // 32) * 32
+    try:
+        imgsz = exportable_model_size(requested_imgsz)
+    except ValueError:
+        imgsz = exportable_model_size(stored_imgsz)
     # Family routing: a face-family update must point the SECONDARY face
     # pass (face_model_path) at the freshly-exported file just like
     # ``download_ai_model`` does, otherwise the new bytes land on disk but
@@ -362,7 +365,7 @@ def update_ai_model(
 
 
 @router.delete('/api/settings/ai/models/{model_id}')
-def delete_ai_model(model_id: str, request: Request, db=Depends(get_database), imgsz: int | None = Query(default=None)):
+def delete_ai_model(model_id: str, request: Request, db=Depends(get_database), imgsz: str | None = Query(default=None)):
     require_admin(request)
     model_name = model_id.strip().lower()
     ai_settings = effective_ai_config()

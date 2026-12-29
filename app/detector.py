@@ -4,6 +4,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from app.detector_nms import (
     non_max_suppression,
 )
 from app.diagnostics import log_ai_diagnostic
+from app.model_sizes import parse_model_size, split_model_name, square_model_for
 from app.utils import normalize_bool_setting
 
 logger = logging.getLogger('daygle.ai.detection')
@@ -69,6 +71,11 @@ class DetectorUnavailableError(RuntimeError):
 # 1% is passed through unchanged.
 _MIN_DETECTION_CONFIDENCE = 0.01
 
+# How much larger a square model must show a picture before a widescreen one
+# hands it over. Cameras are rarely exactly 16:9 (800x448, 2688x1520), and a
+# percent of scale is not worth the extra pixels.
+_SQUARE_MODEL_MIN_GAIN = 1.02
+
 
 class OnnxYoloDetector:
     """YOLO ONNX detector backed by ONNX Runtime.
@@ -97,6 +104,10 @@ class OnnxYoloDetector:
         return sample if sample is not None else self._last_timing
 
     _head_mismatch_logged = False
+    # A widescreen model's square partner (see ``set_square_model``).
+    square_model_path: Path | None = None
+    _square_factory: Callable[[], OnnxYoloDetector] | None = None
+    _square_detector: OnnxYoloDetector | None = None
 
     def __init__(
         self,
@@ -135,6 +146,12 @@ class OnnxYoloDetector:
             configured_size = 640
         self.input_width = configured_size
         self.input_height = configured_size
+        # ``input_size`` is one number, so a widescreen export takes both sides
+        # from its file name.
+        _base_name, named_size = split_model_name(self.model_path)
+        if isinstance(named_size, str):
+            self.input_width, self.input_height = parse_model_size(named_size)
+        self._square_lock = threading.Lock()
         self.confidence = float(confidence)
         self.iou_threshold = float(iou_threshold)
         # ``keypoint_count`` marks a pose/keypoint detection head (e.g. a
@@ -644,6 +661,12 @@ class OnnxYoloDetector:
         session = self.session
         if session is None:
             raise DetectorUnavailableError(self.unavailable_reason or "ONNX detector is not available")
+        square = self._square_detector_for(image)
+        if square is not None:
+            detections = square._run_inference(image, confidence)
+            # Callers read the timing off the detector they called.
+            self._publish_timing(square.last_timing)
+            return detections
         started = time.perf_counter()
         effective_confidence = confidence if confidence is not None else self.confidence
         # Never run inference below the noise floor: a near-zero threshold
@@ -680,6 +703,79 @@ class OnnxYoloDetector:
             'postprocess_ms': round((time.perf_counter() - started - preprocess_seconds - inference_seconds) * 1000.0, 3),
         })
         return detections
+
+    def set_square_model(self, model_path: Path, factory: Callable[[], OnnxYoloDetector]) -> None:
+        """Pair this widescreen model with a square export of the same model.
+
+        Every picture then goes to whichever of the two shows it larger: whole
+        16:9 frames and tiles here, tall and square close-ups (Region Boost,
+        Second Look) and 4:3 cameras to the square model. The square session is
+        only loaded once a picture needs it.
+        """
+        self.square_model_path = model_path
+        self._square_factory = factory
+
+    def release(self) -> None:
+        """Drop the ONNX sessions, so a reload can free their memory before it
+        loads the next model."""
+        self.session = None
+        with self._square_lock:
+            self._square_factory = None
+            square, self._square_detector = self._square_detector, None
+        if square is not None:
+            square.release()
+
+    def _square_detector_for(self, image: Any) -> OnnxYoloDetector | None:
+        """The square partner when it shows ``image`` larger than this model does."""
+        if self._square_factory is None and self._square_detector is None:
+            return None
+        if getattr(image, 'ndim', 0) != 3:
+            return None
+        height, width = image.shape[:2]
+        if height <= 0 or width <= 0:
+            return None
+        own_scale = min(self.input_width / width, self.input_height / height)
+
+        def shows_larger(side: int) -> bool:
+            return side / max(width, height) > own_scale * _SQUARE_MODEL_MIN_GAIN
+
+        # Decided on the size in the file name, so cameras that never need the
+        # square model never load it.
+        _base_name, side = split_model_name(self.square_model_path)
+        if isinstance(side, int) and not shows_larger(side):
+            return None
+        square = self._load_square_detector()
+        return square if square is not None and shows_larger(square.input_width) else None
+
+    def _load_square_detector(self) -> OnnxYoloDetector | None:
+        if self._square_detector is not None:
+            return self._square_detector
+        with self._square_lock:
+            factory = self._square_factory
+            if self._square_detector is not None or factory is None:
+                return self._square_detector
+            # One attempt: a model that cannot load must not be retried on
+            # every close-up. A detector reload tries again.
+            self._square_factory = None
+            reason: str | None
+            try:
+                square = factory()
+                reason = None if square.available else square.unavailable_reason
+            except Exception as exc:  # noqa: BLE001 - the widescreen model can still do the work alone
+                square, reason = None, str(exc)
+            if square is None or reason is not None or not square.available:
+                log_ai_diagnostic(
+                    'ai_detector_startup',
+                    f'Square model {self.square_model_path} could not be loaded ({reason}); '
+                    f'close-ups run on the widescreen model {self.model_path} and may miss small objects.',
+                    severity='warning',
+                    details={'model_path': str(self.model_path)},
+                )
+                return None
+            # One limit for the pair, so Concurrent Cameras keeps its meaning.
+            square._inference_semaphore = self._inference_semaphore
+            self._square_detector = square
+            return square
 
     def _publish_timing(self, timing: dict[str, float]) -> None:
         """Publish one inference's breakdown to its thread and to the fallback.
@@ -1121,6 +1217,18 @@ class OnnxYoloDetector:
         return result
 
 
+def build_yolo_detector(**settings: Any) -> OnnxYoloDetector:
+    """An :class:`OnnxYoloDetector`, paired with its square export when
+    ``model_path`` is a widescreen one (see ``app.model_sizes``)."""
+    detector = OnnxYoloDetector(**settings)
+    square_path = square_model_for(_resolve_project_path(settings['model_path']))
+    if square_path is not None:
+        detector.set_square_model(
+            square_path, lambda: OnnxYoloDetector(**{**settings, 'model_path': square_path}),
+        )
+    return detector
+
+
 def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
     """Build the optional secondary face detector, or ``None`` when unused.
 
@@ -1155,7 +1263,7 @@ def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
     # output shape remains the decisive check at inference time).
     nms_free = _detect_model_type(raw_model_path)
     keypoint_count_setting = _optional_int('face_keypoint_count')
-    return OnnxYoloDetector(
+    return build_yolo_detector(
         model_path=raw_model_path,
         labels_path=str(ai_config.get('face_labels_path') or 'models/face.names'),
         confidence=face_confidence,
@@ -1196,7 +1304,7 @@ def create_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector:
         # would read as True.
         nms_free = normalize_bool_setting(nms_free, False)
 
-    return OnnxYoloDetector(
+    return build_yolo_detector(
         model_path=model_path,
         labels_path=ai_config.get("labels_path", "models/coco.names"),
         confidence=_float_setting(ai_config, "confidence", 0.45),

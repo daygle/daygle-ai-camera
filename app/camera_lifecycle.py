@@ -425,6 +425,15 @@ def apply_storage_and_recording_settings() -> None:
         logger.warning('Looking for moved recordings failed', exc_info=True)
 
 
+def _release_detector(detector: Any) -> None:
+    """Drop a detector's ONNX sessions, a widescreen model's square one included."""
+    release = getattr(detector, 'release', None)
+    if callable(release):
+        release()
+    else:
+        detector.session = None
+
+
 def _rebuild_face_detector(ai_settings: dict[str, Any]) -> None:
     """Rebuild the optional secondary face detector after a settings change.
 
@@ -438,7 +447,7 @@ def _rebuild_face_detector(ai_settings: dict[str, Any]) -> None:
     previous = _state.face_detector
     old_session = getattr(previous, 'session', None) if previous is not None else None
     if old_session is not None:
-        previous.session = None
+        _release_detector(previous)
         del old_session
         gc.collect()
     try:
@@ -495,7 +504,7 @@ def _reload_detector_locked(ai_settings: dict[str, Any]) -> tuple[bool, str | No
     _state.detector = _SentinelDetector()
     old_session = getattr(previous_detector, 'session', None)
     if old_session is not None:
-        previous_detector.session = None
+        _release_detector(previous_detector)
         del old_session
         gc.collect()
     try:

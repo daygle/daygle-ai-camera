@@ -27,7 +27,6 @@ Cluster membership:
 
 from __future__ import annotations
 
-import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -43,6 +42,7 @@ from app.ai_settings import (
     is_face_family_model,
     project_file,
 )
+from app.model_sizes import model_size_label, parse_model_size, split_model_name
 
 DEFAULT_LABELS_PATH = 'models/coco.names'
 
@@ -51,10 +51,6 @@ DEFAULT_LABELS_PATH = 'models/coco.names'
 # dict reads are atomic so the hot path only takes the lock on a cache miss.
 _detector_cache: dict[tuple[str, str], Any] = {}
 _cache_lock = threading.Lock()
-
-# Resolution-variant exports are named ``yolo11n-416.onnx`` (see
-# ``model_management._resolution_filename``); tolerate a ``_416`` form too.
-_VARIANT_SUFFIX_RE = re.compile(r'[-_](\d{3,4})$')
 
 
 def normalize_camera_model_path(value: Any, *, strict: bool = False) -> str | None:
@@ -142,9 +138,8 @@ def camera_model_assignment(camera_settings: dict[str, Any]) -> tuple[str, str] 
 def _catalog_entry_for(model_path: str) -> dict[str, Any] | None:
     """Match a model filename (or a ``_416``-style resolution variant) to its
     ``YOLO_MODELS`` catalog entry."""
-    name = Path(str(model_path or '')).name
-    stem = name[:-5] if name.lower().endswith('.onnx') else name
-    base = _VARIANT_SUFFIX_RE.sub('', stem)
+    stem = Path(str(model_path or '')).stem
+    base, _size = split_model_name(model_path)
     for info in YOLO_MODELS.values():
         onnx_stem = Path(str(info.get('onnx') or '')).stem
         if stem == onnx_stem or base == onnx_stem:
@@ -159,11 +154,8 @@ def _model_label(model_path: str) -> str:
     if info is None:
         return name[:-5] if name.lower().endswith('.onnx') else name
     label = str(info.get('label') or name)
-    match = _VARIANT_SUFFIX_RE.search(Path(name).stem)
-    if match:
-        size = match.group(1)
-        return f'{label} · {size}×{size}'
-    return label
+    _base, size = split_model_name(model_path)
+    return f'{label} · {model_size_label(size)}' if size is not None else label
 
 
 def _model_input_size(model_path: str) -> int:
@@ -171,9 +163,11 @@ def _model_input_size(model_path: str) -> int:
     # its name; the catalog size is only the default export resolution (768
     # for YOLO26), so preferring it mislabelled the model and made the
     # detector warn and fall back to the ONNX shape on every load.
-    match = _VARIANT_SUFFIX_RE.search(Path(str(model_path or '')).stem)
-    if match:
-        return int(match.group(1))
+    # A widescreen export reports its width; the detector reads the height from
+    # the file name.
+    _base, size = split_model_name(model_path)
+    if size is not None:
+        return parse_model_size(size)[0]
     info = _catalog_entry_for(model_path)
     try:
         return int(info.get('input_size')) if info else 640
@@ -245,12 +239,14 @@ def clear_camera_model_cache() -> None:
 
 
 def evict_camera_model_cache(model_path: Any) -> None:
-    """Drop cached detectors running ``model_path`` (model file deleted)."""
-    from app.model_management import _normalise_model_path, _same_model_path
+    """Drop cached detectors running ``model_path`` (file deleted or replaced),
+    also as the square partner of a widescreen model."""
+    from app.model_management import _is_square_partner_of, _normalise_model_path, _same_model_path
     target = _normalise_model_path(model_path)
     with _cache_lock:
-        for key in [k for k in _detector_cache if _same_model_path(k[0], target)]:
-            _detector_cache.pop(key, None)
+        for key in list(_detector_cache):
+            if _same_model_path(key[0], target) or _is_square_partner_of(key[0], target):
+                _detector_cache.pop(key, None)
 
 
 def list_assignable_models() -> list[dict[str, Any]]:

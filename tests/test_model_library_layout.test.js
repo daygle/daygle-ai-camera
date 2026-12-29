@@ -70,6 +70,61 @@ test('"add another size" cannot re-export a size that is already installed', asy
   }
 });
 
+test('widescreen sizes are offered, shown and acted on by their full size', async () => {
+  const page = await loadPage('models.html', {
+    url: 'http://camera.test/models',
+    api: {
+      'GET /api/settings/ai': { model_path: 'models/yolo26s-640.onnx' },
+      'GET /api/settings/ai/models': [
+        row('yolo26s', 'yolo26s-new'),
+        row('yolo26s', 'yolo26s-640x384', { installed: true, exported_imgsz: 640, export_size: '640x384', can_delete: true, path: 'models/yolo26s-640x384.onnx' }),
+        row('yolo26s', 'yolo26s-640', { installed: true, active: true, can_delete: false, exported_imgsz: 640, export_size: 640, path: 'models/yolo26s-640.onnx' }),
+      ],
+      'POST /api/settings/ai/download-model': { ok: true, message: 'Installed.' },
+      'PUT /api/settings/ai': (req) => req.body,
+      'DELETE /api/settings/ai/models/yolo26s': { ok: true, message: 'Deleted.' },
+    },
+  });
+  try {
+    const card = () => page.$('#model-card-yolo26s');
+    assert.deepEqual([...card().querySelectorAll('.model-variant-title strong')].map((el) => el.textContent), ['640×384', '640×640']);
+    const select = card().querySelector('select');
+    assert.deepEqual([...select.options].filter((o) => o.disabled).map((o) => o.value).sort(), ['640', '640x384']);
+    assert.deepEqual([...select.querySelectorAll('optgroup')].map((g) => g.label), ['Square', 'Widescreen (16:9 Cameras)']);
+
+    select.value = '832x480';
+    page.click('#model-card-yolo26s [data-action="download"]');
+    await page.settle();
+    assert.deepEqual(page.requestsTo('POST', '/api/settings/ai/download-model')[0].body, { model: 'yolo26s', imgsz: '832x480' });
+
+    page.click('#model-card-yolo26s [data-action="use"]');
+    await page.settle();
+    const put = page.requestsTo('PUT', '/api/settings/ai')[0].body;
+    assert.equal(put.model_path, 'models/yolo26s-640x384.onnx');
+    assert.equal(put.input_size, 640);
+
+    page.window.confirm = () => true;
+    page.click('#model-card-yolo26s [data-action="delete"]');
+    await page.settle();
+    assert.match(page.requests.find((r) => r.method === 'DELETE').url, /imgsz=640x384/);
+  } finally {
+    page.close();
+  }
+});
+
+test('the status card says which model runs the close-ups of a widescreen one', async () => {
+  const text = async (square_model_path) => {
+    const page = await loadPage('models.html', {
+      url: 'http://camera.test/models',
+      api: { 'GET /api/settings/ai': { mode: 'ONNX ACTIVE', square_model_path }, 'GET /api/settings/ai/models': MODELS },
+    });
+    try { return page.text('#objectStatusPanel'); } finally { page.close(); }
+  };
+  assert.match(await text('models/yolo26s-640.onnx'), /Close-Ups\s*yolo26s-640\.onnx/);
+  assert.match(await text(''), /No square size of this model is installed/);
+  assert.doesNotMatch(await text(null), /Close-Ups/);
+});
+
 test('with nothing installed the catalog is the whole library', async () => {
   const page = await modelsPage([row('yolo26n', 'yolo26n')]);
   try {

@@ -660,9 +660,10 @@ def recommend_input_size(
 def _build_detector(args: argparse.Namespace):
     if not args.model:
         return None
-    from app.detector import OnnxYoloDetector
+    from app.detector import build_yolo_detector
 
-    detector = OnnxYoloDetector(
+    # Pairs a widescreen model with its square export, as the live app does.
+    detector = build_yolo_detector(
         model_path=args.model,
         labels_path=args.labels,
         confidence=float(getattr(args, 'detector_confidence', args.confidence)),

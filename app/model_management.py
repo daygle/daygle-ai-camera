@@ -24,6 +24,7 @@ import importlib.metadata
 import importlib.util
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -133,6 +134,14 @@ from app.ai_settings import (
 )
 from app.auth import utc_now
 from app.config_facades import effective_ai_config
+from app.model_sizes import (
+    MAX_MODEL_SIDE,
+    MIN_MODEL_SIDE,
+    model_size,
+    model_size_label,
+    parse_model_size,
+    square_model_for,
+)
 
 logger = logging.getLogger('daygle.ai.models')
 
@@ -166,15 +175,36 @@ def _same_model_path(left: Any, right: Any) -> bool:
     return bool(left) and resolve(left) == resolve(right)
 
 
-def _resolution_filename(model_name: str, imgsz: int) -> str:
+def _is_square_partner_of(model_path: Any, square_path: str) -> bool:
+    """Whether ``square_path`` takes the close-ups of the widescreen model at
+    ``model_path`` (see ``app.model_sizes.square_model_for``)."""
+    path = _normalise_model_path(model_path)
+    return bool(path) and _same_model_path(square_model_for(BASE_DIR / path), square_path)
+
+
+def _resolution_filename(model_name: str, imgsz: int | str) -> str:
     """Return the stable filename for one model/export resolution."""
     info = YOLO_MODELS[model_name]
     stem = Path(info['onnx']).stem
-    return f'{stem}-{int(imgsz)}.onnx'
+    return f'{stem}-{model_size(*parse_model_size(imgsz))}.onnx'
 
 
-def _resolution_path(model_name: str, imgsz: int) -> Path:
+def _resolution_path(model_name: str, imgsz: int | str) -> Path:
     return _safe_within_models_dir(_resolution_filename(model_name, imgsz))
+
+
+def _size_fields(imgsz: int | str) -> dict[str, int]:
+    """How installed.json records a size. ``imgsz`` stays a plain number (the
+    width) so an older version of the app can still read the file; only a
+    widescreen export also has a ``height``."""
+    width, height = parse_model_size(imgsz)
+    return {'imgsz': width} if width == height else {'imgsz': width, 'height': height}
+
+
+def variant_size(variant: dict[str, Any], default: int = 640) -> int | str:
+    """The export size an installed.json record describes."""
+    width = int(variant.get('imgsz') or default)
+    return model_size(width, int(variant.get('height') or width))
 
 
 def _model_variants(model_name: str, installed_meta: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
@@ -192,19 +222,22 @@ def _model_variants(model_name: str, installed_meta: dict[str, Any] | None = Non
         # Metadata written before resolution-specific artifacts existed. Keep
         # its original fixed filename when that file is still present; older
         # installs may have exported the legacy file at a non-default size.
-        size = raw.get('imgsz', info.get('input_size', 640))
+        try:
+            size: Any = variant_size(raw, info.get('input_size', 640))
+        except (TypeError, ValueError):
+            size = raw.get('imgsz')
         variants[str(size)] = dict(raw)
         if (MODELS_DIR / info['onnx']).is_file():
             variants[str(size)].setdefault('path', _relative_model_path(MODELS_DIR / info['onnx']))
 
     # Discover files created by an earlier/newer process even if metadata was
-    # interrupted. Only the exact model stem and numeric suffix are accepted.
+    # interrupted. Only the exact model stem and a size suffix are accepted.
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     stem = Path(info['onnx']).stem
     for path in MODELS_DIR.glob(f'{stem}-*.onnx'):
-        match = re.fullmatch(re.escape(stem) + r'-(\d+)\.onnx', path.name)
+        match = re.fullmatch(re.escape(stem) + r'-(\d+(?:x\d+)?)\.onnx', path.name)
         if match:
-            variants.setdefault(match.group(1), {'imgsz': int(match.group(1))})
+            variants.setdefault(match.group(1), _size_fields(match.group(1)))
 
     # Preserve support for the original fixed filename. A resolution-specific
     # artifact takes precedence for the same size, but the legacy file is never
@@ -225,13 +258,13 @@ def _model_variants(model_name: str, installed_meta: dict[str, Any] | None = Non
     if legacy.is_file() and not has_flat_metadata and not legacy_already_represented:
         variants.setdefault(legacy_size, {'imgsz': int(legacy_size), 'path': legacy_rel})
     for key, value in variants.items():
-        value.setdefault('imgsz', int(key))
+        value.setdefault('imgsz', _size_fields(key)['imgsz'])
         if value.get('path'):
             value['path'] = _normalise_model_path(value['path'])
         if not value.get('path'):
-            size = int(value['imgsz'])
+            size = variant_size(value)
             value['path'] = _relative_model_path(
-                legacy if size == int(legacy_size) and legacy.is_file() else _resolution_path(model_name, size)
+                legacy if str(size) == legacy_size and legacy.is_file() else _resolution_path(model_name, size)
             )
     # Do not advertise metadata-only artifacts that disappeared or were
     # manually removed. Also reject tampered metadata paths that escape the
@@ -528,7 +561,7 @@ def model_export_info(path: Path) -> dict[str, Any] | None:
     return info
 
 
-def export_yolo_onnx(model_name: str, destination: Path, imgsz: int = 640, precision: str = 'fp32', device: str = 'auto') -> int:
+def export_yolo_onnx(model_name: str, destination: Path, imgsz: int | str = 640, precision: str = 'fp32', device: str = 'auto') -> int:
     if model_name not in YOLO_MODELS:
         raise ValueError(f"Unknown model '{model_name}'. Available: {', '.join(YOLO_MODELS)}")
     info = YOLO_MODELS[model_name]
@@ -578,7 +611,9 @@ def export_yolo_onnx(model_name: str, destination: Path, imgsz: int = 640, preci
     export_script = (
         "import sys\n"
         "from ultralytics import YOLO\n"
-        f"YOLO(sys.argv[1]).export({export_kwargs}, imgsz=int(sys.argv[2]))\n"
+        # Ultralytics takes [height, width]; a square size stays one number.
+        "size = [int(side) for side in sys.argv[2].split('x')][::-1]\n"
+        f"YOLO(sys.argv[1]).export({export_kwargs}, imgsz=size[0] if len(size) == 1 else size)\n"
     )
     # Every export runs separately from the installed artifact. Validate the
     # new file before replacing an existing model, even for legacy filenames.
@@ -634,7 +669,20 @@ def export_yolo_onnx(model_name: str, destination: Path, imgsz: int = 640, preci
             temporary_export_dir.cleanup()
 
 
-def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
+def _validated_size(imgsz: Any) -> int | str:
+    """The canonical export size, or a 400 for one that cannot be exported."""
+    try:
+        sides = parse_model_size(imgsz)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail='imgsz must be an integer, or WIDTHxHEIGHT for a widescreen model.',
+        ) from exc
+    if not all(MIN_MODEL_SIDE <= side <= MAX_MODEL_SIDE for side in sides):
+        raise HTTPException(status_code=400, detail=f'imgsz must be between {MIN_MODEL_SIDE} and {MAX_MODEL_SIDE}.')
+    return model_size(*sides)
+
+
+def delete_model(model_name: str, imgsz: int | str | None = None) -> dict[str, Any]:
     """Delete an installed ONNX model file and its metadata.
 
     Safety checks:
@@ -652,21 +700,16 @@ def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
     installed_meta = _read_installed_models()
     variants = _model_variants(model_name, installed_meta)
     if imgsz is not None:
-        try:
-            imgsz = int(imgsz)
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail='imgsz must be an integer.') from exc
-        if not 32 <= imgsz <= 1280:
-            raise HTTPException(status_code=400, detail='imgsz must be between 32 and 1280.')
+        imgsz = _validated_size(imgsz)
     if imgsz is None:
         if len(variants) > 1:
             raise HTTPException(status_code=400, detail=f"Specify a resolution when deleting '{model_name}'.")
         if variants:
-            imgsz = int(next(iter(variants.values())).get('imgsz', info.get('input_size', 640)))
+            imgsz = variant_size(next(iter(variants.values())), info.get('input_size', 640))
         else:
             imgsz = int(info.get('input_size', 640))
     try:
-        variant = variants.get(str(int(imgsz)), {})
+        variant = variants.get(str(imgsz), {})
         stored_path = variant.get('path') if isinstance(variant, dict) else None
         if isinstance(stored_path, str) and stored_path.strip():
             candidate = (BASE_DIR / _normalise_model_path(stored_path)).resolve()
@@ -676,9 +719,9 @@ def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
             else:
                 raise RuntimeError('Stored model variant path is outside the models directory.')
         else:
-            onnx_path = _resolution_path(model_name, int(imgsz))
+            onnx_path = _resolution_path(model_name, imgsz)
         legacy_path = _safe_within_models_dir(info['onnx'])
-        if not onnx_path.exists() and int(imgsz) == int(info.get('input_size', 640)) and legacy_path.exists():
+        if not onnx_path.exists() and imgsz == int(info.get('input_size', 640)) and legacy_path.exists():
             onnx_path = legacy_path
     except RuntimeError as exc:
         raise HTTPException(
@@ -727,6 +770,21 @@ def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
             ),
         )
 
+    # And the square model a widescreen one in use sends its close-ups to:
+    # without it, those silently lose detail on the next reload.
+    in_use = [active_path]
+    if ai_settings.get('face_enabled'):
+        in_use.append(str(ai_settings.get('face_model_path') or ''))
+    in_use += [assigned[0] for assigned in map(camera_model_assignment, effective_cameras_config()) if assigned]
+    if any(_is_square_partner_of(path, rel_path) for path in in_use):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Cannot delete '{model_name}' at {model_size_label(imgsz)} because the widescreen model in use "
+                'runs its close-ups on it. Switch to another model first.'
+            ),
+        )
+
     # Delete the source together with its INT8 cache under the same advisory
     # lock used by quantization. This prevents a concurrent worker from
     # publishing a cache for a model that is being deleted.
@@ -758,7 +816,7 @@ def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
             'ai_model_install',
             f'Deletion of {info["label"]} failed: {exc}',
             severity='error',
-            details={'step': 'delete', 'model': model_name, 'imgsz': int(imgsz),
+            details={'step': 'delete', 'model': model_name, 'imgsz': imgsz,
                      'file': rel_path, 'error': str(exc)},
         )
         raise HTTPException(
@@ -773,17 +831,18 @@ def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
         raw = installed_meta.get(model_name, {})
         stored = raw.get('variants') if isinstance(raw, dict) else None
         if isinstance(stored, dict):
-            stored.pop(str(int(imgsz)), None)
+            stored.pop(str(imgsz), None)
             if stored:
                 # Keep the flat summary pointed at a real remaining variant;
                 # otherwise a later update with no explicit resolution would
                 # target the variant just deleted.
                 _remaining_key, remaining = max(
                     stored.items(),
-                    key=lambda item: int(item[1].get('imgsz', item[0])),
+                    key=lambda item: math.prod(parse_model_size(variant_size(item[1]))),
                 )
                 raw['variants'] = stored
-                for field in ('version', 'installed_at', 'sha256', 'imgsz', 'path'):
+                raw.pop('height', None)
+                for field in ('version', 'installed_at', 'sha256', 'imgsz', 'height', 'path'):
                     if field in remaining:
                         raw[field] = remaining[field]
                 installed_meta[model_name] = raw
@@ -801,8 +860,8 @@ def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
 
     log_ai_diagnostic(
         'ai_model_install',
-        f'Deleted {info["label"]} ONNX model {rel_path} (variant imgsz={int(imgsz)}).',
-        details={'step': 'delete', 'model': model_name, 'imgsz': int(imgsz),
+        f'Deleted {info["label"]} ONNX model {rel_path} (variant imgsz={imgsz}).',
+        details={'step': 'delete', 'model': model_name, 'imgsz': imgsz,
                  'file': rel_path, 'int8_cache_removed': had_int8_cache},
     )
 
@@ -825,16 +884,11 @@ def delete_model(model_name: str, imgsz: int | None = None) -> dict[str, Any]:
 # as the fallback path the legacy-face repair below installs.
 
 
-def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int = 640, configure_face: bool = False) -> dict[str, Any]:
+def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int | str = 640, configure_face: bool = False) -> dict[str, Any]:
     if model_name not in YOLO_MODELS:
         raise HTTPException(status_code=400, detail=f"Unknown model '{model_name}'. Available: {', '.join(YOLO_MODELS)}")
     info = YOLO_MODELS[model_name]
-    try:
-        imgsz = int(imgsz)
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail='imgsz must be an integer.') from exc
-    if not 32 <= imgsz <= 1280:
-        raise HTTPException(status_code=400, detail='imgsz must be between 32 and 1280.')
+    imgsz = _validated_size(imgsz)
     # Route the resolution-specific destination through the strict basename
     # canonicaliser. The legacy fixed filename remains untouched.
     try:
@@ -899,14 +953,14 @@ def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int =
             'version': installed_version,
             'installed_at': utc_now(),
             'sha256': _sha256_file(destination),
-            'imgsz': imgsz,
+            **_size_fields(imgsz),
             'path': _relative_model_path(destination),
         }
         installed_meta[model_name] = {
             'version': installed_version,
             'installed_at': variants[str(imgsz)]['installed_at'],
             'sha256': variants[str(imgsz)]['sha256'],
-            'imgsz': imgsz,
+            **_size_fields(imgsz),
             'path': _relative_model_path(destination),
             'variants': variants,
         }
@@ -957,7 +1011,7 @@ def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int =
         # endpoint allows an operator-selected ``imgsz``; using the catalog's
         # nominal size here made dynamic-input models run at a different
         # resolution than the one just exported until the next reload.
-        model_overrides: dict[str, Any] = {'model_path': rel_path, 'input_size': imgsz}
+        model_overrides: dict[str, Any] = {'model_path': rel_path, 'input_size': parse_model_size(imgsz)[0]}
         # Bind the model's labels file and pose/keypoint head to the active
         # AI settings so a non-COCO model (e.g. a face detector shipping
         # ``models/face.names`` + a 5-point landmark head) is usable straight
@@ -974,6 +1028,10 @@ def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int =
         updated = ai_settings
         reloaded = False
         error = None
+        # The running widescreen model holds its square partner's session, so a
+        # new or re-exported partner needs a reload to take effect.
+        if _is_square_partner_of(ai_settings.get('model_path'), rel_path):
+            reloaded, error = _state.reload_detector(ai_settings)
     # Say plainly which of the three things happened, so the operator is never
     # left guessing whether the running detector changed:
     #   * switch_active -> installed AND made the default (legacy-face
@@ -989,4 +1047,6 @@ def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int =
             f"Installed {info['label']} ONNX to {rel_path}. It is not the default model - "
             "use Use to switch to it, or assign it to a camera on Camera Models."
         )
+    if isinstance(imgsz, str) and square_model_for(destination) is None:
+        message += ' Install a square size of it too, so close-ups keep their detail.'
     return {'ok': True, 'message': message, 'model_path': rel_path, 'bytes': exported_bytes, 'reload_succeeded': reloaded, 'reload_error': error, 'status': detector_status(updated)}
