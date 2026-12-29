@@ -250,8 +250,12 @@ def test_real_ffmpeg_frames_land_on_the_segment_clock(tmp_path):
     camera_dir.mkdir()
     latest = tmp_path / 'latest.jpg'
     read_fd, write_fd = os.pipe()
+    # ffmpeg 8 reads at 1.05x after any stall until it has caught up. A camera
+    # never does, and the ground truth below needs file time to pass at 1x.
+    options = subprocess.run([_FFMPEG, '-hide_banner', '-h', 'full'], capture_output=True, text=True, check=True).stdout
+    no_catchup = ['-readrate_catchup', '1'] if '-readrate_catchup' in options else []
     command = [
-        _FFMPEG, '-nostdin', '-hide_banner', '-loglevel', 'error', '-re', '-i', str(source),
+        _FFMPEG, '-nostdin', '-hide_banner', '-loglevel', 'error', '-re', *no_catchup, '-i', str(source),
         '-map', '0:v:0', '-c:v', 'copy', '-an', '-f', 'segment', '-segment_time', '2', '-segment_format', 'mp4',
         '-segment_format_options', 'movflags=+frag_keyframe+empty_moov+default_base_moof',
         *segment_list_args(camera_dir), str(camera_dir / 'segment-%03d.mp4'),
@@ -263,6 +267,7 @@ def test_real_ffmpeg_frames_land_on_the_segment_clock(tmp_path):
     clock = FrameCaptureClock()
     clock.attach('cam', read_fd, camera_dir)
     captures = []  # (jpeg path copy, clock stamp, mtime)
+    learned = []  # the decode lag each stamp used
     last_mtime = None
     while process.poll() is None:
         try:
@@ -278,6 +283,7 @@ def test_real_ffmpeg_frames_land_on_the_segment_clock(tmp_path):
                         copy = tmp_path / f'cap-{len(captures):04d}.jpg'
                         copy.write_bytes(handle.read())
                         captures.append((copy, stamped, mtime))
+                        learned.append(lag)
         except OSError:
             pass
         time.sleep(0.003)
@@ -292,17 +298,25 @@ def test_real_ffmpeg_frames_land_on_the_segment_clock(tmp_path):
         ).stdout)
         ids = _frame_ids(['-i', path])
         segments.append((Path(path).stat().st_mtime, duration, ids[0], ids[-1]))
-    errors, decode_lags = [], []
-    for copy, stamped, mtime in captures:
+    errors, decode_lags, timeline = [], [], []
+    for (copy, stamped, mtime), lag in zip(captures, learned, strict=True):
         (frame_id,) = _frame_ids(['-i', str(copy)])
         for segment_mtime, duration, first, last in segments:
             if first <= frame_id <= last:
                 truth = segment_mtime - duration + (frame_id - first) / _SOURCE_FPS
                 errors.append(stamped - truth)
                 decode_lags.append(mtime - truth)
+                timeline.append(f'{frame_id}:{stamped - truth:+.3f}/{mtime - truth:.3f}/{lag:.3f}')
                 break
     assert len(errors) >= 8
     errors.sort()
+    # One string, because pytest shortens a long list: which frames were late,
+    # and whether the decoder or the learned lag moved, is what explains a failure.
+    started = segments[0][0]
+    report = (
+        f'frame:error/decode lag/learned lag = {" ".join(timeline)}; segments (closed at, duration, frames) = '
+        + ' '.join(f'({closed - started:.3f}, {duration:.3f}, {first}-{last})' for closed, duration, first, last in segments)
+    )
     # The typical frame lands within a couple of source frames of the truth.
     # The truth is itself only frame-accurate: a segment's start comes from its
     # probed container duration, and mtime marks when the muxer closed the
@@ -312,12 +326,12 @@ def test_real_ffmpeg_frames_land_on_the_segment_clock(tmp_path):
     # was 0.75 of a frame at 15 fps and failed at 0.0508 s, while the regression
     # this test exists for (stamps taken at decode completion) trails by
     # 0.3-0.8 s - still far outside the bound.
-    assert abs(errors[len(errors) // 2]) < 1.5 / _SOURCE_FPS, errors
+    assert abs(errors[len(errors) // 2]) < 1.5 / _SOURCE_FPS, report
     # A stamp is the JPEG's mtime minus the learned decode lag, so a host
     # stall that delays one JPEG write shows up as that one frame stamped
     # late. Shared CI runners occasionally stall ffmpeg for ~0.2-0.3s while
     # every other frame stays within a few ms, so require nearly every frame
     # to be close and bound the rare stalled one instead of failing on it.
     close = sum(1 for e in errors if abs(e) < 0.15)
-    assert close >= 0.9 * len(errors), errors
-    assert max(abs(e) for e in errors) < 0.5, errors
+    assert close >= 0.9 * len(errors), report
+    assert max(abs(e) for e in errors) < 0.5, report

@@ -1418,6 +1418,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
                         normalize_detection_boxes_for_frame(candidates, frame), settings,
                     ),
                     rejected=_early_dropped,
+                    camera_id=camera_id,
                     # AI near-miss check (opt-in): what the detector still
                     # rejects goes to the vision model in the background; a
                     # confirmed object passes on the next cycles.
