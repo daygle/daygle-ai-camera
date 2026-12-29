@@ -478,7 +478,7 @@ function renderVariantRow(m) {
     actionsHtml = `
       ${m.active ? '<button class="btn-success model-action-btn" disabled>✓ In Use</button>' : `<button class="btn-success model-action-btn" data-action="use" ${common} data-model-path="${escapeHtml(m.path)}">▶ Use</button>`}
       ${updateBtn}
-      <button class="btn-danger model-action-btn" data-action="delete" ${common}>✕ Delete</button>`;
+      ${m.used_for_close_ups ? '' : `<button class="btn-danger model-action-btn" data-action="delete" ${common}>✕ Delete</button>`}`;
   }
   const sizeText = m.size_bytes ? `${(m.size_bytes / 1048576).toFixed(0)} MB` : '';
   const meta = [sizeText, m.installed_version ? `v${m.installed_version}` : ''].filter(Boolean).join(' · ');
@@ -488,6 +488,7 @@ function renderVariantRow(m) {
         <div class="model-variant-title">
           <strong>${variantSize(m) ? escapeHtml(sizeLabel(variantSize(m))) : 'Default size'}</strong>
           ${m.active ? '<span class="model-status model-status-active">● Active</span>' : ''}
+          ${m.used_for_close_ups ? '<span class="model-status model-status-installed" title="A widescreen model in use runs its close-ups on this one, so it cannot be deleted.">Used for Close-Ups</span>' : ''}
           ${meta ? `<span class="model-version">${escapeHtml(meta)}</span>` : ''}
         </div>
         ${modelExportInfoHtml(m.export_info)}

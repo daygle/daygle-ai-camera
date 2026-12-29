@@ -346,6 +346,14 @@ def test_the_square_partner_of_a_model_in_use_cannot_be_deleted(library, used_by
         library.mm.delete_model(model, imgsz=640)
     assert refused.value.status_code == 400 and 'close-ups' in refused.value.detail
     assert (library.folder / f'{stem}-640.onnx').exists()
+    # The page shows that instead of a Delete button that would be refused.
+    rows = {row['export_size']: row['used_for_close_ups'] for row in library.router.list_ai_models() if row['id'] == model and row['installed']}
+    assert rows == {640: True, '640x384': False}
+    library.settings.update(model_path='models/yolo11s-640.onnx', face_enabled=False)
+    library.cameras.clear()
+    assert not any(row.get('used_for_close_ups') for row in library.router.list_ai_models())
+    library.mm.delete_model(model, imgsz=640)
+    assert not (library.folder / f'{stem}-640.onnx').exists()
 
 
 @pytest.mark.parametrize('size', ['640x', 'wide', '640x2000', '16x16'])

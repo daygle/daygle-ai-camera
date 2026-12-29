@@ -21,6 +21,7 @@ from app.model_management import (
     BASE_DIR,
     _do_download_model,
     _fetch_models_manifest,
+    _is_square_partner_of,
     _model_variants,
     _normalise_model_path,
     _parse_semver,
@@ -28,6 +29,7 @@ from app.model_management import (
     _read_installed_models,
     delete_model,
     model_export_info,
+    model_paths_in_use,
     variant_size,
 )
 from app.model_sizes import exportable_model_size, model_size_label, parse_model_size
@@ -99,6 +101,7 @@ def list_ai_models():
     active_path = str(ai_settings.get('model_path') or '').replace('\\', '/')
     face_active_path = str(ai_settings.get('face_model_path') or '').replace('\\', '/')
     installed_meta = _read_installed_models()
+    in_use = model_paths_in_use(ai_settings)
 
     def _model_family(info: dict) -> str:
         """Face-family catalog entries ship their own ``face.names`` labels."""
@@ -179,6 +182,9 @@ def list_ai_models():
                     not ai_settings.get('face_enabled') if family == 'face'
                     else not _same_model_path(active_path, path)
                 ),
+                # A widescreen model in use runs its close-ups on this one, so
+                # ``delete_model`` refuses it.
+                'used_for_close_ups': any(_is_square_partner_of(used, path) for used in in_use),
                 'family': family,
                 'recommended': recommended,
                 'size_bytes': absolute.stat().st_size if absolute.is_file() else None,
