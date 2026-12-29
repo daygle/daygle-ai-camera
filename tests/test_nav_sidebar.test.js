@@ -23,7 +23,7 @@ const links = (page, selector) => page.$$(selector).map((a) => [a.getAttribute('
 test('Live is the home entry, followed by Events and Recordings', async () => {
   const page = await navPage();
   try {
-    assert.deepEqual(links(page, '.app-nav-links .nav-section a'), [['/', 'Live'], ['/events', 'Events'], ['/recordings', 'Recordings']]);
+    assert.deepEqual(links(page, '.app-nav-links .nav-section:first-child a'), [['/', 'Live'], ['/events', 'Events'], ['/recordings', 'Recordings']]);
     assert.doesNotMatch(page.$('.app-nav').textContent, /Dashboard/);
     assert.deepEqual(page.errors, []);
   } finally {
@@ -48,10 +48,27 @@ test('configuration lives in admin-only Setup, Intelligence and Administrator gr
   }
 });
 
+test('Donate is the last entry, for every user, and opens the funding page without naming this server', async () => {
+  const account = readFileSync(path.join(WEB_DIR, '../.github/FUNDING.yml'), 'utf8').match(/^github: (\S+)/m)[1];
+  for (const role of ['admin', 'viewer']) {
+    const page = await navPage('/system', { 'GET /api/auth/me': { ...ADMIN, user: { ...ADMIN.user, role } } });
+    try {
+      const donate = page.$$('.app-nav-links a').at(-1);
+      assert.equal(donate.textContent.trim(), 'Donate');
+      assert.equal(donate.getAttribute('href'), `https://github.com/sponsors/${account}`);
+      assert.equal(donate.getAttribute('target'), '_blank');
+      assert.match(donate.getAttribute('rel'), /noreferrer/);
+      assert.equal(donate.closest('[hidden], [data-admin]'), null);
+    } finally {
+      page.close();
+    }
+  }
+});
+
 test('every page is either a sidebar entry or a section tab', async () => {
   const reachable = new Set();
   const sidebar = await navPage();
-  const sidebarHrefs = sidebar.$$('.app-nav-links a').map((a) => a.getAttribute('href'));
+  const sidebarHrefs = sidebar.$$('.app-nav-links a').map((a) => a.getAttribute('href')).filter((href) => href.startsWith('/'));
   sidebar.close();
   for (const href of sidebarHrefs) {
     reachable.add(href);
