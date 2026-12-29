@@ -126,6 +126,14 @@ def _is_locked_until_future(raw: Any, now_dt: datetime) -> bool:
     return parsed > now_dt
 
 
+# Compare instants, not text: an old row without a timezone, stored as
+# ``YYYY-MM-DD HH:MM:SS``, sorts before every ``YYYY-MM-DDT...`` of the same day,
+# so a text comparison deletes a session that is still valid. SQLite reads a
+# missing timezone as UTC. An unreadable time counts as expired, as in
+# ``get_session``.
+_EXPIRED_SQL = "COALESCE(julianday({column}) <= julianday(?), 1)"
+
+
 class AuthError(Exception):
     pass
 
@@ -319,7 +327,7 @@ class AuthService:
                 "WHERE absolute_expires_at IS NULL",
                 (cap_modifier,),
             )
-            db.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (utc_now(),))
+            db.execute(f"DELETE FROM user_sessions WHERE {_EXPIRED_SQL.format(column='expires_at')}", (utc_now(),))
 
     def users_exist(self) -> bool:
         with self.connect() as db:
@@ -611,6 +619,7 @@ class AuthService:
         temp_unit: str | None = None,
         current_password: str | None = None,
         ntfy_topic: str | None = None,
+        keep_session_token: str | None = None,
     ) -> dict[str, Any]:
         # H4 fix: require ``current_password`` when the request would
         # change the user's email or username. Non-sensitive fields
@@ -743,8 +752,13 @@ class AuthService:
                 # remains valid after the rename.  Only the username change
                 # triggers invalidation - email changes are less security-
                 # sensitive since the username is the primary identifier.
+                # The caller's own session survives, as in ``change_password``:
+                # they just proved who they are with the current password.
                 if username_changed:
-                    db.execute("DELETE FROM user_sessions WHERE user_id = ?", (user_id,))
+                    db.execute(
+                        "DELETE FROM user_sessions WHERE user_id = ? AND session_token IS NOT ?",
+                        (user_id, keep_session_token),
+                    )
         except sqlite3.IntegrityError as exc:
             raise AuthError("Username already exists.") from exc
         return self.get_user(user_id)  # type: ignore[return-value]
@@ -1102,8 +1116,8 @@ class AuthService:
                 # since the sliding ``expires_at`` may still be in the future.
                 db.execute(
                     "DELETE FROM user_sessions "
-                    "WHERE expires_at <= ? "
-                    "OR (absolute_expires_at IS NOT NULL AND absolute_expires_at <= ?)",
+                    f"WHERE {_EXPIRED_SQL.format(column='expires_at')} "
+                    f"OR (absolute_expires_at IS NOT NULL AND {_EXPIRED_SQL.format(column='absolute_expires_at')})",
                     (now_str, now_str),
                 )
                 # Purge login_attempts rows older than 90 days. Combined into

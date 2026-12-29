@@ -106,7 +106,9 @@ class FaceRecognitionService:
         Called at construction and whenever enrolments change. Cheap at
         household scale (a few hundred vectors); the rebuilt matcher is swapped
         in under the lock so an in-flight :meth:`recognize` always sees a
-        consistent matrix.
+        consistent matrix. If the faces cannot be loaded, the current matcher
+        stays: an empty one would turn everybody into a stranger until the next
+        enrolment change.
         """
         # Serialize the complete read/build/swap sequence. Without this, two
         # concurrent enrolment changes can load different snapshots and the
@@ -123,7 +125,7 @@ class FaceRecognitionService:
                         severity='warning',
                         details={'step': 'matcher_refresh', 'model_id': self.model_id, 'error': str(exc)},
                     )
-                    rows = []
+                    return
             try:
                 matcher = FaceMatcher(rows)
             except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive (numpy missing)

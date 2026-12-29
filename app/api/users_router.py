@@ -44,6 +44,7 @@ async def update_profile(request: Request, db=Depends(get_database), auth=Depend
     user = require_user(request)
     user_id = _account_id(user)
     payload = await read_json_object(request)
+    session = getattr(request.state, 'session', None) or {}
     try:
         # bcrypt verification is CPU-bound: keep it off the event loop.
         updated = await run_in_threadpool(
@@ -64,6 +65,7 @@ async def update_profile(request: Request, db=Depends(get_database), auth=Depend
             # actually changes email or username. Non-sensitive updates
             # leave it at ``None`` and bypass the verify.
             current_password=payload.get('current_password') or None,
+            keep_session_token=session.get('session_token'),
         )
     except AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

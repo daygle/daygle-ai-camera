@@ -504,3 +504,78 @@ test('each detection shows the AI verdict, and a clip shows its strongest one pe
   assert.equal(run(sandbox, `recordingLabelVerdict(${JSON.stringify(recording)}, 'car')`), null);
   assert.match(run(sandbox, 'JSON.stringify(LIBRARY_AI_CHECKS)'), /object_confirmed/);
 });
+
+test('Ask AI keeps the question in the box and the address, without reloading the list', async () => {
+  const page = await loadPage('events.html', { api: {
+    'GET /api/events': { items: [] }, 'GET /api/event-search': { items: [] },
+    'GET /api/library/facets': { labels: [] }, 'GET /api/cameras': { cameras: [] },
+  } });
+  try {
+    const box = page.$('input[type="search"]');
+    const lists = page.requestsTo('GET', '/api/events').length;
+    box.value = 'red car yesterday';
+    box.dispatchEvent(new page.window.Event('input', { bubbles: true }));
+    page.click('[data-library-ai]');
+    await page.settle();
+    page.window.eval('filters.refreshTimePickers()'); // any control sync
+    assert.equal(box.value, 'red car yesterday');
+    assert.equal(new URLSearchParams(page.window.location.search).get('q'), 'red car yesterday');
+    assert.equal(page.requestsTo('GET', '/api/event-search').length, 1);
+    assert.equal(page.requestsTo('GET', '/api/events').length, lists);
+  } finally {
+    page.close();
+  }
+});
+
+// Two loads with different filters, the older one answering last.
+async function supersededRecordings(lateAnswer) {
+  const recording = (id) => ({
+    id, event_id: null, camera_id: 'c1', started_at: '2026-12-29T01:00:00Z', ended_at: '2026-12-29T01:00:10Z',
+    duration_seconds: 10, labels: ['person'], detections: [], trigger_label: 'person', media_ready: true,
+  });
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let hold = false;
+  const page = await loadPage('recordings.html', { api: {
+    'GET /api/recordings': async () => {
+      if (hold) {
+        hold = false;
+        await held;
+        return lateAnswer(recording);
+      }
+      return { items: Array.from({ length: 200 }, (_, i) => recording(i + 10)), next_cursor: 'NEXT' };
+    },
+    'GET /api/cameras': { cameras: [{ id: 'c1', name: 'Cam' }] },
+    'GET /api/settings/live': {}, 'GET /api/library/facets': { labels: [] },
+  } });
+  hold = true;
+  page.click('[data-library-range="7d"]');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(hold, false, 'the older load is waiting');
+  page.click('[data-library-range="all"]');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const before = page.requestsTo('GET', '/api/recordings').length;
+  release();
+  await page.settle();
+  return { page, late: page.requestsTo('GET', '/api/recordings').length - before };
+}
+
+test('a superseded recordings load that fails says nothing over the new list', async () => {
+  const { page } = await supersededRecordings(() => ({ status: 500, body: { detail: 'old request failed' } }));
+  try {
+    assert.ok(page.$$('[data-recording-row]').length > 0);
+    assert.equal(page.text('[data-library-note]'), '');
+  } finally {
+    page.close();
+  }
+});
+
+test('a superseded recordings load takes no pages out of the new list', async () => {
+  const { page, late } = await supersededRecordings((recording) => ({ items: [recording(1)], next_cursor: 'OLD' }));
+  try {
+    assert.equal(late, 0);
+    assert.equal(page.$('[data-recording-row="1"]'), null);
+  } finally {
+    page.close();
+  }
+});

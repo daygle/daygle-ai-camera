@@ -136,8 +136,14 @@ _DERIVED_SUFFIXES = (
 )
 
 
+# Written in place of a clip that could not be encoded: ``<clip name>.meta.json``.
+_METADATA_SUFFIX = '.meta.json'
+
+
 def _derived_clip_stem(name: str) -> str | None:
     """The stem of the clip that ``name`` was made from, or None."""
+    if name.endswith(_METADATA_SUFFIX):
+        return os.path.splitext(name[:-len(_METADATA_SUFFIX)])[0]
     return next((name[:-len(suffix)] for suffix in _DERIVED_SUFFIXES if name.endswith(suffix)), None)
 
 
@@ -167,8 +173,8 @@ def sweep_orphaned_recording_artifacts(
     rows still name the old one, and that must not cost the footage. Temp
     intermediates and aged-out ``.prebuffer`` / ``.audio`` ingest segments are
     matched by name and age alone - no row ever references them. Playback
-    copies, detection tracks and ``.playback.failed`` retry markers go only once
-    their clip is gone from both the folder and the database. ``.frames``
+    copies, detection tracks, ``.meta.json`` fallbacks and ``.playback.failed``
+    retry markers go only once their clip is gone from both the folder and the database. ``.frames``
     (last-frame fallbacks) are deliberately left alone.
 
     ``keep_unknown_until`` keeps unreferenced clips, chunks and their copies last

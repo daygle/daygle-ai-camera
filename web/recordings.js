@@ -246,10 +246,13 @@ function updateRecordingCount() {
 // rows are collected (or the history runs out, or the per-action page budget
 // is spent). Unfiltered views stop after one page.
 async function collectVisibleRecordings(targetCount) {
+  // Keep this load's own pager: once a newer load replaces it, going on with
+  // the global one would take pages out of the new list.
+  const pager = recordingsPager;
   const collected = [];
   let pages = 0;
-  while (!recordingsPager.done && collected.length < targetCount && pages < RECORDINGS_MAX_PAGES_PER_LOAD) {
-    const page = await recordingsPager.loadPage();
+  while (pager === recordingsPager && !pager.done && collected.length < targetCount && pages < RECORDINGS_MAX_PAGES_PER_LOAD) {
+    const page = await pager.loadPage();
     pages += 1;
     for (const item of page.items) {
       if (recordingMatchesView(item)) collected.push(item);
@@ -1061,6 +1064,8 @@ async function loadRecordings() {
   try {
     recordings = await collectVisibleRecordings(RECORDINGS_PAGE_SIZE);
   } catch (error) {
+    // A newer load owns the list now; this failure says nothing about it.
+    if (session !== recordingsLoadSession) return currentRecordings;
     // The failed stream must not leave the old sentinel wired to a dead pager;
     // the error itself keeps propagating to the callers' status/toast handling.
     setLoadMoreSentinel('recordings', null, loadMoreRecordings);

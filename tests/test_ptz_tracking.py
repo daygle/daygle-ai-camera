@@ -29,9 +29,11 @@ def _inline_executor(monkeypatch):
     pt.reset_auto_tracking()
     monkeypatch.setattr(pt, '_off_home', None)
     pt._startup_recovery.clear()
+    pt._off_home_pending.clear()
     yield
     pt.reset_auto_tracking()
     pt._startup_recovery.clear()
+    pt._off_home_pending.clear()
 
 
 def _camera(**auto_track):
@@ -196,6 +198,29 @@ def test_a_camera_left_off_home_is_brought_home_after_a_restart(monkeypatch):
     # Cleared once, so the next cycle/restart does not home it again.
     assert database.settings['ptz_off_home'] == []
     assert _step(camera, 11.0, mover=mover)['state'] != 'returning'
+
+
+def test_an_unreadable_off_home_state_is_read_again_and_not_overwritten(monkeypatch):
+    database = _fake_settings_db({'ptz_off_home': ['garage', 'porch']})
+    read = database.get_setting
+
+    def _locked(_key):
+        raise OSError('database is locked')
+
+    database.get_setting = _locked
+    monkeypatch.setattr(pt._state, 'database', database)
+    with pt._lock:
+        pt._set_off_home_locked('cam', True)
+        pt._set_off_home_locked('porch', False)
+        assert pt._load_off_home_locked() == {'cam'}
+    assert database.settings['ptz_off_home'] == ['garage', 'porch']  # nothing written over it
+
+    database.get_setting = read
+    with pt._lock:
+        assert pt._load_off_home_locked() == {'cam', 'garage'}
+    assert database.settings['ptz_off_home'] == ['cam', 'garage']
+    # Only the camera this process has not touched still needs bringing home.
+    assert pt._startup_recovery == {'garage'}
 
 
 class _FailingHomeMover(_Mover):

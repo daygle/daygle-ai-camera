@@ -316,10 +316,12 @@ function drawDroppedBoxesOnCanvas(canvas, dropped, referenceEl) {
   ctx.textBaseline = 'middle';
   for (const detection of dropped) {
     const box = detection?.box || {};
-    const x = Math.min(Math.max(Number(box.x) || 0, 0), 1);
-    const y = Math.min(Math.max(Number(box.y) || 0, 0), 1);
-    const w = Math.min(Math.max(Number(box.width) || 0, 0), 1);
-    const h = Math.min(Math.max(Number(box.height) || 0, 0), 1);
+    // Clamp the edges, not the size, so a box over the frame's edge stops there.
+    const share = (value) => Math.min(Math.max(value, 0), 1);
+    const x = share(Number(box.x) || 0);
+    const y = share(Number(box.y) || 0);
+    const w = share((Number(box.x) || 0) + (Number(box.width) || 0)) - x;
+    const h = share((Number(box.y) || 0) + (Number(box.height) || 0)) - y;
     if (w <= 0 || h <= 0) continue;
     const dx = offsetX + x * renderWidth;
     const dy = offsetY + y * renderHeight;

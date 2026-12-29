@@ -63,7 +63,9 @@ def _below_threshold_object_reason(
             continue
         try:
             confidence = float(detection.get('confidence'))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(confidence):
             continue
         for zone in monitored_zones:
             if not detection_matches_zone(detection, zone):
@@ -78,10 +80,12 @@ def _below_threshold_object_reason(
                 continue
             thresholds: list[float] = []
             for rule in matching_rules:
+                # Not ``or 0.5``: 0 is a real minimum (accept any confidence).
                 try:
-                    thresholds.append(float(rule.get('min_confidence', 0.5) or 0.5))
-                except (TypeError, ValueError):
-                    thresholds.append(0.5)
+                    threshold = float(rule.get('min_confidence', 0.5))
+                except (TypeError, ValueError, OverflowError):
+                    threshold = 0.5
+                thresholds.append(threshold if math.isfinite(threshold) else 0.5)
             if thresholds and not any(confidence >= threshold for threshold in thresholds):
                 candidates.append({
                     'code': 'below_threshold',

@@ -113,6 +113,8 @@ function detectorHealth(camera, status = {}) {
   if (!detectorHasRtspConfig(camera)) return { tone: 'error', label: 'No RTSP Stream', detail: 'Sound detection needs the camera\'s RTSP stream.' };
   if (backend === 'unavailable') return { tone: 'error', label: 'Unavailable', detail: detail || 'The sound model backend is unavailable.' };
   if (backend === 'loading' || /loading/i.test(String(status.detector_status || ''))) return { tone: 'warn', label: 'Loading', detail };
+  const failure = /^error:?\s*(.*)/is.exec(String(status.detector_status || ''));
+  if (failure) return { tone: 'error', label: 'Error', detail: failure[1] || detail };
   if (status.running) return { tone: 'ok', label: 'Listening', detail };
   return { tone: 'warn', label: titleCase(String(status.detector_status || status.state || 'Not running')), detail };
 }
@@ -358,8 +360,9 @@ function selectCamera(cameraId) {
   if (soundDirty && !window.confirm('Discard unsaved sound settings for this camera?')) return;
   if (soundDirty) {
     // Class edits are made in place on the camera; reload to drop them.
+    // Unsaved pill colours belong to every camera and were not asked about.
     selectedCameraId = cameraId;
-    loadSounds().catch((err) => {
+    loadSounds({ reloadColors: !soundColorDirty }).catch((err) => {
       if (!window.daygleAuth?.redirecting) setMessage(err.message, true);
     });
     return;
@@ -514,7 +517,7 @@ async function saveSoundColors() {
   }
 }
 
-async function loadSounds() {
+async function loadSounds({ reloadColors = true } = {}) {
   await window.daygleAuthReady;
   soundDirty = false;
   // Camera names are viewer-visible; avoid the admin-gated
@@ -522,7 +525,7 @@ async function loadSounds() {
   const [settings, classPayload] = await Promise.all([
     api('/api/config'),
     api('/api/sound/classes').catch(() => ({ classes: [] })),
-    loadSoundColors(),
+    reloadColors ? loadSoundColors() : null,
   ]);
   soundClasses = classPayload.classes || [];
   cameras = settings.cameras || (settings.camera ? [settings.camera] : []);

@@ -706,7 +706,7 @@ def validate_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
     for field in ('confidence', 'iou_threshold'):
         try:
             updated[field] = float(updated.get(field, 0.45))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail=f'{field} must be a number.') from exc
         if not 0 <= updated[field] <= 1:
             raise HTTPException(status_code=400, detail=f'{field} must be between 0 and 1.')
@@ -766,7 +766,7 @@ def validate_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
                 if gpu_mem_limit < 0:
                     raise ValueError
                 updated['gpu_mem_limit'] = gpu_mem_limit
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise HTTPException(
                     status_code=400,
                     detail='gpu_mem_limit must be a non-negative integer (bytes), or 0 for unlimited.',
@@ -783,7 +783,7 @@ def validate_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
                 if not min_val <= val <= max_val:
                     raise ValueError
                 updated[field] = val
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise HTTPException(
                     status_code=400,
                     detail=f'{field} must be an integer between {min_val} and {max_val}.',
@@ -795,7 +795,7 @@ def validate_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail='input_size must be an integer between 32 and 2048.')
     try:
         input_size = int(raw_input_size)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='input_size must be an integer between 32 and 2048.') from exc
     if not 32 <= input_size <= 2048:
         raise HTTPException(status_code=400, detail='input_size must be an integer between 32 and 2048.')
@@ -810,7 +810,7 @@ def validate_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail='keypoint_count must be a non-negative integer.')
     try:
         keypoint_count = int(raw_keypoint_count) if raw_keypoint_count not in (None, '') else 0
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='keypoint_count must be a non-negative integer.') from exc
     if not 0 <= keypoint_count <= 32:
         raise HTTPException(status_code=400, detail='keypoint_count must be between 0 and 32.')
@@ -853,7 +853,7 @@ def validate_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail='face_keypoint_count must be a non-negative integer.')
     try:
         face_keypoint_count = int(raw_face_keypoints) if raw_face_keypoints not in (None, '') else 5
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail='face_keypoint_count must be a non-negative integer.') from exc
     if not 0 <= face_keypoint_count <= 32:
         raise HTTPException(status_code=400, detail='face_keypoint_count must be between 0 and 32.')
@@ -865,7 +865,7 @@ def validate_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         try:
             face_confidence = float(raw_face_conf)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail='face_confidence must be a number.') from exc
         if not 0 <= face_confidence <= 1:
             raise HTTPException(status_code=400, detail='face_confidence must be between 0 and 1.')

@@ -164,6 +164,9 @@ class RecordingsMixin:
             for k, v in (confidences or {}).items()
             if v is not None
         }
+        # An AI tag is the model's own word for the picture, so it is kept as is;
+        # everywhere else these words only say what started the clip.
+        generic = frozenset() if source == 'ai' else GENERIC_TRIGGER_LABELS
         seen: set[str] = set()
         rows: list[tuple[int, str, str, str, float | None]] = []
         # Defence-in-depth -- cosmetically identical coverage to the
@@ -178,7 +181,7 @@ class RecordingsMixin:
         now = _normalize_iso_to_utc(_now_raw) or _now_raw
         for raw in labels:
             label = str(raw or '').strip().lower()
-            if not label or label in seen:
+            if not label or label in seen or label in generic:
                 continue
             seen.add(label)
             rows.append((int(recording_id), label, source, now, conf_map.get(label)))
@@ -232,6 +235,8 @@ class RecordingsMixin:
                 for raw in labels
                 if str(raw or '').strip()
             ]
+            if source != 'ai':
+                normalized = [label for label in normalized if label not in GENERIC_TRIGGER_LABELS]
             if not normalized:
                 return 0
             # Upsert every supplied label so existing rows can pick up a higher

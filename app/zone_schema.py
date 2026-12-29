@@ -61,6 +61,18 @@ _LABEL_ALIASES: dict[str, str] = {
 # group works exactly like the built-ins without touching this module.
 
 
+def _finite_float(value: Any) -> float:
+    """``float(value)``, raising ``ValueError`` for NaN and infinity.
+
+    Both survive ``float()``, and clamping turns NaN into the upper limit, so a
+    broken value would become a real setting instead of the default.
+    """
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError('not a finite number')
+    return number
+
+
 def _optional_fraction(value: Any, low: float, high: float) -> float | None:
     """Coerce ``value`` to a float clamped to ``[low, high]``, or ``None``.
 
@@ -71,7 +83,7 @@ def _optional_fraction(value: Any, low: float, high: float) -> float | None:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     try:
-        return round(max(low, min(high, float(value))), 6)
+        return round(max(low, min(high, _finite_float(value))), 6)
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -376,7 +388,7 @@ def normalize_zone_object_rules(zone: dict[str, Any]) -> list[dict[str, Any]]:
         # same value the detection / recording / alerting axes fall back to.
         non_object_default = 0.45 if label == 'face' else 0.5
         try:
-            min_confidence = float(rule.get('min_confidence', non_object_default))
+            min_confidence = _finite_float(rule.get('min_confidence', non_object_default))
         except (TypeError, ValueError, OverflowError):
             min_confidence = non_object_default
         min_confidence = max(0.0, min(1.0, min_confidence))
@@ -388,7 +400,7 @@ def normalize_zone_object_rules(zone: dict[str, Any]) -> list[dict[str, Any]]:
         # never match, so we clamp it up to ``min_confidence`` -- the window is
         # always non-empty and ``max`` is never below ``min``.
         try:
-            max_confidence = float(rule.get('max_confidence', 1.0))
+            max_confidence = _finite_float(rule.get('max_confidence', 1.0))
         except (TypeError, ValueError, OverflowError):
             max_confidence = 1.0
         max_confidence = max(min_confidence, min(1.0, max_confidence))
@@ -418,7 +430,7 @@ def normalize_zone_object_rules(zone: dict[str, Any]) -> list[dict[str, Any]]:
         # check every alert). Motion and face rules have no object to check.
         ai_verify = label not in ('motion', 'face') and normalize_bool_setting(rule.get('ai_verify'), False)
         try:
-            ai_verify_skip_above = float(rule.get('ai_verify_skip_above', 1.0))
+            ai_verify_skip_above = _finite_float(rule.get('ai_verify_skip_above', 1.0))
         except (TypeError, ValueError, OverflowError):
             ai_verify_skip_above = 1.0
         ai_verify_skip_above = max(0.0, min(1.0, ai_verify_skip_above))
@@ -450,8 +462,8 @@ def normalize_zone_point(point: Any) -> dict[str, float] | None:
     if not isinstance(point, dict):
         return None
     try:
-        x = max(0.0, min(1.0, float(point.get('x') or 0)))
-        y = max(0.0, min(1.0, float(point.get('y') or 0)))
+        x = max(0.0, min(1.0, _finite_float(point.get('x') or 0)))
+        y = max(0.0, min(1.0, _finite_float(point.get('y') or 0)))
     except (TypeError, ValueError, OverflowError):
         return None
     return {'x': round(x, 4), 'y': round(y, 4)}
@@ -960,19 +972,19 @@ def normalize_monitoring_zones(zones: Any) -> list[dict[str, Any]]:
         if not isinstance(zone, dict):
             continue
         try:
-            x = max(0.0, min(1.0, float(zone.get('x') or 0)))
+            x = max(0.0, min(1.0, _finite_float(zone.get('x') or 0)))
         except (TypeError, ValueError, OverflowError):
             x = 0.0
         try:
-            y = max(0.0, min(1.0, float(zone.get('y') or 0)))
+            y = max(0.0, min(1.0, _finite_float(zone.get('y') or 0)))
         except (TypeError, ValueError, OverflowError):
             y = 0.0
         try:
-            width = max(0.01, min(1.0 - x, float(zone.get('width') or 0)))
+            width = max(0.01, min(1.0 - x, _finite_float(zone.get('width') or 0)))
         except (TypeError, ValueError, OverflowError):
             width = 0.01
         try:
-            height = max(0.01, min(1.0 - y, float(zone.get('height') or 0)))
+            height = max(0.01, min(1.0 - y, _finite_float(zone.get('height') or 0)))
         except (TypeError, ValueError, OverflowError):
             height = 0.01
         raw_points = zone.get('points')

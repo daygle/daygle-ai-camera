@@ -205,3 +205,19 @@ test('the exported text holds every row, with where each box was', () => {
     '',
   ]);
 });
+
+test('a dropped box over the edge of the frame is drawn up to that edge', () => {
+  const log = load();
+  const boxes = [];
+  const ctx = {
+    save() {}, restore() {}, setTransform() {}, setLineDash() {}, fillRect() {}, fillText() {},
+    measureText: () => ({ width: 10 }), strokeRect: (...rect) => boxes.push(rect.map(Math.round)),
+  };
+  const video = { clientWidth: 100, clientHeight: 100, videoWidth: 100, videoHeight: 100 };
+  const canvas = { width: 100, getContext: () => ctx };
+  log.drawDroppedBoxesOnCanvas(canvas, [
+    { label: 'cat', box: { x: 0.8, y: 0.9, width: 0.5, height: 0.5 } },
+    { label: 'cat', box: { x: -0.1, y: 0.2, width: 0.3, height: 0.1 } },
+  ], video);
+  assert.deepEqual(boxes, [[80, 90, 20, 10], [0, 20, 20, 10]]);
+});

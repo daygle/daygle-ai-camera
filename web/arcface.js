@@ -308,7 +308,7 @@ async function runModelAction(action, modelId, button) {
     // card and let it fade out on its own.
     setModelMessage(modelId, spec.done, 'success');
     window.showToast(spec.done, false);
-    setTimeout(() => setModelMessage(modelId, '', 'info'), 5000);
+    modelMessageTimeouts[modelId] = setTimeout(() => setModelMessage(modelId, '', 'info'), 5000);
   } catch (err) {
     setModelMessage(modelId, err.message || spec.fail, 'error');
     window.showToast(err.message || spec.fail, true);
