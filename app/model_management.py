@@ -138,9 +138,7 @@ from app.model_sizes import (
     MAX_MODEL_SIDE,
     MIN_MODEL_SIDE,
     model_size,
-    model_size_label,
     parse_model_size,
-    square_model_for,
 )
 
 logger = logging.getLogger('daygle.ai.models')
@@ -173,26 +171,6 @@ def _same_model_path(left: Any, right: Any) -> bool:
         return (path if path.is_absolute() else BASE_DIR / path).resolve()
 
     return bool(left) and resolve(left) == resolve(right)
-
-
-def _is_square_partner_of(model_path: Any, square_path: str) -> bool:
-    """Whether ``square_path`` takes the close-ups of the widescreen model at
-    ``model_path`` (see ``app.model_sizes.square_model_for``)."""
-    path = _normalise_model_path(model_path)
-    return bool(path) and _same_model_path(square_model_for(BASE_DIR / path), square_path)
-
-
-def model_paths_in_use(ai_settings: dict[str, Any]) -> list[str]:
-    """Paths of the models in use, any of which may be a widescreen one that
-    needs its square partner: the default, the enabled face model and every
-    camera's own model."""
-    from app.camera_models import camera_model_assignment
-    from app.config_facades import effective_cameras_config
-    paths = [str(ai_settings.get('model_path') or '')]
-    if ai_settings.get('face_enabled'):
-        paths.append(str(ai_settings.get('face_model_path') or ''))
-    paths += [assigned[0] for assigned in map(camera_model_assignment, effective_cameras_config()) if assigned]
-    return paths
 
 
 def _resolution_filename(model_name: str, imgsz: int | str) -> str:
@@ -517,7 +495,8 @@ def model_export_info(path: Path) -> dict[str, Any] | None:
     fp32, or a simplify that was skipped -- not what was asked for. Keys:
     ``precision`` ('fp32' | 'fp16' | 'int8'), ``simplified`` (bool, or None
     when the file does not record it), ``opset`` (int or None) and
-    ``ultralytics_version`` (str or None). Returns None when the file cannot
+    ``ultralytics_version`` (str or None), ``flexible_input`` (bool: the
+    height and width are not fixed). Returns None when the file cannot
     be read or the ``onnx`` package is unavailable.
     """
     import ast
@@ -553,6 +532,10 @@ def model_export_info(path: Path) -> dict[str, Any] | None:
             precision = 'int8'
         else:
             precision = 'fp32'
+        flexible_input = any(
+            len(dims := graph_input.type.tensor_type.shape.dim) == 4 and dims[2].dim_param and dims[3].dim_param
+            for graph_input in model.graph.input
+        )
         simplified = args.get('simplify')
         opset = next(
             (int(entry.version) for entry in model.opset_import if entry.domain in ('', 'ai.onnx')),
@@ -563,6 +546,7 @@ def model_export_info(path: Path) -> dict[str, Any] | None:
             'simplified': simplified if isinstance(simplified, bool) else None,
             'opset': opset,
             'ultralytics_version': meta.get('version') or None,
+            'flexible_input': bool(flexible_input),
         }
     except Exception as exc:  # noqa: BLE001 - export info is optional display data
         logger.debug('Could not read export info from %s: %s', path, exc)
@@ -620,6 +604,10 @@ def export_yolo_onnx(model_name: str, destination: Path, imgsz: int | str = 640,
     # export still succeeds. INT8 is NOT honored here; it's a runtime
     #    concern handled by ``app.quantization.quantize_int8``.
     export_kwargs = _export_kwargs(nms_free, precision=precision, device=device)
+    if isinstance(imgsz, str):
+        # A flexible input lets the detector run tall close-ups on a square one
+        # in the same session (``OnnxYoloDetector._input_size_for``).
+        export_kwargs += ', dynamic=True'
     cached_weights = MODELS_DIR / pt_name
     export_script = (
         "import sys\n"
@@ -780,17 +768,6 @@ def delete_model(model_name: str, imgsz: int | str | None = None) -> dict[str, A
             detail=(
                 f"Cannot delete '{model_name}' because it is assigned to camera(s): "
                 f"{', '.join(assigned_cameras)}. Unassign the model on Models > Camera Models (/models/cameras) first."
-            ),
-        )
-
-    # And the square model a widescreen one in use sends its close-ups to:
-    # without it, those silently lose detail on the next reload.
-    if any(_is_square_partner_of(path, rel_path) for path in model_paths_in_use(ai_settings)):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Cannot delete '{model_name}' at {model_size_label(imgsz)} because the widescreen model in use "
-                'runs its close-ups on it. Switch to another model first.'
             ),
         )
 
@@ -1037,10 +1014,6 @@ def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int |
         updated = ai_settings
         reloaded = False
         error = None
-        # The running widescreen model holds its square partner's session, so a
-        # new or re-exported partner needs a reload to take effect.
-        if _is_square_partner_of(ai_settings.get('model_path'), rel_path):
-            reloaded, error = _state.reload_detector(ai_settings)
     # Say plainly which of the three things happened, so the operator is never
     # left guessing whether the running detector changed:
     #   * switch_active -> installed AND made the default (legacy-face
@@ -1056,6 +1029,4 @@ def _do_download_model(model_name: str, switch_active: bool = True, imgsz: int |
             f"Installed {info['label']} ONNX to {rel_path}. It is not the default model - "
             "use Use to switch to it, or assign it to a camera on Camera Models."
         )
-    if isinstance(imgsz, str) and square_model_for(destination) is None:
-        message += ' Install a square size of it too, so close-ups keep their detail.'
     return {'ok': True, 'message': message, 'model_path': rel_path, 'bytes': exported_bytes, 'reload_succeeded': reloaded, 'reload_error': error, 'status': detector_status(updated)}

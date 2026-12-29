@@ -21,7 +21,6 @@ from app.model_management import (
     BASE_DIR,
     _do_download_model,
     _fetch_models_manifest,
-    _is_square_partner_of,
     _model_variants,
     _normalise_model_path,
     _parse_semver,
@@ -29,7 +28,6 @@ from app.model_management import (
     _read_installed_models,
     delete_model,
     model_export_info,
-    model_paths_in_use,
     variant_size,
 )
 from app.model_sizes import exportable_model_size, model_size_label, parse_model_size
@@ -101,7 +99,6 @@ def list_ai_models():
     active_path = str(ai_settings.get('model_path') or '').replace('\\', '/')
     face_active_path = str(ai_settings.get('face_model_path') or '').replace('\\', '/')
     installed_meta = _read_installed_models()
-    in_use = model_paths_in_use(ai_settings)
 
     def _model_family(info: dict) -> str:
         """Face-family catalog entries ship their own ``face.names`` labels."""
@@ -163,6 +160,7 @@ def list_ai_models():
             size = variant_size(variant)
             path = str(variant['path'])
             absolute = BASE_DIR / path
+            export_info = model_export_info(absolute) if absolute.is_file() else None
             result.append({
                 'id': model_id,
                 'variant_id': f'{model_id}-{size}',
@@ -182,9 +180,11 @@ def list_ai_models():
                     not ai_settings.get('face_enabled') if family == 'face'
                     else not _same_model_path(active_path, path)
                 ),
-                # A widescreen model in use runs its close-ups on this one, so
-                # ``delete_model`` refuses it.
-                'used_for_close_ups': any(_is_square_partner_of(used, path) for used in in_use),
+                # A widescreen file from before flexible inputs: exporting it
+                # again gives tall close-ups their full detail back.
+                'update_for_close_ups': (
+                    isinstance(size, str) and export_info is not None and not export_info['flexible_input']
+                ),
                 'family': family,
                 'recommended': recommended,
                 'size_bytes': absolute.stat().st_size if absolute.is_file() else None,
@@ -193,7 +193,7 @@ def list_ai_models():
                 # ``imgsz``: 640, or '640x384' for a widescreen export.
                 'exported_imgsz': int(variant['imgsz']),
                 'export_size': size,
-                'export_info': model_export_info(absolute) if absolute.is_file() else None,
+                'export_info': export_info,
             })
     return result
 

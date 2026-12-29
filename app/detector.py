@@ -4,7 +4,6 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +37,7 @@ from app.detector_nms import (
     non_max_suppression,
 )
 from app.diagnostics import log_ai_diagnostic
-from app.model_sizes import parse_model_size, split_model_name, square_model_for
+from app.model_sizes import parse_model_size, split_model_name
 from app.utils import normalize_bool_setting
 
 logger = logging.getLogger('daygle.ai.detection')
@@ -71,10 +70,10 @@ class DetectorUnavailableError(RuntimeError):
 # 1% is passed through unchanged.
 _MIN_DETECTION_CONFIDENCE = 0.01
 
-# How much larger a square model must show a picture before a widescreen one
-# hands it over. Cameras are rarely exactly 16:9 (800x448, 2688x1520), and a
-# percent of scale is not worth the extra pixels.
-_SQUARE_MODEL_MIN_GAIN = 1.02
+# How much larger a square input must show a picture before a widescreen model
+# uses one. Cameras are rarely exactly 16:9 (800x448, 2688x1520), and a percent
+# of scale is not worth the extra pixels.
+_SQUARE_INPUT_MIN_GAIN = 1.02
 
 
 class OnnxYoloDetector:
@@ -104,10 +103,8 @@ class OnnxYoloDetector:
         return sample if sample is not None else self._last_timing
 
     _head_mismatch_logged = False
-    # A widescreen model's square partner (see ``set_square_model``).
-    square_model_path: Path | None = None
-    _square_factory: Callable[[], OnnxYoloDetector] | None = None
-    _square_detector: OnnxYoloDetector | None = None
+    # Whether a widescreen model also takes a square input (see ``_input_size_for``).
+    flexible_input = False
 
     def __init__(
         self,
@@ -151,7 +148,6 @@ class OnnxYoloDetector:
         _base_name, named_size = split_model_name(self.model_path)
         if isinstance(named_size, str):
             self.input_width, self.input_height = parse_model_size(named_size)
-        self._square_lock = threading.Lock()
         self.confidence = float(confidence)
         self.iou_threshold = float(iou_threshold)
         # ``keypoint_count`` marks a pose/keypoint detection head (e.g. a
@@ -467,6 +463,8 @@ class OnnxYoloDetector:
                         )
                         self.input_width = model_w
                         self.input_height = model_h
+                elif not isinstance(model_h, int) and not isinstance(model_w, int):
+                    self.flexible_input = self.input_width != self.input_height
             # Resolve the model's expected input dtype. An FP16 export declares
             # a ``tensor(float16)`` input; feeding it the default float32 tensor
             # raises an ORT type-mismatch, so ``_preprocess`` casts to match.
@@ -493,14 +491,16 @@ class OnnxYoloDetector:
             # path starts warm. Best-effort and self-contained: a warm-up
             # failure must never mark an otherwise-loaded detector unavailable.
             try:
-                warm = np.zeros(
-                    (1, 3, self.input_height, self.input_width),
-                    dtype=self._input_dtype,
-                )
-                if self._use_io_binding:
-                    self._run_inference_io_bound(np.ascontiguousarray(warm))
-                elif self.session is not None:
-                    self.session.run(self.output_names, {self.input_name: warm})
+                heights = [self.input_height]
+                if self.flexible_input:
+                    # Close-ups run on a square input: warm that shape up too.
+                    heights.append(self.input_width)
+                for height in heights:
+                    warm = np.zeros((1, 3, height, self.input_width), dtype=self._input_dtype)
+                    if self._use_io_binding:
+                        self._run_inference_io_bound(np.ascontiguousarray(warm))
+                    elif self.session is not None:
+                        self.session.run(self.output_names, {self.input_name: warm})
             except Exception as warm_exc:  # noqa: BLE001 - ONNX Runtime raises its own error types
                 if int8_runtime_model:
                     # A quantized graph can parse successfully but still fail
@@ -643,7 +643,7 @@ class OnnxYoloDetector:
             raise DetectorUnavailableError(self.unavailable_reason or "ONNX detector is not available")
         return self._run_inference(self._decode_image(image_bytes), confidence)
 
-    def _run_inference(self, image: Any, confidence: float | None, session: Any = None) -> list[dict[str, Any]]:
+    def _run_inference(self, image: Any, confidence: float | None) -> list[dict[str, Any]]:
         """Preprocess, run the session, postprocess -- timing each step.
 
         ``last_timing`` is refreshed on every call with the millisecond cost of
@@ -657,18 +657,10 @@ class OnnxYoloDetector:
         # Pin the session before any awaitable work: a concurrent
         # ``reload_detector`` nulls ``self.session`` as part of its swap, and
         # this call must either run to completion on the session it started
-        # with or fail the documented way -- never ``NoneType.run``. A
-        # widescreen model passes the session it pinned on its square partner.
-        session = session if session is not None else self.session
+        # with or fail the documented way -- never ``NoneType.run``.
+        session = self.session
         if session is None:
             raise DetectorUnavailableError(self.unavailable_reason or "ONNX detector is not available")
-        partner = self._square_detector_for(image)
-        if partner is not None:
-            square, square_session = partner
-            detections = square._run_inference(image, confidence, square_session)
-            # Callers read the timing off the detector they called.
-            self._publish_timing(square.last_timing)
-            return detections
         started = time.perf_counter()
         effective_confidence = confidence if confidence is not None else self.confidence
         # Never run inference below the noise floor: a near-zero threshold
@@ -705,86 +697,6 @@ class OnnxYoloDetector:
             'postprocess_ms': round((time.perf_counter() - started - preprocess_seconds - inference_seconds) * 1000.0, 3),
         })
         return detections
-
-    def set_square_model(self, model_path: Path, factory: Callable[[], OnnxYoloDetector]) -> None:
-        """Pair this widescreen model with a square export of the same model.
-
-        Tall and square close-ups (Region Boost, Second Look) and 4:3 cameras
-        then go to the square model when it shows them larger; whole 16:9
-        frames and tiles always stay here. The square session is only loaded
-        once a picture needs it.
-        """
-        self.square_model_path = model_path
-        self._square_factory = factory
-
-    def release(self) -> None:
-        """Drop the ONNX sessions, so a reload can free their memory before it
-        loads the next model."""
-        self.session = None
-        with self._square_lock:
-            self._square_factory = None
-            square, self._square_detector = self._square_detector, None
-        if square is not None:
-            square.release()
-
-    def _square_detector_for(self, image: Any) -> tuple[OnnxYoloDetector, Any] | None:
-        """The square partner and its session when it shows ``image`` larger than
-        this model does. The session is pinned here, because ``release`` can
-        clear it before the partner runs."""
-        if self._square_factory is None and self._square_detector is None:
-            return None
-        if getattr(image, 'ndim', 0) != 3:
-            return None
-        height, width = image.shape[:2]
-        if height <= 0 or width <= 0:
-            return None
-        own_scale = min(self.input_width / width, self.input_height / height)
-
-        def shows_larger(side: int) -> bool:
-            # No more than this model's own width counts: a larger square would
-            # otherwise take the whole 16:9 frames too, and the work with them.
-            return min(side, self.input_width) / max(width, height) > own_scale * _SQUARE_MODEL_MIN_GAIN
-
-        # Decided before loading, so cameras that never need the square model
-        # never load it. A file without a size in its name could be any size.
-        _base_name, side = split_model_name(self.square_model_path)
-        if not shows_larger(side if isinstance(side, int) else self.input_width):
-            return None
-        square = self._load_square_detector()
-        if square is None or not shows_larger(square.input_width):
-            return None
-        session = square.session
-        return (square, session) if session is not None else None
-
-    def _load_square_detector(self) -> OnnxYoloDetector | None:
-        if self._square_detector is not None:
-            return self._square_detector
-        with self._square_lock:
-            factory = self._square_factory
-            if self._square_detector is not None or factory is None:
-                return self._square_detector
-            # One attempt: a model that cannot load must not be retried on
-            # every close-up. A detector reload tries again.
-            self._square_factory = None
-            reason: str | None
-            try:
-                square = factory()
-                reason = None if square.available else square.unavailable_reason
-            except Exception as exc:  # noqa: BLE001 - the widescreen model can still do the work alone
-                square, reason = None, str(exc)
-            if square is None or reason is not None or not square.available:
-                log_ai_diagnostic(
-                    'ai_detector_startup',
-                    f'Square model {self.square_model_path} could not be loaded ({reason}); '
-                    f'close-ups run on the widescreen model {self.model_path} and may miss small objects.',
-                    severity='warning',
-                    details={'model_path': str(self.model_path)},
-                )
-                return None
-            # One limit for the pair, so Concurrent Cameras keeps its meaning.
-            square._inference_semaphore = self._inference_semaphore
-            self._square_detector = square
-            return square
 
     def _publish_timing(self, timing: dict[str, float]) -> None:
         """Publish one inference's breakdown to its thread and to the fallback.
@@ -842,6 +754,20 @@ class OnnxYoloDetector:
             raise ValueError("Uploaded file is not a readable image")
         return image
 
+    def _input_size_for(self, width: int, height: int) -> tuple[int, int]:
+        """The input (width, height) to show a ``width`` x ``height`` picture on.
+
+        Always the model's own size, except that a widescreen model with a
+        flexible input takes a tall or square close-up (Region Boost, Second
+        Look) or a 4:3 camera on a square as wide as itself, which shows it
+        larger. One session serves both shapes.
+        """
+        if self.flexible_input:
+            own_scale = min(self.input_width / width, self.input_height / height)
+            if self.input_width / max(width, height) > own_scale * _SQUARE_INPUT_MIN_GAIN:
+                return self.input_width, self.input_width
+        return self.input_width, self.input_height
+
     def _preprocess(self, image: np.ndarray) -> tuple[np.ndarray, float, float, float, int, int]:
         import cv2
 
@@ -850,7 +776,8 @@ class OnnxYoloDetector:
         original_height, original_width = image.shape[:2]
         if original_height <= 0 or original_width <= 0:
             raise ValueError("Image dimensions must be greater than zero")
-        scale = min(self.input_width / original_width, self.input_height / original_height)
+        input_width, input_height = self._input_size_for(original_width, original_height)
+        scale = min(input_width / original_width, input_height / original_height)
         resized_width = max(1, int(round(original_width * scale)))
         resized_height = max(1, int(round(original_height * scale)))
         resized = cv2.resize(image, (resized_width, resized_height), interpolation=cv2.INTER_LINEAR)
@@ -860,10 +787,10 @@ class OnnxYoloDetector:
         # buffer because live_monitor.py's per-camera daemon threads all call
         # detect_frame() on the SAME detector singleton - sharing the canvas on
         # `self` would create a cross-thread write race on the resize slice.
-        canvas = np.empty((self.input_height, self.input_width, 3), dtype=np.uint8)
+        canvas = np.empty((input_height, input_width, 3), dtype=np.uint8)
         canvas.fill(114)
-        pad_x = (self.input_width - resized_width) / 2
-        pad_y = (self.input_height - resized_height) / 2
+        pad_x = (input_width - resized_width) / 2
+        pad_y = (input_height - resized_height) / 2
         left = int(round(pad_x - 0.1))
         top = int(round(pad_y - 0.1))
         canvas[top : top + resized_height, left : left + resized_width] = resized
@@ -872,7 +799,7 @@ class OnnxYoloDetector:
         # float32 numbers as ``/ 255.0``, about three times as fast. A 4K check
         # with tiling does this five times or more.
         # OpenCV frames are BGR; Ultralytics YOLO exports expect RGB.
-        tensor = np.empty((1, 3, self.input_height, self.input_width), dtype=np.float32)
+        tensor = np.empty((1, 3, input_height, input_width), dtype=np.float32)
         for plane in range(3):
             tensor[0, plane] = cv2.LUT(cv2.extractChannel(canvas, 2 - plane), _UNIT_SCALE)
         # Normalise in float32 (better precision than dividing in half) then
@@ -1226,18 +1153,6 @@ class OnnxYoloDetector:
         return result
 
 
-def build_yolo_detector(**settings: Any) -> OnnxYoloDetector:
-    """An :class:`OnnxYoloDetector`, paired with its square export when
-    ``model_path`` is a widescreen one (see ``app.model_sizes``)."""
-    detector = OnnxYoloDetector(**settings)
-    square_path = square_model_for(_resolve_project_path(settings['model_path']))
-    if square_path is not None:
-        detector.set_square_model(
-            square_path, lambda: OnnxYoloDetector(**{**settings, 'model_path': square_path}),
-        )
-    return detector
-
-
 def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
     """Build the optional secondary face detector, or ``None`` when unused.
 
@@ -1272,7 +1187,7 @@ def create_face_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector | None:
     # output shape remains the decisive check at inference time).
     nms_free = _detect_model_type(raw_model_path)
     keypoint_count_setting = _optional_int('face_keypoint_count')
-    return build_yolo_detector(
+    return OnnxYoloDetector(
         model_path=raw_model_path,
         labels_path=str(ai_config.get('face_labels_path') or 'models/face.names'),
         confidence=face_confidence,
@@ -1313,7 +1228,7 @@ def create_detector(ai_config: dict[str, Any]) -> OnnxYoloDetector:
         # would read as True.
         nms_free = normalize_bool_setting(nms_free, False)
 
-    return build_yolo_detector(
+    return OnnxYoloDetector(
         model_path=model_path,
         labels_path=ai_config.get("labels_path", "models/coco.names"),
         confidence=_float_setting(ai_config, "confidence", 0.45),

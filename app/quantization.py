@@ -64,6 +64,7 @@ from typing import Any
 
 import app.state as _state
 from app.diagnostics import log_ai_diagnostic
+from app.model_sizes import parse_model_size, split_model_name
 
 logger = logging.getLogger('daygle.ai.models')
 
@@ -457,10 +458,12 @@ def _model_input_contract(model_path: Path) -> tuple[str, tuple[int, ...]]:
     concrete 4-D shape for calibration tensors.
 
     Fixed-shape exports (the normal case) are used verbatim; dynamic
-    dimensions are replaced with detector defaults (batch 1, 3 channels,
-    640x640) so the synthetic calibration reader can materialise tensors.
+    dimensions are replaced with detector defaults (batch 1, 3 channels, the
+    widescreen size in the file name or else 640x640) so the synthetic calibration reader can materialise tensors.
     """
     import onnx  # type: ignore[import-untyped]
+    _base, size = split_model_name(model_path)
+    default_width, default_height = parse_model_size(size) if isinstance(size, str) else (640, 640)
     model = onnx.load(str(model_path))
     initializer_names = {initializer.name for initializer in model.graph.initializer}
     for tensor_input in model.graph.input:
@@ -475,8 +478,8 @@ def _model_input_contract(model_path: Path) -> tuple[str, tuple[int, ...]]:
             return tensor_input.name, (
                 int(batch or 1),
                 int(channels or 3),
-                int(height or 640),
-                int(width or 640),
+                int(height or default_height),
+                int(width or default_width),
             )
     raise ValueError('model input is not a 4-D tensor; cannot synthesise calibration data')
 

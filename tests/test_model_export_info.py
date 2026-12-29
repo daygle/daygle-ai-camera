@@ -39,6 +39,7 @@ def test_reads_ultralytics_fp16_export(tmp_path):
         'simplified': True,
         'opset': 13,
         'ultralytics_version': '8.4.176',
+        'flexible_input': False,
     }
 
 
@@ -66,6 +67,7 @@ def test_model_without_ultralytics_metadata(tmp_path):
         'simplified': None,
         'opset': 17,
         'ultralytics_version': None,
+        'flexible_input': False,
     }
 
 

@@ -5,11 +5,10 @@ A 16:9 camera picture is letterboxed into the model's input, so on a square
 widescreen export drops the padding: 640x384 shows a 16:9 picture at exactly
 the same scale with 40% fewer pixels.
 
-Close-ups (Motion-Region Boost, Second Look) are cut around the subject and can
-be tall or square, and those would come out smaller on a widescreen input. So a
-widescreen model is paired with an installed square export of the same model
-(:func:`square_model_for`), and the detector sends it the pictures it shows
-larger (``OnnxYoloDetector.set_square_model``).
+Close-ups (Motion-Region Boost, Second Look) can be tall or square, and would
+come out smaller on a widescreen input. So widescreen models are exported with
+a flexible input size, and the detector shows those pictures on a square input
+in the same session (``OnnxYoloDetector._input_size_for``).
 
 A size is written canonically as an ``int`` for a square export and as
 ``'WIDTHxHEIGHT'`` otherwise; ``str(size)`` is the suffix of the model's file
@@ -76,30 +75,3 @@ def split_model_name(model_path: Any) -> tuple[str, int | str | None]:
     if match is None:
         return stem, None
     return stem[:match.start()], model_size(*parse_model_size(match.group(1)))
-
-
-def square_model_for(model_path: str | Path) -> Path | None:
-    """The installed square export that takes a widescreen model's close-ups.
-
-    The one as wide as the widescreen model when there is one, so a crop is
-    shown at the scale it had before the switch; else the one with the nearest
-    number of pixels, else the original file without a size in its name.
-    ``None`` when ``model_path`` is not a widescreen export or no square one is
-    installed."""
-    path = Path(model_path)
-    base, size = split_model_name(path)
-    if not isinstance(size, str):
-        return None
-    width, height = parse_model_size(size)
-    squares: dict[int, Path] = {}
-    try:
-        for candidate in sorted(path.parent.glob('*.onnx')):
-            candidate_base, side = split_model_name(candidate)
-            if candidate_base == base and isinstance(side, int) and candidate.is_file():
-                squares.setdefault(side, candidate)
-        if squares:
-            return squares.get(width) or squares[min(squares, key=lambda side: abs(side * side - width * height))]
-        unsized = path.parent / f'{base}.onnx'
-        return unsized if unsized.is_file() else None
-    except OSError:
-        return None
