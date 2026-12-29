@@ -22,8 +22,8 @@ and quick diagnostic actions.
   failed*.
 - **Model** - the active model name and its file path.
 - **Resolution** - the input size the loaded model expects.
-- **Close-Ups** - widescreen models only: the square model that runs the
-  close-ups (see [Widescreen models](#widescreen-models)).
+- **Close-Ups** - only shown when the widescreen model file needs an update (see
+  [Widescreen models](#widescreen-models)).
 - **Precision** - the precision actually running. If a requested precision
   fell back (for example INT8 or FP16 dropping to FP32), the requested value is
   shown alongside so silent fallbacks are visible.
@@ -106,21 +106,19 @@ out. Pick one under **Widescreen (16:9 Cameras)** in the size list:
 usually a little smaller. Objects a model only just recognises can score
 slightly higher or lower than before.
 
-**Keep a square size of the same model installed.** Motion-Region Boost and
-Second Look cut close-ups around the subject, and a tall or square close-up
-would come out smaller on a widescreen model. Those close-ups and 4:3 cameras go
-to the square model when it shows them larger; whole 16:9 frames and tiles stay
-on the widescreen one. This is automatic. It uses
-the square size of the same width when that is installed, else the nearest one,
-and loads it the first time it is needed, which takes some extra GPU memory.
-Without a square size everything runs on the widescreen model and close-ups lose
-some detail; the status card says so. While a widescreen model in
-use relies on the square size, it shows **Used for Close-Ups** instead of
-**Delete**.
+One model file does everything, so no square size is needed beside it.
+Motion-Region Boost and Second Look cut close-ups around the subject, and a tall
+or square one would come out smaller on a widescreen input. The model takes
+those, and pictures from 4:3 cameras, on a square input as wide as itself:
+768×768 for a 768×448 model.
 
-To switch, download both sizes and press **Use** on the widescreen one, or try it
-on one camera first under **Camera Models** (`/models/cameras`). To compare them
-on your own footage:
+Widescreen files made by the first version of this feature only accept their own
+shape. They keep working, but tall close-ups lose some detail until you press
+**Update** on the model, which exports it again.
+
+To switch, download a widescreen size and press **Use**, or try it on one camera
+first under **Camera Models** (`/models/cameras`). To compare two sizes on your
+own footage:
 
 ```bash
 python scripts/evaluate_detection.py --input clip.mp4 --model models/yolo26n-640.onnx

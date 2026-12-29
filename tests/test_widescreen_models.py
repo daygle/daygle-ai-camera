@@ -1,7 +1,6 @@
 """Widescreen (16:9) exports: sizes and names, install / delete bookkeeping,
-and the detector handing close-ups to the square export of the same model."""
+and the detector showing tall close-ups on a square input of the same model."""
 import json
-import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,7 +12,6 @@ from app.model_sizes import (
     model_size_label,
     parse_model_size,
     split_model_name,
-    square_model_for,
 )
 from tests.support import _load_app
 
@@ -49,34 +47,17 @@ def test_size_label():
     assert model_size_label('640x384') == '640×384'
 
 
-@pytest.mark.parametrize(('installed', 'model', 'square'), [
-    (['yolo11n-640.onnx', 'yolo11n-1024.onnx'], 'yolo11n-1024x576.onnx', 'yolo11n-1024.onnx'),
-    # No square size of the same width: the nearest amount of work.
-    (['yolo11n-640.onnx', 'yolo11n-1280.onnx'], 'yolo11n-832x480.onnx', 'yolo11n-640.onnx'),
-    (['yolo11n.onnx'], 'yolo11n-640x384.onnx', 'yolo11n.onnx'),
-    # Never another model, another widescreen size or the INT8 cache.
-    (['yolo11s-640.onnx', 'yolo11n-face-640.onnx', 'yolo11n-832x480.onnx', 'yolo11n-640.int8.onnx'],
-     'yolo11n-640x384.onnx', None),
-    (['yolo11n-1024.onnx'], 'yolo11n-640.onnx', None),
-])
-def test_square_partner_of_a_widescreen_model(tmp_path, installed, model, square):
-    for name in [*installed, model]:
-        (tmp_path / name).write_bytes(b'x')
-    found = square_model_for(tmp_path / model)
-    assert (found.name if found else None) == square
-
-
 # ── detector ──────────────────────────────────────────────────────────────
 
 def _write_model(path, width, height):
-    """A tiny ONNX model of the given input size that always finds one object,
-    in the middle of its input."""
+    """A tiny ONNX model that finds one object, at the same input pixels
+    whatever it is shown. ``'width'`` / ``'height'`` make a flexible input."""
     onnx = pytest.importorskip('onnx')
     pytest.importorskip('onnxruntime')
     from onnx import TensorProto, helper, numpy_helper
 
     row = np.zeros((1, 300, 6), dtype=np.float32)
-    row[0, 0] = [width * 0.4, height * 0.4, width * 0.6, height * 0.6, 0.9, 0]
+    row[0, 0] = [280, 160, 360, 224, 0.9, 0]
     graph = helper.make_graph(
         [
             helper.make_node('ReduceMin', ['images'], ['low'], keepdims=0),
@@ -94,134 +75,85 @@ def _write_model(path, width, height):
 
 
 @pytest.fixture
-def widescreen(tmp_path):
+def widescreen(tmp_path, monkeypatch):
+    """``build(flexible)`` loads a 640x384 model; ``shapes`` collects the input
+    (width, height) of every inference after that."""
     import app.detector as detector_module
-    _write_model(tmp_path / 'yolo26n-640x384.onnx', 640, 384)
-    _write_model(tmp_path / 'yolo26n-640.onnx', 640, 640)
+    shapes = []
 
-    def build(name='yolo26n-640x384.onnx'):
-        return detector_module.create_detector({
-            'model_path': str(tmp_path / name), 'labels_path': '', 'categories': ['cat'], 'input_size': 640,
+    def build(flexible=True, size='640x384'):
+        path = tmp_path / f'yolo26n-{size}.onnx'
+        width, height = parse_model_size(size)
+        _write_model(path, 'width' if flexible else width, 'height' if flexible else height)
+        detector = detector_module.create_detector({
+            'model_path': str(path), 'labels_path': '', 'categories': ['cat'], 'input_size': 640,
         })
-    return SimpleNamespace(build=build, folder=tmp_path, module=detector_module)
+        assert detector.available, detector.unavailable_reason
+        preprocess = detector._preprocess
+
+        def spy(image):
+            prepared = preprocess(image)
+            shapes.append(prepared[0].shape[:1:-1])
+            return prepared
+
+        monkeypatch.setattr(detector, '_preprocess', spy)
+        return detector
+    return SimpleNamespace(build=build, folder=tmp_path, module=detector_module, shapes=shapes)
 
 
 def _picture(width, height):
     return np.zeros((height, width, 3), dtype=np.uint8)
 
 
-def test_widescreen_model_takes_its_input_size_from_the_name_without_a_warning(widescreen, monkeypatch):
+@pytest.mark.parametrize('flexible', [True, False])
+def test_widescreen_model_takes_its_input_size_from_the_name_without_a_warning(widescreen, monkeypatch, flexible):
     messages = []
     monkeypatch.setattr(widescreen.module, 'log_ai_diagnostic', lambda _kind, message, **_k: messages.append(message))
-    detector = widescreen.build()
+    detector = widescreen.build(flexible)
     assert (detector.input_width, detector.input_height) == (640, 384)
+    assert detector.flexible_input is flexible
     assert not [message for message in messages if 'differs from configured' in message]
 
 
 @pytest.mark.parametrize(('width', 'height'), [(3840, 2160), (800, 448), (2688, 1520), (2304, 1296)])
-def test_widescreen_pictures_stay_on_the_widescreen_model(widescreen, width, height):
-    detector = widescreen.build()
-    assert detector.detect_frame(_picture(width, height))[0]['label'] == 'cat'
-    assert detector._square_detector is None  # not even loaded
+def test_widescreen_pictures_use_the_widescreen_input(widescreen, width, height):
+    assert widescreen.build().detect_frame(_picture(width, height))[0]['label'] == 'cat'
+    assert widescreen.shapes == [(640, 384)]
 
 
 @pytest.mark.parametrize(('width', 'height'), [(400, 800), (500, 500), (2560, 1920)])
-def test_tall_square_and_4_3_pictures_go_to_the_square_model(widescreen, width, height):
-    detector = widescreen.build()
-    square = widescreen.build('yolo26n-640.onnx')
+def test_tall_square_and_4_3_pictures_use_a_square_input(widescreen, width, height):
+    """The same session, and the same boxes a square export would give."""
     picture = _picture(width, height)
-    assert detector.detect_frame(picture) == square.detect_frame(picture)
-    assert detector._square_detector.input_height == 640
-    assert detector.last_timing == detector._square_detector.last_timing
-    # The pair shares one limit, so Concurrent Cameras keeps its meaning.
-    assert detector._square_detector._inference_semaphore is detector._inference_semaphore
+    found = widescreen.build().detect_frame(picture)
+    assert found == widescreen.build(flexible=False, size='640x640').detect_frame(picture)
+    assert widescreen.shapes == [(640, 640), (640, 640)]
 
 
-def test_whole_frames_stay_on_the_widescreen_model_beside_a_larger_square(widescreen):
-    """640x384 is picked for less work: a 1280 square must only take the close-ups."""
-    _write_model(widescreen.folder / 'yolo26n-1280.onnx', 1280, 1280)
-    (widescreen.folder / 'yolo26n-640.onnx').unlink()
-    detector = widescreen.build()
-    detector.detect_frame(_picture(3840, 2160))
-    assert detector._square_detector is None
-    detector.detect_frame(_picture(400, 800))
-    assert detector._square_detector.input_height == 1280
+def test_a_fixed_widescreen_file_keeps_its_own_shape(widescreen):
+    """Files exported before flexible inputs only accept the one shape."""
+    assert widescreen.build(flexible=False).detect_frame(_picture(400, 800))[0]['label'] == 'cat'
+    assert widescreen.shapes == [(640, 384)]
 
 
-def test_a_square_file_without_a_size_loads_only_for_a_close_up(widescreen):
-    (widescreen.folder / 'yolo26n-640.onnx').rename(widescreen.folder / 'yolo26n.onnx')
-    detector = widescreen.build()
-    detector.detect_frame(_picture(3840, 2160))
-    assert detector.square_model_path.name == 'yolo26n.onnx' and detector._square_detector is None
-    detector.detect_frame(_picture(400, 800))
-    assert detector._square_detector.input_height == 640
+def test_both_input_shapes_are_warmed_up(widescreen, monkeypatch):
+    ort = pytest.importorskip('onnxruntime')
+    ran = []
+
+    class Session(ort.InferenceSession):
+        def run(self, names, feeds, *args):
+            ran.append(next(iter(feeds.values())).shape[2:])
+            return super().run(names, feeds, *args)
+
+    monkeypatch.setattr(ort, 'InferenceSession', Session)
+    widescreen.build()
+    assert ran == [(384, 640), (640, 640)]
 
 
-def test_a_reload_during_a_close_up_does_not_lose_the_frame(widescreen, monkeypatch):
-    detector = widescreen.build()
-    picture = _picture(400, 800)
-    expected = detector.detect_frame(picture)
-    pick = detector._square_detector_for
-
-    def pick_then_reload(image):
-        chosen = pick(image)
-        detector.release()
-        return chosen
-
-    monkeypatch.setattr(detector, '_square_detector_for', pick_then_reload)
-    assert detector.detect_frame(picture) == expected
-    assert detector.session is None
-
-
-def test_a_square_model_has_no_partner(widescreen):
-    detector = widescreen.build('yolo26n-640.onnx')
-    detector.detect_frame(_picture(400, 800))
-    assert detector.square_model_path is None and detector._square_detector is None
-
-
-def test_without_a_square_export_the_widescreen_model_does_the_close_ups(widescreen):
-    (widescreen.folder / 'yolo26n-640.onnx').unlink()
-    detector = widescreen.build()
-    assert detector.square_model_path is None
-    assert detector.detect_frame(_picture(400, 800))[0]['label'] == 'cat'
-
-
-def test_a_square_model_that_cannot_load_is_reported_once(widescreen, monkeypatch):
-    (widescreen.folder / 'yolo26n-640.onnx').write_bytes(b'not a model')
-    detector = widescreen.build()
-    messages = []
-    monkeypatch.setattr(widescreen.module, 'log_ai_diagnostic', lambda _kind, message, **_k: messages.append(message))
-    for _ in range(3):
-        assert detector.detect_frame(_picture(400, 800))[0]['label'] == 'cat'
-    assert len([message for message in messages if 'could not be loaded' in message]) == 1
-
-
-def test_the_square_model_is_loaded_once_when_cameras_need_it_together(widescreen, monkeypatch):
-    detector = widescreen.build()
-    built = []
-    factory = detector._square_factory
-    monkeypatch.setattr(detector, '_square_factory', lambda: built.append(1) or factory())
-    threads = [threading.Thread(target=detector.detect_frame, args=(_picture(400, 800),)) for _ in range(6)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=30)
-    assert built == [1]
-
-
-def test_reload_frees_both_sessions(widescreen):
-    from app.camera_lifecycle import _release_detector
-    detector = widescreen.build()
-    detector.detect_frame(_picture(400, 800))
-    square = detector._square_detector
-    _release_detector(detector)
-    assert detector.session is None and square.session is None
-    with pytest.raises(widescreen.module.DetectorUnavailableError):
-        detector.detect_frame(_picture(400, 800))
-    # A detector without ``release`` (the reload sentinel) still works.
-    sentinel = SimpleNamespace(session=object())
-    _release_detector(sentinel)
-    assert sentinel.session is None
+def test_int8_calibrates_a_flexible_model_at_its_own_size(widescreen):
+    from app.quantization import _model_input_contract
+    widescreen.build()
+    assert _model_input_contract(widescreen.folder / 'yolo26n-640x384.onnx') == ('images', (1, 3, 384, 640))
 
 
 # ── model library ─────────────────────────────────────────────────────────
@@ -265,7 +197,6 @@ def test_widescreen_and_square_of_one_width_are_separate_installs(library):
     library.mm._do_download_model('yolo11n', False, 640)
     result = library.mm._do_download_model('yolo11n', False, '640x384')
     assert result['model_path'] == 'models/yolo11n-640x384.onnx'
-    assert 'Install a square size' not in result['message']
     assert (library.folder / 'yolo11n-640.onnx').read_bytes() == b'640'
     rows = {row['export_size']: row for row in library.router.list_ai_models() if row['id'] == 'yolo11n' and row['installed']}
     assert rows['640x384']['variant_id'] == 'yolo11n-640x384'
@@ -289,33 +220,10 @@ def test_a_widescreen_file_is_found_without_its_record(library):
     assert variants['832x480']['path'] == 'models/yolo11n-832x480.onnx'
 
 
-def test_installing_only_a_widescreen_size_says_a_square_one_helps(library):
-    assert 'Install a square size' in library.mm._do_download_model('yolo11n', False, '640x384')['message']
-
-
 def test_activating_a_widescreen_model_saves_a_numeric_input_size(library):
     library.mm._do_download_model('yolo11n', True, '832x480')
     assert library.settings['model_path'] == 'models/yolo11n-832x480.onnx'
     assert library.settings['input_size'] == 832
-
-
-def test_a_new_square_partner_reloads_the_running_widescreen_model(library):
-    library.mm._do_download_model('yolo11n', True, '640x384')
-    library.reloads.clear()
-    library.mm._do_download_model('yolo11s', False, 640)
-    assert library.reloads == []
-    library.mm._do_download_model('yolo11n', False, 640)
-    assert library.reloads == ['models/yolo11n-640x384.onnx']
-    assert library.settings['model_path'] == 'models/yolo11n-640x384.onnx'
-
-
-def test_a_new_square_partner_drops_a_cameras_cached_widescreen_detector(library, monkeypatch):
-    key, other = ('models/yolo11n-640x384.onnx', 'l'), ('models/yolo11s-640x384.onnx', 'l')
-    library.folder.mkdir(exist_ok=True)
-    (library.folder / 'yolo11n-640.onnx').write_bytes(b'x')
-    monkeypatch.setattr(library.camera_models, '_detector_cache', {key: object(), other: object()})
-    library.camera_models.evict_camera_model_cache('models/yolo11n-640.onnx')
-    assert set(library.camera_models._detector_cache) == {other}
 
 
 def test_deleting_one_size_leaves_the_other_of_the_same_width(library):
@@ -328,32 +236,27 @@ def test_deleting_one_size_leaves_the_other_of_the_same_width(library):
     assert set(record['variants']) == {'640'} and 'height' not in record
 
 
-@pytest.mark.parametrize('used_by', ['default', 'camera', 'face'])
-def test_the_square_partner_of_a_model_in_use_cannot_be_deleted(library, used_by):
-    model = 'yolo11n-face' if used_by == 'face' else 'yolo11n'
-    stem = 'yolov11n-face' if used_by == 'face' else 'yolo11n'
-    library.settings['model_path'] = 'models/yolo11s-640.onnx'
-    library.mm._do_download_model(model, False, 640)
-    library.mm._do_download_model(model, False, '640x384')
-    path = f'models/{stem}-640x384.onnx'
-    if used_by == 'default':
-        library.settings['model_path'] = path
-    elif used_by == 'camera':
-        library.cameras.append({'id': 'camera-1', 'detection': {'model_path': path}})
-    else:
-        library.settings.update(face_enabled=True, face_model_path=path)
-    with pytest.raises(HTTPException) as refused:
-        library.mm.delete_model(model, imgsz=640)
-    assert refused.value.status_code == 400 and 'close-ups' in refused.value.detail
-    assert (library.folder / f'{stem}-640.onnx').exists()
-    # The page shows that instead of a Delete button that would be refused.
-    rows = {row['export_size']: row['used_for_close_ups'] for row in library.router.list_ai_models() if row['id'] == model and row['installed']}
-    assert rows == {640: True, '640x384': False}
-    library.settings.update(model_path='models/yolo11s-640.onnx', face_enabled=False)
-    library.cameras.clear()
-    assert not any(row.get('used_for_close_ups') for row in library.router.list_ai_models())
-    library.mm.delete_model(model, imgsz=640)
-    assert not (library.folder / f'{stem}-640.onnx').exists()
+@pytest.mark.parametrize('used_by', ['default', 'camera'])
+def test_the_square_size_can_be_deleted_beside_a_widescreen_one_in_use(library, used_by):
+    library.mm._do_download_model('yolo11n', False, 640)
+    library.mm._do_download_model('yolo11n', False, '640x384')
+    library.settings['model_path'] = 'models/yolo11n-640x384.onnx' if used_by == 'default' else 'models/yolo11s-640.onnx'
+    if used_by == 'camera':
+        library.cameras.append({'id': 'camera-1', 'detection': {'model_path': 'models/yolo11n-640x384.onnx'}})
+    library.mm.delete_model('yolo11n', imgsz=640)
+    assert not (library.folder / 'yolo11n-640.onnx').exists()
+    with pytest.raises(HTTPException):
+        library.mm.delete_model('yolo11n', imgsz='640x384')
+
+
+def test_only_a_fixed_widescreen_file_asks_for_an_update(library):
+    library.folder.mkdir(exist_ok=True)
+    _write_model(library.folder / 'yolo11n-640.onnx', 640, 640)
+    _write_model(library.folder / 'yolo11n-640x384.onnx', 640, 384)
+    _write_model(library.folder / 'yolo11n-832x480.onnx', 'width', 'height')
+    (library.folder / 'yolo11n-768x448.onnx').write_bytes(b'unreadable')
+    rows = {row['export_size']: row['update_for_close_ups'] for row in library.router.list_ai_models() if row['id'] == 'yolo11n' and row['installed']}
+    assert rows == {640: False, '640x384': True, '832x480': False, '768x448': False}
 
 
 @pytest.mark.parametrize('size', ['640x', 'wide', '640x2000', '16x16'])
@@ -380,7 +283,7 @@ def test_export_passes_height_first_to_ultralytics(tmp_path, monkeypatch):
         monkeypatch.setattr('sys.argv', command[2:])
         source = command[2].replace('from ultralytics import YOLO\n', '')
         exec(source, {'YOLO': lambda _name: model})  # noqa: S102 - the app's own export script
-        sizes.append(calls['imgsz'])
+        sizes.append((calls['imgsz'], calls.get('dynamic', False)))
         (cwd / 'yolo11n.onnx').write_bytes(b'model')
         return SimpleNamespace(returncode=0, stdout='', stderr='')
 
@@ -389,23 +292,23 @@ def test_export_passes_height_first_to_ultralytics(tmp_path, monkeypatch):
     monkeypatch.setattr(mm.subprocess, 'run', run)
     mm.export_yolo_onnx('yolo11n', tmp_path / 'a.onnx', imgsz=640)
     mm.export_yolo_onnx('yolo11n', tmp_path / 'b.onnx', imgsz='640x384')
-    assert sizes == [640, [384, 640]]
+    # Only the widescreen one takes a flexible input.
+    assert sizes == [(640, False), ([384, 640], True)]
 
 
-@pytest.mark.parametrize(('size', 'square', 'expected'), [
-    ((640, 384), 'yolo11n-640.onnx', 'models/yolo11n-640.onnx'),
-    ((640, 384), None, ''),
-    ((640, 640), None, None),
+@pytest.mark.parametrize(('size', 'flexible', 'expected'), [
+    ((640, 384), True, False),
+    ((640, 384), False, True),
+    ((640, 640), False, False),
 ])
-def test_status_names_the_model_that_runs_the_close_ups(library, monkeypatch, size, square, expected):
+def test_status_says_when_a_model_file_needs_an_update_for_close_ups(library, monkeypatch, size, flexible, expected):
     import app.ai_settings as ai_settings
     detector = SimpleNamespace(
         backend='onnx', available=True, unavailable_reason=None, active_precision='fp32',
-        active_providers=['CPUExecutionProvider'], input_width=size[0], input_height=size[1],
-        square_model_path=library.folder / square if square else None,
+        active_providers=['CPUExecutionProvider'], input_width=size[0], input_height=size[1], flexible_input=flexible,
     )
     monkeypatch.setattr(ai_settings._state, 'detector', detector)
     ai_settings.invalidate_ai_status_cache()
     status = ai_settings.detector_status({'backend': 'onnx', 'model_path': 'models/x.onnx'})
     assert status['model_input_size'] == f'{size[0]}×{size[1]}'
-    assert status['square_model_path'] == expected
+    assert status['update_for_close_ups'] is expected

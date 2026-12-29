@@ -201,12 +201,8 @@ function renderStatus(status) {
     // settings (CPU vs GPU group) applies to their host.
     safeHtml`<div><span>Device</span><strong>${status.active_device || 'N/A'}</strong></div>`,
   ];
-  // Widescreen models only (null for a square one): the square model that runs
-  // the close-ups, which would lose detail on a widescreen input.
-  if (typeof status.square_model_path === 'string') {
-    objectRows.push(status.square_model_path
-      ? safeHtml`<div><span>Close-Ups</span><strong>${status.square_model_path.split('/').pop()}</strong></div>`
-      : safeHtml`<div class="wide"><span>Close-Ups</span><strong>No square size of this model is installed, so close-ups lose some detail. Download one below; it is used automatically.</strong></div>`);
+  if (status.update_for_close_ups) {
+    objectRows.push(safeHtml`<div class="wide"><span>Close-Ups</span><strong>Tall close-ups lose some detail on this model file. Press Update on it below to fix that.</strong></div>`);
   }
   // Only surface the error row when there's an actual error -- a full-width
   // "None" row just wastes space on an otherwise healthy panel.
@@ -438,7 +434,7 @@ function downloadControlsHtml(group, installedSizes = []) {
     + `<optgroup label="Widescreen (16:9 Cameras)">${WIDESCREEN_OPTIONS.map((size) => option([size, sizeLabel(size)])).join('')}</optgroup>`;
   const key = escapeHtml(group.downloadKey);
   return `
-    <select class="model-res-select" data-model-id="${key}" aria-label="Export resolution for ${escapeHtml(group.label)}" title="Model export resolution  -  this determines the input size the model accepts. Higher = more accurate on small objects, slower inference. Widescreen = the same detail on a 16:9 camera for about 40% less work than the square size of the same width; keep a square size installed as well for close-ups.">${options}</select>
+    <select class="model-res-select" data-model-id="${key}" aria-label="Export resolution for ${escapeHtml(group.label)}" title="Model export resolution  -  this determines the input size the model accepts. Higher = more accurate on small objects, slower inference. Widescreen = the same detail on a 16:9 camera for about 40% less work than the square size of the same width.">${options}</select>
     <button class="btn-info model-action-btn" data-action="download" data-model-id="${key}" data-model-name="${escapeHtml(group.id)}" data-model-family="${escapeHtml(group.info.family || 'object')}" title="Install this model. It will not change the default model - press Use afterwards to switch to it, or assign it to a camera on Camera Models."${preferred === undefined ? ' disabled' : ''}>⬇ Download</button>`;
 }
 
@@ -466,7 +462,7 @@ function renderVariantRow(m) {
   const key = escapeHtml(m.variant_id || m.id);
   const family = escapeHtml(m.family || 'object');
   const common = `data-model-id="${key}" data-model-name="${escapeHtml(m.id)}" data-model-family="${family}" data-model-size="${escapeHtml(String(variantSize(m) || ''))}"`;
-  const hasUpdate = modelUpdateMap[m.id]?.update_available === true;
+  const hasUpdate = modelUpdateMap[m.id]?.update_available === true || m.update_for_close_ups === true;
   const canDelete = m.can_delete !== false;
   const updateBtn = hasUpdate
     ? `<button class="btn-warning model-action-btn" data-action="update" ${common}>↻ Update</button>`
@@ -478,7 +474,7 @@ function renderVariantRow(m) {
     actionsHtml = `
       ${m.active ? '<button class="btn-success model-action-btn" disabled>✓ In Use</button>' : `<button class="btn-success model-action-btn" data-action="use" ${common} data-model-path="${escapeHtml(m.path)}">▶ Use</button>`}
       ${updateBtn}
-      ${m.used_for_close_ups ? '' : `<button class="btn-danger model-action-btn" data-action="delete" ${common}>✕ Delete</button>`}`;
+      <button class="btn-danger model-action-btn" data-action="delete" ${common}>✕ Delete</button>`;
   }
   const sizeText = m.size_bytes ? `${(m.size_bytes / 1048576).toFixed(0)} MB` : '';
   const meta = [sizeText, m.installed_version ? `v${m.installed_version}` : ''].filter(Boolean).join(' · ');
@@ -488,7 +484,7 @@ function renderVariantRow(m) {
         <div class="model-variant-title">
           <strong>${variantSize(m) ? escapeHtml(sizeLabel(variantSize(m))) : 'Default size'}</strong>
           ${m.active ? '<span class="model-status model-status-active">● Active</span>' : ''}
-          ${m.used_for_close_ups ? '<span class="model-status model-status-installed" title="A widescreen model in use runs its close-ups on this one, so it cannot be deleted.">Used for Close-Ups</span>' : ''}
+          ${m.update_for_close_ups ? '<span class="model-badge model-badge-update" title="Made by an earlier version. Press Update to give tall close-ups their full detail back.">Update for Close-Ups</span>' : ''}
           ${meta ? `<span class="model-version">${escapeHtml(meta)}</span>` : ''}
         </div>
         ${modelExportInfoHtml(m.export_info)}

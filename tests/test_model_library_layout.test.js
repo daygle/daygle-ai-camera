@@ -112,36 +112,41 @@ test('widescreen sizes are offered, shown and acted on by their full size', asyn
   }
 });
 
-test('a model used for close-ups says so instead of offering Delete', async () => {
-  const page = await modelsPage([
-    row('yolo26s', 'yolo26s-new'),
-    row('yolo26s', 'yolo26s-640x384', { installed: true, active: true, can_delete: false, exported_imgsz: 640, export_size: '640x384', used_for_close_ups: false }),
-    row('yolo26s', 'yolo26s-640', { installed: true, can_delete: true, exported_imgsz: 640, export_size: 640, used_for_close_ups: true }),
-    row('yolo26s', 'yolo26s-1024', { installed: true, can_delete: true, exported_imgsz: 1024, export_size: 1024, used_for_close_ups: false }),
-  ]);
+test('a widescreen file that cannot take tall close-ups offers an update', async () => {
+  const page = await loadPage('models.html', {
+    url: 'http://camera.test/models',
+    api: {
+      'GET /api/settings/ai': { mode: 'ONNX ACTIVE', update_for_close_ups: true },
+      'GET /api/settings/ai/models': [
+        row('yolo26s', 'yolo26s-new'),
+        row('yolo26s', 'yolo26s-640x384', { installed: true, active: true, can_delete: false, exported_imgsz: 640, export_size: '640x384', update_for_close_ups: true }),
+        row('yolo26s', 'yolo26s-640', { installed: true, can_delete: true, exported_imgsz: 640, export_size: 640, update_for_close_ups: false }),
+      ],
+      'POST /api/settings/ai/update-model': { ok: true, message: 'Updated.' },
+    },
+  });
   try {
-    const [, square, spare] = page.$$('#model-card-yolo26s .model-variant-row');
-    assert.match(square.textContent, /Used for Close-Ups/);
-    assert.equal(square.querySelector('[data-action="delete"]'), null);
-    assert.ok(square.querySelector('[data-action="use"]'), 'it can still be switched to');
-    assert.doesNotMatch(spare.textContent, /Used for Close-Ups/);
-    assert.ok(spare.querySelector('[data-action="delete"]'));
+    assert.match(page.text('#objectStatusPanel'), /Press Update/);
+    const [wide, square] = page.$$('#model-card-yolo26s .model-variant-row');
+    assert.match(wide.textContent, /Update for Close-Ups/);
+    assert.equal(square.querySelector('[data-action="update"]'), null);
+    assert.ok(square.querySelector('[data-action="delete"]'), 'no other model needs the square one');
+    page.click('#model-card-yolo26s [data-action="update"]');
+    await page.settle();
+    assert.equal(page.requestsTo('POST', '/api/settings/ai/update-model')[0].body.imgsz, '640x384');
   } finally {
     page.close();
   }
 });
 
-test('the status card says which model runs the close-ups of a widescreen one', async () => {
-  const text = async (square_model_path) => {
-    const page = await loadPage('models.html', {
-      url: 'http://camera.test/models',
-      api: { 'GET /api/settings/ai': { mode: 'ONNX ACTIVE', square_model_path }, 'GET /api/settings/ai/models': MODELS },
-    });
-    try { return page.text('#objectStatusPanel'); } finally { page.close(); }
-  };
-  assert.match(await text('models/yolo26s-640.onnx'), /Close-Ups\s*yolo26s-640\.onnx/);
-  assert.match(await text(''), /No square size of this model is installed/);
-  assert.doesNotMatch(await text(null), /Close-Ups/);
+test('an up-to-date widescreen model says nothing about close-ups', async () => {
+  const page = await modelsPage();
+  try {
+    assert.doesNotMatch(page.text('#objectStatusPanel'), /Close-Ups/);
+    assert.equal(page.$('#model-card-yolo26s [data-action="update"]'), null);
+  } finally {
+    page.close();
+  }
 });
 
 test('with nothing installed the catalog is the whole library', async () => {

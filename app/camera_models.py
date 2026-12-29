@@ -239,13 +239,12 @@ def clear_camera_model_cache() -> None:
 
 
 def evict_camera_model_cache(model_path: Any) -> None:
-    """Drop cached detectors running ``model_path`` (file deleted or replaced),
-    also as the square partner of a widescreen model."""
-    from app.model_management import _is_square_partner_of, _normalise_model_path, _same_model_path
+    """Drop cached detectors running ``model_path`` (file deleted or replaced)."""
+    from app.model_management import _normalise_model_path, _same_model_path
     target = _normalise_model_path(model_path)
     with _cache_lock:
         for key in list(_detector_cache):
-            if _same_model_path(key[0], target) or _is_square_partner_of(key[0], target):
+            if _same_model_path(key[0], target):
                 _detector_cache.pop(key, None)
 
 
