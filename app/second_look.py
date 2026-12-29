@@ -28,6 +28,8 @@ import math
 from typing import Any
 from collections.abc import Callable
 
+from app.box_geometry import box_iou
+
 logger = logging.getLogger('daygle.ai.detection')
 
 # The full-frame pass runs at ``threshold * FLOOR_RATIO`` (never below
@@ -61,20 +63,6 @@ def second_look_floor(threshold: float) -> float:
     """Confidence the full-frame pass runs at so near-misses are kept."""
     threshold = float(threshold)
     return min(threshold, max(MIN_FLOOR, threshold * FLOOR_RATIO))
-
-
-def _iou(a: dict[str, float], b: dict[str, float]) -> float:
-    ax1, ay1 = a['x'], a['y']
-    ax2, ay2 = ax1 + a['width'], ay1 + a['height']
-    bx1, by1 = b['x'], b['y']
-    bx2, by2 = bx1 + b['width'], by1 + b['height']
-    iw = min(ax2, bx2) - max(ax1, bx1)
-    ih = min(ay2, by2) - max(ay1, by1)
-    if iw <= 0 or ih <= 0:
-        return 0.0
-    inter = iw * ih
-    union = a['width'] * a['height'] + b['width'] * b['height'] - inter
-    return inter / union if union > 0 else 0.0
 
 
 def _box(value: Any) -> dict[str, float] | None:
@@ -133,7 +121,7 @@ def _best_match(
             'width': local['width'] * rw,
             'height': local['height'] * rh,
         }
-        if _iou(mapped, candidate_box) < MATCH_IOU:
+        if box_iou(mapped, candidate_box) < MATCH_IOU:
             continue
         try:
             confidence = float(det.get('confidence') or 0)

@@ -94,9 +94,9 @@ def test_empty_detections_returns_empty_without_error():
 
 def test_iou_basic():
     a = {'x': 0.0, 'y': 0.0, 'width': 1.0, 'height': 1.0}
-    assert ot._iou(a, a) == 1.0
+    assert ot.box_geometry.box_iou(a, a) == 1.0
     disjoint = {'x': 0.9, 'y': 0.9, 'width': 0.05, 'height': 0.05}
-    assert ot._iou(a, disjoint) < 0.01
+    assert ot.box_geometry.box_iou(a, disjoint) < 0.01
 
 
 # ---------------------------------------------------------------------------

@@ -17,8 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.box_geometry import box_iou
 from app.label_groups import DEFAULT_LABEL_GROUPS
-from app.object_tracking import _iou
 from app.zone_schema import canonical_label
 
 # The built-in animal labels, not the editable ``animal`` group: renaming or
@@ -95,7 +95,7 @@ def covering_animal(
         if not animal_shaped and not _closer_look_saw_animal(person, other):
             continue
         try:
-            overlap = _iou(_box(person), _box(other))
+            overlap = box_iou(_box(person), _box(other))
         except (TypeError, ValueError, AttributeError):
             continue
         if overlap >= PERSON_ANIMAL_IOU and (best is None or _confidence(other) > _confidence(best)):

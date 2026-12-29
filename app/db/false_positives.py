@@ -302,7 +302,7 @@ class FalsePositivesMixin:
                 (int(event_id),),
             ).fetchall()]
             for recording_id in recording_ids:
-                for old, new in pairs.items():
+                for old in pairs:
                     still_there = db.execute(
                         """SELECT 1 FROM detections d JOIN events e ON e.id = d.event_id
                            WHERE (e.recording_id = ? OR e.id = (SELECT event_id FROM recordings WHERE id = ?))
