@@ -124,7 +124,9 @@ function libraryFilterWindow(state, now = new Date()) {
   const range = state.range || 'today';
   if (range === 'custom') {
     const from = libraryLocalBoundary(state.dateFrom, state.timeFrom, false);
-    const to = libraryLocalBoundary(state.dateTo, state.timeTo, true);
+    // The picker's last value, 23:55, stands for the end of the day: taken
+    // literally it would leave out the last minutes.
+    const to = libraryLocalBoundary(state.dateTo, state.timeTo === LIBRARY_TIME_TO_DEFAULT ? '' : state.timeTo, true);
     return { since: from ? from.toISOString() : '', until: to ? to.toISOString() : '' };
   }
   if (range === '24h') return { since: new Date(now.getTime() - 24 * 3600 * 1000).toISOString(), until: '' };

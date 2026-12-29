@@ -34,6 +34,13 @@
       const body = await api(`/api/unknown-faces?status=pending&limit=${PAGE_SIZE}&offset=${offset}`);
       faces = body.faces || [];
       total = body.total || 0;
+      if (!faces.length && total > 0 && offset > 0) {
+        // The last face on the last page was just handled: show the page
+        // before it instead of an empty queue.
+        offset = Math.floor((total - 1) / PAGE_SIZE) * PAGE_SIZE;
+        await loadFaces();
+        return;
+      }
     } catch (err) {
       message.textContent = err.message || 'Failed to load unknown faces.';
       faces = [];

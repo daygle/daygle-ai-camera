@@ -48,8 +48,8 @@ const els = {
 // a manual refresh.
 const TIMELINE_FILTER_TIME_FROM_DEFAULT = '00:00';
 // Minute resolution is 5 minutes (shared with /recordings, /sounds and
-// /zones), so 23:55 is the latest valid value that still pins to the end
-// of the day.
+// /zones), so 23:55 is the latest value the picker offers. It stands for the
+// end of the day: see getTimeRangeConfig().
 const TIMELINE_FILTER_TIME_TO_DEFAULT = '23:55';
 
 function renderTimelineTimeSelect(mountId, defaultValue) {
@@ -140,7 +140,9 @@ function getTimeRangeConfig() {
   // `<input type="time">` element which rendered in the viewer's locale
   // (often 12-hour even when 24h is preferred).
   const fromSeconds = parseTimeInput(timeSelectValue(els.fromTime) || TIMELINE_FILTER_TIME_FROM_DEFAULT, 0);
-  const toRaw = parseTimeInput(timeSelectValue(els.toTime) || TIMELINE_FILTER_TIME_TO_DEFAULT, DAY_SECONDS);
+  const toValue = timeSelectValue(els.toTime) || TIMELINE_FILTER_TIME_TO_DEFAULT;
+  // Taken literally, 23:55 would hide the last five minutes of every day.
+  const toRaw = toValue === TIMELINE_FILTER_TIME_TO_DEFAULT ? DAY_SECONDS : parseTimeInput(toValue, DAY_SECONDS);
   const toSeconds = Math.min(toRaw <= fromSeconds ? fromSeconds + 3600 : toRaw, DAY_SECONDS);
   const totalSeconds = toSeconds - fromSeconds;
   const totalHours = totalSeconds / 3600;
@@ -1129,7 +1131,7 @@ async function playRecording(recordingId, updateHistory = true) {
 
   if (els.clipPlayerTitle) els.clipPlayerTitle.textContent = `Recording #${recording.id}`;
   if (els.videoModalSubtitle) {
-    const started = recording.started_at ? recording.started_at.replace('T', ' ').slice(0, 19) : '';
+    const started = formatDateTime(recording.started_at);
     els.videoModalSubtitle.textContent = started ? `Recording captured ${started}.` : 'Watch a recording and review its detection details.';
   }
 
