@@ -353,7 +353,7 @@ Models are stored under `models/`. Nothing is downloaded for you: a new install 
 ### Per-camera model assignment
 
 - Open **Models → Camera Models** (`/models/cameras`) to give any camera its own object-detection model. A quiet driveway can run a fast nano model while a busy yard gets a larger one, and cameras without an assignment keep following the default model from `/models`.
-- Use the **Assign Model** column to pick an installed model, then **Assign** / **Change** to switch, or **Unassign** to return the camera to the default. Changes apply on the camera's next detection cycle - no reload or restart needed.
+- Pick an installed model in the camera's **Model** column, or **Default** to return the camera to the default. The change saves as soon as you pick it and applies on the camera's next detection cycle - no reload or restart needed.
 - Assignments use the same runtime tuning (device, precision, threads) as the default detector. Face models are not assignable here - they run in the separate face-detection pass set up on **Face Models** and **Settings**.
 
 ### Sound detection

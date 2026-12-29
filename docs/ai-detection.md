@@ -18,16 +18,15 @@ zone rules, see [motion-detection.md](motion-detection.md).
 The status card at the top of **Object Models** shows the live detector state
 and quick diagnostic actions.
 
-- **Current Backend** - the execution backend that is actually loaded (for
-  example CPU or CUDA).
+- **Object Detection** - *Running*, *Disabled*, *Model missing* or *Model
+  failed*.
 - **Model** - the active model name and its file path.
-- **Model Exists** / **ONNX Runtime Installed** / **Detector Loaded** - health
-  checks that must all read *Yes* for detection to run.
-- **Mode** - the detector's current operating mode.
-- **Model Resolution** - the input size the loaded model expects.
+- **Resolution** - the input size the loaded model expects.
 - **Precision** - the precision actually running. If a requested precision
   fell back (for example INT8 or FP16 dropping to FP32), the requested value is
   shown alongside so silent fallbacks are visible.
+- **Device** - the device inference is actually running on (for example CPU or
+  CUDA), so a fallback from the GPU shows here.
 - **Last Detector Error** - only shown when there is an error to report.
 
 Action buttons:
@@ -89,8 +88,8 @@ Models are stored under `models/` alongside the label file `models/coco.names`
 
 ### Loaded labels
 
-The **Loaded Labels** section lists the object classes the current detector can
-identify, loaded from `models/coco.names`.
+The **Objects** page (`/detection`) lists the object classes the current
+detector can identify, loaded from `models/coco.names`.
 
 ### Umbrella group labels
 
@@ -162,9 +161,9 @@ automatically, and any reload warning is surfaced in the Status panel.
 
 ### Primary settings
 
-- **AI Enabled** - master toggle for AI object detection. When disabled, live AI
-  detection is skipped and the status panel reports *AI DISABLED*. Default:
-  Enabled.
+- **Object Detection** - master toggle for AI object detection. When disabled,
+  live AI detection is skipped and the status card on Object Models reads
+  *Disabled*. Default: Enabled.
 - **Device** - inference device. *Auto* detects a CUDA GPU at startup and falls
   back to CPU; *GPU (CUDA)* forces the GPU; *CPU* forces CPU. INT8 precision
   always runs on CPU regardless of this setting. Default: Auto.
@@ -510,7 +509,7 @@ before changing thresholds or rules.
   high, try INT8 precision (biggest CPU win) or a smaller resolution. Raise
   Concurrent Cameras above 1 only if you have spare cores.
 - **NVIDIA GPU host** - install the NVIDIA driver and `onnxruntime-gpu` (see the
-  README), set Device to *Auto* or *CUDA*, and confirm *Current Backend* reads
+  README), set Device to *Auto* or *CUDA*, and confirm *Device* reads
   CUDA in the Object Models status card. FP16 precision and CUDA IO Binding can further reduce
   latency. Use **GPU Memory Limit** to leave headroom on shared GPUs.
 - **Accuracy over speed** - move up a model size (m/l/x) and/or a higher export
