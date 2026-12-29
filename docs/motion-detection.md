@@ -516,7 +516,9 @@ near-misses. Individual zone rules still apply their own thresholds later.
 Every other sub-threshold detection is dropped, so nothing below the threshold
 reaches the overlay, events or alerts. At most two near-misses are re-checked per
 cycle (strongest first), so the extra cost is at most four inferences, and only
-on cycles that have a near-miss. It composes with Low-Light Enhancement (the
+on cycles that have a near-miss. One that failed in the last 10 seconds and has
+not moved goes behind the others, so parked cars do not keep a fainter subject
+from being re-checked. It composes with Low-Light Enhancement (the
 re-check uses the enhanced frame) and with Region Boost / Tiling.
 
 Default: `Disabled`

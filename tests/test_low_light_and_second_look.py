@@ -193,8 +193,8 @@ def test_rejections_are_reported_with_their_reason():
     assert out == []
     reasons = sorted(item['reason'] for item in rejected)
     assert reasons == [
-        'Below threshold (0.35 < 0.50); Second Look re-checks only the 1 strongest',
-        'Below threshold (0.40 < 0.50); Second Look re-checks only the 1 strongest',
+        'Below threshold (0.35 < 0.50); Second Look re-checks only 1 at a time',
+        'Below threshold (0.40 < 0.50); Second Look re-checks only 1 at a time',
         'Below threshold (0.45 < 0.50); Second Look zoomed in and scored 0.30',
     ]
 

@@ -18,13 +18,17 @@ lands between that floor and the real threshold is re-checked:
 Everything still under the threshold after that is dropped, so downstream code
 sees exactly what it saw before, plus the confirmed near-misses. The cost is
 two extra inferences per candidate, capped at ``MAX_CANDIDATES`` per cycle and
-spent on the strongest candidates first. Off by default
-(``object_detection_second_look``).
+spent on the strongest candidates first. A candidate that just failed the
+re-check goes behind the others while it stays in the same place, so two parked
+cars cannot use up every cycle and keep a fainter cat from being looked at. Off
+by default (``object_detection_second_look``).
 """
 from __future__ import annotations
 
 import logging
 import math
+import threading
+import time
 from typing import Any
 from collections.abc import Callable
 
@@ -51,6 +55,17 @@ MIN_CROP_FRACTION = 0.15
 # A re-check detection counts as the same object when its box overlaps the
 # candidate by at least this IoU.
 MATCH_IOU = 0.3
+
+# Two boxes of one label this alike, at different times, are an object that has
+# not moved.
+SAME_PLACE_IOU = 0.6
+
+# How long a failed re-check puts a candidate behind the others.
+FAILED_MEMORY_SECONDS = 10.0
+
+_failed_lock = threading.Lock()
+# camera id -> [(label, box, when it failed)]
+_failed: dict[str, list[tuple[str, dict[str, float], float]]] = {}
 
 
 def second_look_enabled(live_settings: dict[str, Any]) -> bool:
@@ -132,6 +147,44 @@ def _best_match(
     return best_confidence, best_box
 
 
+def _failed_at(failures: list[tuple[str, dict[str, float], float]], det: dict[str, Any]) -> float:
+    """When an object in this place last failed the re-check; 0 when it has not."""
+    box = _box(det.get('box'))
+    label = str(det.get('label') or '').strip().lower()
+    if box is None:
+        return 0.0
+    return max((
+        when for failed_label, failed_box, when in failures
+        if failed_label == label and box_iou(failed_box, box) >= SAME_PLACE_IOU
+    ), default=0.0)
+
+
+def _recent_failures(camera_id: Any) -> list[tuple[str, dict[str, float], float]]:
+    if camera_id is None:
+        return []
+    with _failed_lock:
+        recent = [item for item in _failed.get(str(camera_id), []) if time.monotonic() - item[2] < FAILED_MEMORY_SECONDS]
+        _failed[str(camera_id)] = recent
+        return list(recent)
+
+
+def _remember_result(camera_id: Any, label: str, box: dict[str, float], *, failed: bool) -> None:
+    if camera_id is None:
+        return
+    with _failed_lock:
+        others = [
+            item for item in _failed.get(str(camera_id), [])
+            if item[0] != label or box_iou(item[1], box) < SAME_PLACE_IOU
+        ]
+        _failed[str(camera_id)] = [*others, (label, box, time.monotonic())] if failed else others
+
+
+def reset() -> None:
+    """Forget every failed re-check (test helper)."""
+    with _failed_lock:
+        _failed.clear()
+
+
 def confirm_borderline_detections(
     detector: Any,
     frame: Any,
@@ -143,6 +196,7 @@ def confirm_borderline_detections(
     rejected: list[dict[str, Any]] | None = None,
     ai_confirmed: Callable[[dict[str, Any]], bool] | None = None,
     ai_submit: Callable[[dict[str, Any]], Any] | None = None,
+    camera_id: Any = None,
 ) -> list[dict[str, Any]]:
     """Re-check detections scoring below ``threshold`` and keep the confirmed.
 
@@ -160,7 +214,11 @@ def confirm_borderline_detections(
     candidate the vision model recently confirmed at that place pass without
     the re-check (scored at ``threshold``, its detector score kept as
     ``detector_confidence``), and ``ai_submit`` receives each candidate the
-    re-check still rejects, for the model to look at in the background.
+    re-check still rejects, for the model to look at in the background. A
+    candidate that passes this way does not count towards ``max_candidates``.
+
+    With ``camera_id``, candidates that failed the re-check in the last
+    ``FAILED_MEMORY_SECONDS`` and have not moved go last, longest ago first.
     """
     threshold = float(threshold)
     kept: list[dict[str, Any]] = []
@@ -202,9 +260,27 @@ def confirm_borderline_detections(
         # Not a watched label in a watched zone: never worth a re-check, and not
         # worth logging either (it is noise this camera does not care about).
         borderline = relevant
-    borderline.sort(key=lambda det: float(det.get('confidence') or 0), reverse=True)
+    if ai_confirmed is not None:
+        unconfirmed = []
+        for det in borderline:
+            try:
+                confirmed_by_ai = ai_confirmed(det)
+            except Exception:  # noqa: BLE001 - an optional hint; fall back to the re-check
+                confirmed_by_ai = False
+            if confirmed_by_ai:
+                kept.append({
+                    **det,
+                    'detector_confidence': float(det.get('confidence') or 0),
+                    'confidence': round(max(float(det.get('confidence') or 0), threshold), 4),
+                    'ai_near_miss': True,
+                })
+            else:
+                unconfirmed.append(det)
+        borderline = unconfirmed
+    failures = _recent_failures(camera_id)
+    borderline = sorted(borderline, key=lambda det: (_failed_at(failures, det), -float(det.get('confidence') or 0)))
     for det in borderline[max_candidates:]:
-        _reject(det, f'Second Look re-checks only the {max_candidates} strongest')
+        _reject(det, f'Second Look re-checks only {max_candidates} at a time')
 
     import numpy as np
 
@@ -219,25 +295,13 @@ def confirm_borderline_detections(
             # miss instead of leaving an unexplained gap.
             _reject(det, 'no usable box or label to re-check')
             continue
-        if ai_confirmed is not None:
-            try:
-                confirmed_by_ai = ai_confirmed(det)
-            except Exception:  # noqa: BLE001 - an optional hint; fall back to the re-check
-                confirmed_by_ai = False
-            if confirmed_by_ai:
-                kept.append({
-                    **det,
-                    'detector_confidence': float(det.get('confidence') or 0),
-                    'confidence': round(max(float(det.get('confidence') or 0), threshold), 4),
-                    'ai_near_miss': True,
-                })
-                continue
         region = _crop_region(candidate_box)
         rx, ry, rw, rh = region
         x1, y1 = int(rx * frame_w), int(ry * frame_h)
         x2, y2 = int((rx + rw) * frame_w), int((ry + rh) * frame_h)
         if x2 - x1 < 8 or y2 - y1 < 8:
             _reject(det, 'too small for Second Look')
+            _remember_result(camera_id, label, candidate_box, failed=True)
             continue
         crop = frame[y1:y2, x1:x2]
         # The crop's own pixel bounds, so mapped boxes line up exactly.
@@ -263,6 +327,7 @@ def confirm_borderline_detections(
             label, float(det.get('confidence') or 0), crop_confidence, mirror_confidence,
             combined, threshold, 'kept' if confirmed else 'dropped',
         )
+        _remember_result(camera_id, label, candidate_box, failed=not confirmed)
         if not confirmed:
             if combined >= threshold:
                 _reject(det, 'Second Look did not find the same object in both views')

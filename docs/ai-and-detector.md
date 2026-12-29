@@ -117,6 +117,10 @@ zoomed in), the crop is shown to the AI model in the background:
   detector's own score as `detector_confidence`;
 - a "no" is remembered for 60 seconds, so the same shadow is not asked about
   every cycle;
+- an object that has not moved and gets the same answer again, such as a parked
+  car, is remembered twice as long each time, up to 10 minutes. After the first
+  20 or 60 seconds only a near-miss in the same place counts as that object, so
+  anything else nearby is still asked about;
 - at most one request per camera every 3 seconds, at background priority,
   so it never delays alerts, and the detection loop never waits for it.
 
