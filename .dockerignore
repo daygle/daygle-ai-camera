@@ -12,8 +12,9 @@ __pycache__
 coverage
 data
 node_modules
-models/*.onnx
-models/*.pt
+# Downloaded models of every kind; only the label files ship in the image.
+models/*
+!models/*.names
 docs/
 tests/
 .github/

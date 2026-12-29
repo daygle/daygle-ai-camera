@@ -106,6 +106,32 @@ function arcfacePage(models, status = { enabled: true, model_path: '/models/w600
   });
 }
 
+test('an old success message does not clear the message of the next action', async () => {
+  const model = { id: 'buffalo', label: 'Buffalo L', installed: true, active: false };
+  const page = await arcfacePage([model]);
+  try {
+    // Hold the page's 5s clean-up timers so the test decides when they run.
+    const timers = new Map();
+    const { setTimeout: realSet, clearTimeout: realClear } = page.window;
+    page.window.setTimeout = (fn, ms, ...rest) => {
+      const id = realSet(ms === 5000 ? () => {} : fn, ms === 5000 ? 0 : ms, ...rest);
+      if (ms === 5000) timers.set(id, fn);
+      return id;
+    };
+    page.window.clearTimeout = (id) => { timers.delete(id); realClear(id); };
+    page.route('POST /api/settings/face-recognition/embedding-models/buffalo/select', { models: [model] });
+    const button = page.$('#arcfaceModelList button[data-action="select"]');
+    page.click(button);
+    await page.settle();
+    assert.equal(timers.size, 1);
+    page.window.eval("setModelMessage('buffalo', 'Downloading…', 'loading')");
+    for (const fn of timers.values()) fn();
+    assert.equal(page.text('#model-card-buffalo .model-card-message'), 'Downloading…');
+  } finally {
+    page.close();
+  }
+});
+
 test('face recognition names the active model by its label, else its file', async () => {
   let page = await arcfacePage([{ id: 'buffalo', label: 'Buffalo L', installed: true, active: true }]);
   try {

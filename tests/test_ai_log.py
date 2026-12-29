@@ -513,8 +513,8 @@ def test_delete_model_validation_rejections_write_no_records(tmp_path, monkeypat
 def test_registry_read_failure_reaches_the_ai_log(tmp_path, monkeypatch, caplog):
     mm, events = _mm_recorder(monkeypatch)
     # Point the registry at the sandbox, never at the repo's real
-    # models/installed.json.
-    monkeypatch.setattr(mm, 'BASE_DIR', tmp_path)
+    # models/installed.json. The path is built from MODELS_DIR, not BASE_DIR.
+    monkeypatch.setattr(mm, 'MODELS_DIR', tmp_path / 'models')
     monkeypatch.setattr(mm, '_export_info_cache', {})
     registry = mm._installed_models_path()
     registry.parent.mkdir(parents=True, exist_ok=True)

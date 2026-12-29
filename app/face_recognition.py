@@ -227,6 +227,11 @@ class FaceMatcher:
             except ValueError as exc:
                 logger.warning('FaceMatcher skipping corrupt embedding %s: %s', row.get('face_id'), exc)
                 continue
+            if not np.isfinite(vec).all():
+                # One NaN score wins argmax and passes ``score < threshold``, so
+                # a single such row would be "recognised" in every face.
+                logger.warning('FaceMatcher skipping corrupt embedding %s: not finite', row.get('face_id'))
+                continue
             vectors.append(normalize_embedding(vec))
             self.person_ids.append(int(row['person_id']))
             self.names.append(str(row['person_name']))
@@ -253,13 +258,14 @@ class FaceMatcher:
 
         ``query`` is any embedding vector (it is normalised here, so callers may
         pass a raw model output). Returns ``None`` when the store is empty, when
-        the query dimensionality does not match the enrolled vectors, or when
-        the best cosine score is below ``threshold``.
+        the query dimensionality does not match the enrolled vectors, when the
+        query holds a value that is not a number, or when the best cosine
+        score is below ``threshold``.
         """
         if self.is_empty:
             return None
         vec = normalize_embedding(query)
-        if vec.shape[0] != self.matrix.shape[1]:
+        if vec.shape[0] != self.matrix.shape[1] or not np.isfinite(vec).all():
             return None
         scores = self.matrix @ vec
         best_index = int(np.argmax(scores))
@@ -491,6 +497,8 @@ class FaceEmbedder:
             )
         tensor = self.preprocess(face_bgr)
         vector = self._embed_tensor(tensor)
+        if not np.isfinite(vector).all():
+            raise ValueError('The face embedding model returned a result that is not a number')
         if self._embedding_dim is None:
             self._embedding_dim = int(vector.shape[0])
         return vector

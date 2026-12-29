@@ -124,6 +124,24 @@ test('Apply re-reads every filter and refetches, Enter applies the search, Reset
   }
 });
 
+test('Apply and Reset leave a paused live tail paused', async () => {
+  const page = await logPage();
+  try {
+    page.eventSources[0].open();
+    page.click('#liveBtn');
+    for (const button of ['#applyFiltersBtn', '#clearFiltersBtn']) {
+      page.click(button);
+      await page.settle();
+      assert.equal(page.text('#liveStatus'), 'Paused');
+      assert.equal(page.eventSources.length, 1, `${button} opened a stream`);
+    }
+    page.click('#liveBtn');
+    assert.equal(page.eventSources.length, 2, 'Resume still works');
+  } finally {
+    page.close();
+  }
+});
+
 test('the live list keeps the newest 500 rows and scrolls to the top', async () => {
   const page = await logPage();
   try {

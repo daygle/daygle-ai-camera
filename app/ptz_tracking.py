@@ -395,6 +395,9 @@ _states: dict[str, _CameraState] = {}
 # KV read), written only when a camera actually enters or leaves the set.
 _OFF_HOME_KEY = 'ptz_off_home'
 _off_home: set[str] | None = None
+# Changes made while the stored set could not be read. They are applied to it
+# once it can be: writing them alone would erase every other camera's mark.
+_off_home_pending: dict[str, bool] = {}
 # Only the entries that existed when this process first loaded the set: those
 # are the cameras a PREVIOUS process left away from home. Cameras this process
 # moves are tracked in ``_off_home`` too, but they already have their own live
@@ -403,19 +406,34 @@ _startup_recovery: set[str] = set()
 
 
 def _load_off_home_locked() -> set[str]:
+    """The cameras away from home; read again next time if the read fails."""
     global _off_home
     if _off_home is not None:
         return _off_home
-    _off_home = set()
     try:
         raw = _state.database.get_setting(_OFF_HOME_KEY)
-    except Exception as exc:  # noqa: BLE001 - no DB yet / locked: nothing to recover
+    except Exception as exc:  # noqa: BLE001 - no DB yet / locked: tried again on the next call
         logger.debug('PTZ off-home state load failed: %s', exc)
-        return _off_home
-    if isinstance(raw, list):
-        _off_home = {str(camera_id) for camera_id in raw if str(camera_id)}
-    _startup_recovery.update(_off_home)
+        return {camera_id for camera_id, away in _off_home_pending.items() if away}
+    stored = {str(camera_id) for camera_id in raw if str(camera_id)} if isinstance(raw, list) else set()
+    _startup_recovery.update(stored - _off_home_pending.keys())
+    _off_home = set(stored)
+    for camera_id, away in _off_home_pending.items():
+        (_off_home.add if away else _off_home.discard)(camera_id)
+    _off_home_pending.clear()
+    if _off_home != stored:
+        _save_off_home_locked(_off_home)
     return _off_home
+
+
+def _save_off_home_locked(known: set[str]) -> None:
+    try:
+        _state.database.set_setting(
+            _OFF_HOME_KEY, sorted(known),
+            time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime()),
+        )
+    except Exception as exc:  # noqa: BLE001 - recovery is best-effort
+        logger.debug('PTZ off-home state save failed: %s', exc)
 
 
 def _set_off_home_locked(camera_id: str, off_home: bool) -> None:
@@ -424,19 +442,16 @@ def _set_off_home_locked(camera_id: str, off_home: bool) -> None:
     # Either way start-up recovery is over: the camera is home, or this process
     # moved it and its own return-home timer now decides.
     _startup_recovery.discard(camera_id)
+    if _off_home is None:
+        _off_home_pending[camera_id] = off_home
+        return
     if (camera_id in known) == off_home:
         return
     if off_home:
         known.add(camera_id)
     else:
         known.discard(camera_id)
-    try:
-        _state.database.set_setting(
-            _OFF_HOME_KEY, sorted(known),
-            time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime()),
-        )
-    except Exception as exc:  # noqa: BLE001 - recovery is best-effort
-        logger.debug('PTZ off-home state save failed: %s', exc)
+    _save_off_home_locked(known)
 
 
 def _recover_off_home_locked(

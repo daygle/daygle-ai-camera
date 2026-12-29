@@ -352,6 +352,10 @@ class _YamnetBackend:
                 had_tflite = _YAMNET_TFLITE_PATH.exists()
                 had_csv = _YAMNET_CLASS_MAP_PATH.exists()
                 try:
+                    # ``_ensure_asset`` keeps a file that exists. One left by a
+                    # reload that was killed is an old download, not this one.
+                    tmp_tflite.unlink(missing_ok=True)
+                    tmp_csv.unlink(missing_ok=True)
                     self._ensure_asset(tmp_tflite, _YAMNET_TFLITE_URL, 'YAMNet TFLite model (update)')
                     self._ensure_asset(tmp_csv, _YAMNET_CLASS_MAP_URL, 'YAMNet class map (update)')
                     class_names = self._load_class_names(tmp_csv)
@@ -1082,6 +1086,19 @@ class SoundDetector:
             broker.close()
 
     def _run_ingest(self) -> None:
+        """Run :meth:`_consume_ingest`, reporting an unexpected error as the
+        status and starting again after 5s, as the RTSP source does. Without
+        this the thread died with its status still ``listening``."""
+        while not self._stop_event.is_set():
+            try:
+                self._consume_ingest()
+                return
+            except Exception as exc:  # noqa: BLE001 - the monitor thread reports the error as its status
+                logger.error('Sound monitor ingest error: %s', exc)
+                self._set_status(f'error: {exc}')
+            self._stop_event.wait(5.0)
+
+    def _consume_ingest(self) -> None:
         """Consume PCM-WAV audio segments produced by the shared per-camera
         ingest, so sound detection adds no extra RTSP connection.
 
@@ -1185,7 +1202,8 @@ class SoundDetector:
                     logger.debug('Sound monitor read an empty audio segment %s', path)
                     continue
                 last_ts = max(last_ts, mtime)
-                audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+                # A file cut short can end in half a sample, which frombuffer rejects.
+                audio = np.frombuffer(frames, dtype=np.int16, count=len(frames) // 2).astype(np.float32) / 32768.0
                 if not audio.size:
                     continue
                 buffer = np.concatenate((buffer, audio)) if buffer.size else audio

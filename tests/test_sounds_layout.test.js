@@ -102,3 +102,37 @@ test('rows pick the camera; the camera dropdown is gone', async () => {
     page.close();
   }
 });
+
+test('switching camera keeps unsaved Sound Colours, which the question does not mention', async () => {
+  const page = await soundsPage([listening('yard'), listening('gate')], {}, {
+    'GET /api/settings/objects': () => ({ box_colors: {} }),
+  });
+  try {
+    const colour = () => page.$('input[data-sound-box-color="dog_bark"]');
+    page.input(colour(), '#123456');
+    page.input('#soundEnabled', 'false', 'change');
+    page.click(rowFor(page, 'gate').querySelector('button'));
+    await page.settle();
+    assert.equal(page.text('#soundEditorTitle'), 'gate - Sound Settings');
+    assert.equal(colour().value, '#123456');
+    assert.match(page.text('#soundColorsMessage'), /Unsaved changes/);
+
+    // Refresh still drops them.
+    page.click('#reloadSoundsBtn');
+    await page.settle();
+    assert.notEqual(colour().value, '#123456');
+  } finally {
+    page.close();
+  }
+});
+
+test('a detector that stopped on an error is not shown as listening', async () => {
+  const page = await soundsPage([listening('yard')], {
+    yard: { running: true, backend: 'yamnet_tflite', detector_status: 'error: no such file' },
+  });
+  try {
+    assert.match(rowFor(page, 'yard').querySelector('[data-label="Status"]').textContent, /^Error.*no such file/);
+  } finally {
+    page.close();
+  }
+});

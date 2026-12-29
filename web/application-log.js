@@ -426,7 +426,8 @@ document.getElementById('applyFiltersBtn').addEventListener('click', async () =>
     return;
   }
   await loadEntries();
-  if (!eventSource) connectStream(true);
+  // Filtering must not restart a live tail the operator paused.
+  if (liveWanted && !eventSource) connectStream(true);
 });
 
 document.getElementById('clearFiltersBtn').addEventListener('click', async () => {
@@ -441,7 +442,8 @@ document.getElementById('clearFiltersBtn').addEventListener('click', async () =>
   activeDateFrom = '';
   activeDateTo = '';
   await loadEntries();
-  if (!eventSource) connectStream(true);
+  // Filtering must not restart a live tail the operator paused.
+  if (liveWanted && !eventSource) connectStream(true);
 });
 
 // Source is applied client-side to the buffered rows, so it filters at once.

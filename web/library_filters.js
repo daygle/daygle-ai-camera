@@ -465,7 +465,7 @@ function createLibraryFilters(options) {
     els.clear.hidden = !chips.length && state.range === defaultRange;
   }
 
-  function commit(reason) {
+  function syncState() {
     syncControls();
     try {
       const search = librarySearchFromState(state, window.location.search, controls, defaultRange);
@@ -473,6 +473,10 @@ function createLibraryFilters(options) {
         history.replaceState(history.state, '', `${window.location.pathname}${search}${window.location.hash || ''}`);
       }
     } catch (_err) { /* history unavailable (sandboxed frame) - URL sync is a convenience */ }
+  }
+
+  function commit(reason) {
+    syncState();
     if (reason === 'range' && facetsFromApi) loadFacets();
     onChange(controller.query(), reason);
   }
@@ -615,6 +619,13 @@ function createLibraryFilters(options) {
       return;
     }
     clearTimeout(searchTimer);
+    // The question is the bar's search text too: left out of the state, the
+    // next control sync would blank the box. The list is not reloaded, because
+    // the AI search fills it.
+    if (state.q !== text) {
+      state = { ...state, q: text };
+      syncState();
+    }
     onAiSearch(text);
   });
   els.ranges.forEach((button) => button.addEventListener('click', () => {
