@@ -4,6 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { loadPage } from './helpers/page.mjs';
 
 const PRESETS = [
@@ -64,6 +65,17 @@ test('the camera table shows each camera\'s active profile, its source and the l
   } finally {
     page.close();
   }
+});
+
+test('each linked profile name sits on its own line, styled like the source caption', () => {
+  // jsdom does no layout, so the rule is checked as text. Without it the two
+  // adjacent spans ran together as "Day: Cat (Day)Night: Cat (Night)".
+  const css = readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8');
+  const rule = css.match(/\.camera-profile-source,\s*\.camera-profile-preset \{([^}]*)\}/);
+  assert.ok(rule, 'the source caption and the profile names share one rule');
+  assert.match(rule[1], /display: block;/);
+  assert.match(rule[1], /color: var\(--muted\);/);
+  assert.match(rule[1], /font-size: 11px;/);
 });
 
 test('each mode picks a shared profile, managed on Settings, with Global Default and Custom', async () => {

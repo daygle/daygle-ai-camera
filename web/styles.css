@@ -2575,7 +2575,8 @@ input[type="file"] { padding: 10px; }
 :root.light .camera-status-online { color: #176a41; }
 :root.light .camera-status-offline { color: #a62946; }
 :root.light :is(.camera-backend-chip, .camera-feature-pill.is-ready, .camera-profile-pill.is-active) { color: #2954ae; }
-.camera-profile-source {
+.camera-profile-source,
+.camera-profile-preset {
   display: block;
   margin-top: 6px;
   color: var(--muted);
