@@ -1649,9 +1649,9 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     ))
     _telemetry_candidates['after_motion_mode'] = len(detections)
     # Watched objects the still/moving filter dropped (a cat sitting down under
-    # Moving Only) are kept for clip playback and for the status reason. The
-    # live view leaves them out: it shows only what the settings ask for (but
-    # see ``just_stopped_detections``).
+    # Moving Only) are kept for the recording's track and the status reason. The
+    # live view and clip playback leave them out: they show only what the
+    # settings ask for (but see ``just_stopped_detections``, ``playback_track``).
     _kept_moving_ids = {det.get('_diag_id') for det in detections}
     _still_dropped = filter_detections_for_camera([
         det for det in _before_motion_mode
@@ -2002,8 +2002,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         if str(motion.get('zone_id') or motion.get('zone_name') or '').strip() not in _attributed_zones
     ]
     # A watched object the still/moving filter dropped (a cat sitting down
-    # under Moving Only) rides along display-only, so clip playback keeps
-    # drawing it (see record_live_detection_history).
+    # under Moving Only) rides along display-only, so clip playback can
+    # draw it for the moment after it stops (see playback_track).
     record_live_detection_history(
         camera_id,
         list(object_alert_detections) + record_only_detections + motion_history_detections + dwell_detections

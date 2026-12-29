@@ -199,10 +199,12 @@ async def app_lifespan(_app: FastAPI):
     # ``start_live_alert_monitor()`` starts the ingest and continuous workers, so
     # nothing is being written yet; the sweep's age guard covers a later call.
     try:
+        from app.backup import unknown_footage_cutoff
         from app.recording_files import sweep_orphaned_recording_artifacts
         swept = sweep_orphaned_recording_artifacts(
             state.recording_service.recordings_dir,
             referenced_paths=state.database.recording_file_paths(),
+            keep_unknown_until=unknown_footage_cutoff(),
         )
         if swept['files_deleted'] or swept['staging_dirs']:
             _logger.info(
@@ -213,6 +215,11 @@ async def app_lifespan(_app: FastAPI):
             )
     except Exception:
         _logger.warning('Startup recording artifact sweep failed', exc_info=True)
+    try:
+        from app.backup import clean_up_backup_files
+        clean_up_backup_files(at_startup=True)
+    except Exception:
+        _logger.warning('Startup backup file clean-up failed', exc_info=True)
     log_detector_initialization()
     # No model download here on purpose: a clean install stays without one
     # until an admin installs one from the Object Models tab, and the ONNX
@@ -227,7 +234,7 @@ async def app_lifespan(_app: FastAPI):
     start_false_positive_checker()
 
     def _run_periodic_retention() -> None:
-        from app.backup import purge_recordings_by_policy
+        from app.backup import clean_up_backup_files, purge_recordings_by_policy
         from app.false_positives import purge_false_positives_by_policy
         # Clips copied over after the folder was changed. Not part of the
         # retention policy: it must also run with Auto Purge off.
@@ -239,6 +246,10 @@ async def app_lifespan(_app: FastAPI):
             purge_recordings_by_policy()
         except Exception:
             _logger.warning('Periodic recording retention failed', exc_info=True)
+        try:
+            clean_up_backup_files()
+        except Exception:
+            _logger.warning('Backup file clean-up failed', exc_info=True)
         try:
             purge_false_positives_by_policy()
         except Exception:

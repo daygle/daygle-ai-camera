@@ -13,6 +13,7 @@ Helpers:
 - ``restore_full_backup(path)`` -- restore database, media and model artifacts
 - ``overwrite_database_from_file(restore_source)`` -- hot-swap the live database
 - ``refresh_runtime_after_database_restore()`` -- re-init singletons after a restore
+- ``clean_up_backup_files(*, at_startup)`` -- drop unfinished and expired backup files
 - ``purge_recordings_by_policy(*, force)`` -- age out old recordings and files
 - ``purge_camera_diagnostics_by_policy()`` -- age out old camera-log rows
 - ``purge_ai_diagnostics_by_policy()`` -- age out old AI-log rows
@@ -23,9 +24,11 @@ registered on :mod:`app.state`.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -67,8 +70,19 @@ SUPPORTED_FULL_BACKUP_VERSIONS = {1, FULL_BACKUP_VERSION}
 FULL_BACKUP_MAX_MANIFEST_BYTES = 1024 * 1024
 # Module-level so tests can point backups at a temporary models directory.
 MODELS_ROOT = (Path(__file__).resolve().parent.parent / 'models').resolve(strict=False)
-FULL_BACKUP_MAX_MEMBERS = 200_000
-FULL_BACKUP_MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024 * 1024
+# Far above any real library, so a backup this app made is never refused. What
+# actually limits a restore is the room on the drive (``_require_space``).
+FULL_BACKUP_MAX_MEMBERS = 5_000_000
+FULL_BACKUP_MAX_UNCOMPRESSED_BYTES = 16 * 1024 ** 4
+# A backup being built or downloaded is hidden under this prefix, so one that a
+# restart or a lost connection left behind can be told from a file to keep.
+BACKUP_WORK_PREFIX = '.building-'
+# How long safety backups are kept, and recordings a restored database does not
+# know: long enough to notice a wrong restore and go back.
+SAFETY_BACKUP_KEEP_SECONDS = 14 * 86400.0
+_SAFETY_BACKUP_RE = re.compile(r'pre-(?:restore|update)-daygle-(?:database|full)-\d{8}T\d{6}Z-\w+\.(?:sqlite3|zip)')
+_WORK_FILE_KEEP_SECONDS = 86400.0
+LAST_RESTORE_SETTING = 'last_restore'
 
 
 class FullRestoreRollbackError(RuntimeError):
@@ -139,6 +153,16 @@ def _remove_sign_ins(connection: sqlite3.Connection) -> None:
     connection.commit()
 
 
+def _record_restore(connection: sqlite3.Connection) -> None:
+    """Note the restore in the database being restored (see ``unknown_footage_cutoff``)."""
+    now = datetime.now(UTC)
+    connection.execute(
+        'INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)',
+        (LAST_RESTORE_SETTING, json.dumps({'at': now.timestamp()}), now.isoformat()),
+    )
+    connection.commit()
+
+
 def _online_backup_snapshot(source_path: str | Path, destination_path: str | Path, *, failure_detail: str) -> None:
     """Copy *source_path* to *destination_path* via SQLite's online-backup API.
 
@@ -169,18 +193,32 @@ def _online_backup_snapshot(source_path: str | Path, destination_path: str | Pat
         verify.close()
 
 
-def create_database_backup(prefix: str = 'daygle-database') -> Path:
-    backup_path = _private_temp_path(backup_directory(), f'{prefix}-{safe_backup_timestamp()}-', '.sqlite3')
+def _keep_backup(path: Path) -> Path:
+    """Give a finished backup its visible name; from now on it is kept."""
+    kept = path.with_name(backup_download_name(path))
+    os.replace(path, kept)
+    return kept
+
+
+def backup_download_name(path: Path) -> str:
+    return path.name.removeprefix(BACKUP_WORK_PREFIX)
+
+
+def create_database_backup(prefix: str = 'daygle-database', *, keep: bool = False) -> Path:
+    """Back up the database. Without ``keep`` the caller deletes the file."""
+    backup_path = _private_temp_path(
+        backup_directory(), f'{BACKUP_WORK_PREFIX}{prefix}-{safe_backup_timestamp()}-', '.sqlite3',
+    )
     try:
         _online_backup_snapshot(
             _state.database.database_path,
             backup_path,
             failure_detail='Backup failed integrity check',
         )
+        return _keep_backup(backup_path) if keep else backup_path
     except BaseException:
         backup_path.unlink(missing_ok=True)
         raise
-    return backup_path
 
 
 def _snapshot_database_file(destination: Path) -> None:
@@ -269,7 +307,9 @@ def _resolve_storage_root(storage_config: dict[str, Any], key: str) -> Path:
     return Path(raw).expanduser().resolve()
 
 
-def create_full_backup(prefix: str = 'daygle-full', *, restore_upload: Path | None = None) -> Path:
+def create_full_backup(
+    prefix: str = 'daygle-full', *, restore_upload: Path | None = None, keep: bool = False,
+) -> Path:
     """Create a downloadable zip containing the database, recordings, and snapshots.
 
     The archive is intentionally a zip (openable on Windows and Linux without
@@ -286,8 +326,8 @@ def create_full_backup(prefix: str = 'daygle-full', *, restore_upload: Path | No
     * ``manifest.json`` - format marker, timestamp, and per-section file
       counts/sizes for restore-time verification.
 
-    Returns the archive path; the caller is responsible for deleting it once
-    served. The temporary database snapshot is always cleaned up here.
+    Returns the archive path; without ``keep`` the caller is responsible for
+    deleting it once served. The temporary database snapshot is always cleaned up here.
     """
     storage_config = effective_storage_config()
 
@@ -295,8 +335,10 @@ def create_full_backup(prefix: str = 'daygle-full', *, restore_upload: Path | No
     snapshots_root = _resolve_storage_root(storage_config, 'snapshots_dir')
     events_root = _resolve_storage_root(storage_config, 'events_dir')
     models_root = MODELS_ROOT
-    _require_space_for_full_backup((recordings_root, snapshots_root, events_root, models_root))
-    archive_path = _private_temp_path(backup_directory(), f'{prefix}-{safe_backup_timestamp()}-', '.zip')
+    _require_space_for_full_backup((recordings_root, snapshots_root, events_root, models_root), restore_upload)
+    archive_path = _private_temp_path(
+        backup_directory(), f'{BACKUP_WORK_PREFIX}{prefix}-{safe_backup_timestamp()}-', '.zip',
+    )
     database_path = Path(_state.database.database_path).absolute()
     db_filename = database_path.name
     excluded_names = frozenset({'.prebuffer', '.frames', '.audio', 'backups'})
@@ -359,13 +401,13 @@ def create_full_backup(prefix: str = 'daygle-full', *, restore_upload: Path | No
                 json.dumps(manifest, indent=2, sort_keys=True),
                 compress_type=zipfile.ZIP_DEFLATED,
             )
+        return _keep_backup(archive_path) if keep else archive_path
     except BaseException:
         archive_path.unlink(missing_ok=True)
         raise
     finally:
         if db_snapshot is not None:
             db_snapshot.unlink(missing_ok=True)
-    return archive_path
 
 
 def _normalise_archive_member(name: str) -> str:
@@ -604,7 +646,7 @@ def _iter_restored_files(source: Path, target: Path) -> Iterator[tuple[Path, Pat
 
 
 def _stage_restored_tree(source: Path, target: Path) -> list[tuple[Path, Path]]:
-    """Copy restored files beside their targets without replacing live files."""
+    """Move restored files beside their targets without replacing live files."""
     staged: list[tuple[Path, Path]] = []
     try:
         for source_file, target_file in _iter_restored_files(source, target):
@@ -615,7 +657,13 @@ def _stage_restored_tree(source: Path, target: Path) -> list[tuple[Path, Path]]:
             os.close(fd)
             temp_file = Path(temp_name)
             try:
-                shutil.copy2(source_file, temp_file)
+                try:
+                    os.replace(source_file, temp_file)
+                except OSError as exc:
+                    # The recordings can be on another drive than the database.
+                    if exc.errno != errno.EXDEV:
+                        raise
+                    shutil.copy2(source_file, temp_file)
             except BaseException:
                 temp_file.unlink(missing_ok=True)
                 raise
@@ -838,6 +886,8 @@ def overwrite_database_from_file(restore_source: Path) -> None:
         # Backups made by earlier versions still carry sessions. Remove them
         # before the copy, so they never exist in the live database.
         _remove_sign_ins(source)
+        # In the same step as the swap, so no clean-up can run in between.
+        _record_restore(source)
         destination = sqlite3.connect(str(_state.database.database_path))
         try:
             source.backup(destination)
@@ -930,6 +980,7 @@ def _sweep_orphans_after_retention() -> dict[str, int]:
         swept = sweep_orphaned_recording_artifacts(
             _state.recording_service.recordings_dir,
             referenced_paths=_state.database.recording_file_paths(),
+            keep_unknown_until=unknown_footage_cutoff(),
         )
     except Exception:
         logger.warning('Recording artifact sweep after retention failed', exc_info=True)
@@ -1015,25 +1066,136 @@ def free_space_shortfall(path: str | os.PathLike[str], *, planned_bytes: int = 0
     return max(0, reserve + planned_bytes - int(usage['free_bytes']))
 
 
-def _require_space_for_full_backup(media_roots: tuple[Path, ...]) -> None:
-    """Refuse a full backup that would fill the drive it is built on.
+def _device(path: Path) -> int:
+    """The drive ``path`` is, or will be, on."""
+    path = path.absolute()
+    for candidate in (path, *path.parents):
+        with contextlib.suppress(OSError):
+            return candidate.stat().st_dev
+    return -1
+
+
+def _full_restore_bytes(archive_path: Path) -> list[tuple[Path, int]]:
+    """The room unpacking ``archive_path`` takes, by folder.
+
+    Everything is unpacked beside the database first. The files are then moved
+    into place, or copied when their folder is on another drive.
+    """
+    storage_config = effective_storage_config()
+    staging = Path(str(_state.database.database_path)).resolve(strict=False).parent
+    roots = {
+        'recordings': _resolve_storage_root(storage_config, 'recordings_dir'),
+        'snapshots': _resolve_storage_root(storage_config, 'snapshots_dir'),
+        'events': _resolve_storage_root(storage_config, 'events_dir'),
+        'models': MODELS_ROOT,
+    }
+    writes = []
+    with zipfile.ZipFile(archive_path) as archive:
+        for info in archive.infolist():
+            writes.append((staging, info.file_size))
+            root = roots.get(info.filename.split('/', 1)[0])
+            if root is not None:
+                writes.append((root, info.file_size))
+    totals: dict[Path, int] = {}
+    for folder, size in writes:
+        totals[folder] = totals.get(folder, 0) + size
+    staging_device = _device(staging)
+    return [(folder, size) for folder, size in totals.items() if folder == staging or _device(folder) != staging_device]
+
+
+def _require_space_for_full_backup(media_roots: tuple[Path, ...], restore_upload: Path | None = None) -> None:
+    """Refuse a full backup, or restore, that would fill a drive.
 
     The archive is about as large as the media it holds. Building one without
-    the room for it stops recording, and then fails anyway.
+    the room for it stops recording, and then fails anyway. A restore makes a
+    safety backup first and then unpacks the uploaded one.
     """
     from app.storage_metrics import database_size, directory_size
 
-    needed = database_size(_state.database.database_path) + sum(directory_size(root) for root in media_roots)
-    shortfall = free_space_shortfall(backup_directory(), planned_bytes=needed)
-    if shortfall:
-        raise HTTPException(
-            status_code=507,
-            detail=(
-                f'Not enough free space for a full backup. It needs about {needed / 1024 ** 3:.1f} GB on the data '
-                f'drive, {shortfall / 1024 ** 3:.1f} GB more than is available. Free up space, or download a '
-                'database backup and copy the recordings folder yourself.'
-            ),
+    writes = [(
+        backup_directory(),
+        database_size(_state.database.database_path) + sum(directory_size(root) for root in media_roots),
+    )]
+    if restore_upload is not None:
+        writes += _full_restore_bytes(restore_upload)
+    planned: dict[int, tuple[Path, int]] = {}
+    for folder, size in writes:
+        device = _device(folder)
+        planned[device] = (planned.get(device, (folder, 0))[0], planned.get(device, (folder, 0))[1] + size)
+    for folder, needed in planned.values():
+        shortfall = free_space_shortfall(folder if folder.exists() else folder.parent, planned_bytes=needed)
+        if not shortfall:
+            continue
+        size_text = (
+            f'It needs about {needed / 1024 ** 3:.1f} GB on the drive holding {folder}, '
+            f'{shortfall / 1024 ** 3:.1f} GB more than is available.'
         )
+        if restore_upload is not None:
+            raise HTTPException(status_code=507, detail=(
+                f'Not enough free space to restore this full backup; nothing was changed. {size_text} '
+                'The current state is saved to a safety backup first. Free up space and try again.'
+            ))
+        raise HTTPException(status_code=507, detail=(
+            f'Not enough free space for a full backup. {size_text} Free up space, or download a '
+            'database backup and copy the recordings folder yourself.'
+        ))
+
+
+def unknown_footage_cutoff() -> float | None:
+    """Files changed up to this time are not cleaned up as unknown footage.
+
+    A restored database does not know the recordings made after its backup, so
+    the clean-up saw them as leftovers and deleted them for good within
+    minutes, before anyone could go back to the safety backup. They stay for as
+    long as that backup does, unless the drive runs short of room.
+    """
+    saved = _state.database.get_setting(LAST_RESTORE_SETTING)
+    try:
+        restored_at = float(saved['at'])
+    except (TypeError, KeyError, ValueError):
+        return None
+    if not 0 <= time.time() - restored_at < SAFETY_BACKUP_KEEP_SECONDS:
+        return None
+    if free_space_shortfall(_state.recording_service.recordings_dir):
+        return None
+    return restored_at
+
+
+def clean_up_backup_files(*, at_startup: bool = False) -> None:
+    """Delete backup files nothing will use again.
+
+    Unfinished ones: a restart or a lost connection during a backup, download or
+    restore left them behind, as large as the whole library, and nothing else
+    ever removed them. Finished safety backups go after
+    ``SAFETY_BACKUP_KEEP_SECONDS``. Any other file in the folder is left alone.
+    """
+    if not DATABASE_RESTORE_LOCK.acquire(blocking=False):
+        return
+    try:
+        now = time.time()
+        database_dir = Path(str(_state.database.database_path)).resolve(strict=False).parent
+        backups = backup_directory()
+        work = [path for pattern in ('.full-backup-*', '.full-restore-*', '.restore-*.sqlite3*')
+                for path in database_dir.glob(pattern)]
+        work += backups.glob(f'{BACKUP_WORK_PREFIX}*')
+        expired = [(path, 0.0 if at_startup else _WORK_FILE_KEEP_SECONDS) for path in work]
+        expired += [(path, SAFETY_BACKUP_KEEP_SECONDS) for path in backups.iterdir()
+                    if _SAFETY_BACKUP_RE.fullmatch(path.name)]
+        for path, keep_seconds in expired:
+            try:
+                info = path.lstat()
+                if now - info.st_mtime < keep_seconds:
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+            except OSError as exc:
+                logger.warning('Could not remove old backup file %s (%s).', path.name, type(exc).__name__)
+            else:
+                logger.info('Removed old backup file %s.', path.name)
+    finally:
+        DATABASE_RESTORE_LOCK.release()
 
 
 def purge_recordings_by_policy(

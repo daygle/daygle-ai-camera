@@ -805,6 +805,7 @@ def test_recordings_timeline_returns_camera_day_segments(tmp_path, monkeypatch):
         assert payload['day'] == target_day
         assert payload['cameras']
         assert len(payload['recordings']) == 2
+        assert payload['label_groups']['pet'] == ['cat', 'dog']
 
         segment = next(recording for recording in payload['recordings'] if recording['id'] == recording_id)
         assert segment['id'] == recording_id
@@ -937,6 +938,51 @@ def test_diagnostic_only_recording_track_is_loaded(tmp_path):
     assert load_recording_detection_track(clip) == track
     write_recording_detection_track(clip, [track[1]])
     assert load_recording_detection_track(clip) == [track[1]]
+
+
+def test_playback_leaves_out_still_objects_moving_only_dropped(tmp_path, monkeypatch):
+    app, _db_path = _load_app(tmp_path, monkeypatch)
+    state = _m().state
+    import app.recording_extension as _rex
+    box = {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2}
+    cat = {'label': 'cat', 'confidence': 0.8, 'box': box, 'track_id': 7, 'motion_state': 'moving'}
+    cat_sat = {**cat, 'motion_state': 'still', 'display_only': True}
+    parked = {'label': 'car', 'confidence': 0.9, 'box': box, 'track_id': 2, 'motion_state': 'still', 'display_only': True}
+    faint = {'label': 'dog', 'confidence': 0.3, 'box': box, 'track_id': 9, 'display_only': True, 'track_continued': True}
+    dropped = [{**parked, 'reason': 'Judged still (displacement); car is set to Moving Only'}]
+    saved = [
+        {'t': 0.0, 'detections': [cat, parked], 'dropped': dropped},
+        {'t': 2.0, 'detections': [cat_sat, parked, faint], 'dropped': dropped},
+        {'t': 3.5, 'detections': [cat_sat, parked]},
+        {'t': 5.0, 'detections': [cat]},
+        # A "still for N minutes" alert is shown on its own check only.
+        {'t': 60.0, 'detections': [{**parked, 'display_only': False}, parked]},
+        {'t': 60.5, 'detections': [parked]},
+    ]
+    server, thread, base_url = _server(app)
+    client = LocalClient(base_url)
+    try:
+        _setup_admin(client)
+        _login(client)
+        clip = tmp_path / 'data' / 'recordings' / 'event_parked.mp4'
+        clip.parent.mkdir(parents=True, exist_ok=True)
+        clip.write_bytes(b'not-decoded')
+        _rex.write_recording_detection_track(clip, saved)
+        now = datetime.now(timezone.utc).isoformat()
+        recording_id = state.database.add_recording(
+            event_id=None, camera_id='camera-1', started_at=now, ended_at=now, duration_seconds=8.0,
+            file_path=str(clip), thumbnail_path=None, source='rtsp', created_at=now,
+            trigger_type='object', trigger_label='cat',
+        )
+        status, _headers, detail = client.request(f'/api/recordings/{recording_id}')
+        assert status == 200
+        assert [[d['label'] for d in sample['detections']] for sample in detail['track']] == [
+            ['cat'], ['cat', 'dog'], [], ['cat'], ['car'], []]
+        assert detail['track'][0]['dropped'] == dropped, 'the detection log still explains it'
+        assert _rex.load_recording_detection_track(clip) == saved, 'the saved track is untouched'
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
 
 
 def test_build_track_from_live_history_slices_capture_window(tmp_path, monkeypatch):

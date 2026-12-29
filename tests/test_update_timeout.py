@@ -17,6 +17,14 @@ import pytest
 from fastapi import HTTPException
 
 
+@pytest.fixture(autouse=True)
+def _no_backup_or_git(monkeypatch):
+    """These tests are about the script run, not the backup or going back."""
+    router = importlib.import_module('app.api.update_router')
+    monkeypatch.setattr(router, '_back_up_database_before_update', lambda: '')
+    monkeypatch.setattr(router, '_current_commit', lambda: None)
+
+
 def test_update_script_gets_a_long_timeout(monkeypatch):
     router = importlib.import_module('app.api.update_router')
     state = importlib.import_module('app.state')
@@ -34,6 +42,7 @@ def test_update_script_gets_a_long_timeout(monkeypatch):
     assert calls[0]['timeout'] == router.UPDATE_TIMEOUT_SECONDS >= 1800
     assert exc.value.status_code == 504 and '30 minutes' in exc.value.detail
     assert state._update_in_progress is False
+    assert not router.DATABASE_RESTORE_LOCK.locked()
 
 
 def _pid_is_running(pid: int) -> bool:
@@ -74,6 +83,7 @@ def test_update_timeout_kills_full_child_process_tree(monkeypatch, tmp_path):
 
     assert exc.value.status_code == 504
     assert state._update_in_progress is False
+    assert not router.DATABASE_RESTORE_LOCK.locked()
     parent_pid = int(parent_pid_file.read_text(encoding='utf-8').strip())
     child_pid = int(child_pid_file.read_text(encoding='utf-8').strip())
     deadline = time.monotonic() + 3
@@ -109,6 +119,7 @@ def test_systemctl_probe_os_error_does_not_leave_update_locked(monkeypatch, tmp_
     assert result['ok'] is True
     assert result['service_restart_scheduled'] is False
     assert state._update_in_progress is False
+    assert not router.DATABASE_RESTORE_LOCK.locked()
 
 
 def test_update_timeout_returns_504_if_reaping_also_times_out(monkeypatch, tmp_path):
@@ -137,3 +148,4 @@ def test_update_timeout_returns_504_if_reaping_also_times_out(monkeypatch, tmp_p
     assert exc.value.status_code == 504
     assert waits == [router.UPDATE_TIMEOUT_SECONDS, 5]
     assert state._update_in_progress is False
+    assert not router.DATABASE_RESTORE_LOCK.locked()

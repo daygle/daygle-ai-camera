@@ -116,3 +116,44 @@ def just_stopped_detections(
         and 0 <= sample_ts - previous.timestamp <= CONTINUATION_SECONDS
         and _matches(settings, detection)
     ]
+
+
+def playback_track(track: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """A recording's track with the boxes the live view draws.
+
+    The saved track also holds the still objects Moving Only dropped. Like on
+    the live view, one stays only for ``CONTINUATION_SECONDS`` after its track
+    last counted; the detection log still lists it as dropped. A "still for N
+    minutes" alert is saved beside the dropped box and does not count here.
+    """
+    if not track:
+        return track
+
+    def track_key(detection: dict[str, Any]) -> tuple[Any, str]:
+        return detection.get('track_id'), canonical_label(detection.get('label'))
+
+    counted: dict[tuple[Any, str], float] = {}
+    shown = []
+    for sample in track:
+        if not isinstance(sample, dict) or not isinstance(sample.get('detections'), list):
+            shown.append(sample)
+            continue
+        at = float(sample.get('t') or 0)
+        dropped = {
+            track_key(detection) for detection in sample['detections']
+            if isinstance(detection, dict) and detection.get('display_only') and not detection.get('track_continued')
+        }
+        kept = []
+        for detection in sample['detections']:
+            if isinstance(detection, dict):
+                key = track_key(detection)
+                if not detection.get('display_only'):
+                    if key[0] is not None and key not in dropped:
+                        counted[key] = at
+                elif not detection.get('track_continued') and (
+                    key not in counted or at - counted[key] > CONTINUATION_SECONDS
+                ):
+                    continue
+            kept.append(detection)
+        shown.append({**sample, 'detections': kept})
+    return shown

@@ -486,7 +486,15 @@ function recordingHasId(recording, word) {
     .some((value) => value != null && Number(value) === Number(id));
 }
 
+// The operator's object groups (the Objects page), each with its members, as
+// sent with the loaded day.
+let timelineLabelGroups = {};
+
 function recordingHasLabel(recording, label) {
+  if (label.startsWith(LIBRARY_GROUP_PREFIX)) {
+    const members = timelineLabelGroups[label.slice(LIBRARY_GROUP_PREFIX.length)];
+    return Array.isArray(members) && members.some((member) => recordingHasLabel(recording, member));
+  }
   if (label === 'motion') return !isSoundRecording(recording) && isMotionOnlyRecording(recording);
   if (recordingFilterTokens(recording).has(label)) return true;
   return (recording.labels || []).some((value) => String(value || '').trim().toLowerCase() === label);
@@ -515,7 +523,7 @@ function matchesTimelineFilters(recording, query) {
   return true;
 }
 
-// Detected, AI Tag and Face options for the loaded day (the list pages ask
+// Detected, group, AI Tag and Face options for the loaded day (the list pages ask
 // /api/library/facets; the Timeline already holds every clip of the day).
 function timelineFacets(recordings) {
   const labels = new Map();
@@ -542,6 +550,9 @@ function timelineFacets(recordings) {
   });
   return {
     labels: Array.from(labels.values()),
+    groups: Object.keys(timelineLabelGroups).sort()
+      .map((value) => ({ value, count: recordings.filter((recording) => recordingHasLabel(recording, LIBRARY_GROUP_PREFIX + value)).length }))
+      .filter((group) => group.count),
     ai_tags: Array.from(aiTags, ([value, count]) => ({ value, count })).sort((a, b) => a.value.localeCompare(b.value)),
     faces: { people: Array.from(people.values()).sort((a, b) => a.name.localeCompare(b.name)), unknown },
   };
@@ -1235,6 +1246,7 @@ async function loadTimeline({ preserveSelection = true } = {}) {
   }
   if (session !== timelineLoadSession) return;
   state.payload = payload;
+  timelineLabelGroups = payload.label_groups || {};
   populateControls(payload);
   filters?.setFacets(timelineFacets(payload.recordings || []));
   await renderFilteredTimeline({ preserveSelection });

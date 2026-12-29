@@ -66,7 +66,7 @@ def _make_app_shaped_db(path: Path) -> None:
                 VALUES (1, 'admin', 'fakehash', 'admin', 1);
             CREATE TABLE events(id INTEGER PRIMARY KEY, label TEXT);
             CREATE TABLE detections(id INTEGER PRIMARY KEY, label TEXT);
-            CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
             """
         )
         conn.commit()

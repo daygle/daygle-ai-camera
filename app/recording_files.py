@@ -155,6 +155,7 @@ def sweep_orphaned_recording_artifacts(
     *,
     referenced_paths: set[str] | frozenset[str],
     min_age_seconds: float = ORPHAN_ARTIFACT_MIN_AGE_SECONDS,
+    keep_unknown_until: float | None = None,
 ) -> dict[str, int]:
     """Delete recording artifacts a previous session left behind.
 
@@ -169,6 +170,10 @@ def sweep_orphaned_recording_artifacts(
     copies, detection tracks and ``.playback.failed`` retry markers go only once
     their clip is gone from both the folder and the database. ``.frames``
     (last-frame fallbacks) are deliberately left alone.
+
+    ``keep_unknown_until`` keeps unreferenced clips, chunks and their copies last
+    changed up to that time: footage a restored database does not know about
+    (``app.backup.unknown_footage_cutoff``).
 
     Returns per-category counts plus the total bytes reclaimed. A single locked
     or unreadable artifact is logged and left for the next start instead of
@@ -219,6 +224,13 @@ def sweep_orphaned_recording_artifacts(
             # Vanished between listing and stat: nothing left to clean. Metadata
             # that cannot be read is left alone rather than deleted blindly.
             return False
+
+    def unknown_and_old(path: Path) -> bool:
+        try:
+            changed = path.stat().st_mtime
+        except OSError:
+            return False
+        return changed < cutoff and (keep_unknown_until is None or changed > keep_unknown_until)
 
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current = Path(dirpath)
@@ -273,7 +285,7 @@ def sweep_orphaned_recording_artifacts(
                 )
                 if (
                     made_from_clip and stem not in clip_stems and stem not in referenced_stems
-                    and aged_out(path) and remove(path)
+                    and unknown_and_old(path) and remove(path)
                 ):
                     report['orphaned_copies'] += 1
                 continue
@@ -286,7 +298,7 @@ def sweep_orphaned_recording_artifacts(
                 # index to that file, so without this rule its space is never
                 # reclaimed. Age-guarded like every other category so a clip
                 # being written right now is never at risk.
-                if os.path.normcase(name) not in referenced and aged_out(path) and remove(path):
+                if os.path.normcase(name) not in referenced and unknown_and_old(path) and remove(path):
                     report['orphaned_event_clips'] += 1
                 continue
             if lower.endswith('.audio.mp4'):
@@ -298,6 +310,6 @@ def sweep_orphaned_recording_artifacts(
             if in_chunks and lower.startswith('continuous_') and lower.endswith('.mp4'):
                 if os.path.normcase(name) in referenced:
                     continue
-                if aged_out(path) and remove(path):
+                if unknown_and_old(path) and remove(path):
                     report['orphaned_chunks'] += 1
     return report
