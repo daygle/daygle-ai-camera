@@ -1120,10 +1120,12 @@ def _require_space_for_full_backup(
     """
     from app.storage_metrics import database_size, directory_size
 
-    writes = [(
-        directory or backup_directory(),
-        database_size(_state.database.database_path) + sum(directory_size(root) for root in media_roots),
-    )]
+    database_bytes = database_size(_state.database.database_path)
+    writes = [
+        (directory or backup_directory(), database_bytes + sum(directory_size(root) for root in media_roots)),
+        # The database is copied beside the live one before it goes in the archive.
+        (Path(str(_state.database.database_path)).resolve(strict=False).parent, database_bytes),
+    ]
     if restore_upload is not None:
         writes += _full_restore_bytes(restore_upload)
     planned: dict[int, tuple[Path, int]] = {}

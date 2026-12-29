@@ -222,6 +222,22 @@ def test_a_full_backup_is_built_on_the_backup_drive(site):
     assert not list(backup_directory().iterdir())
 
 
+def test_a_full_backup_needs_room_for_its_database_copy_on_the_data_drive(site, monkeypatch):
+    """The archive goes to the backup drive, but the database is copied beside the live one first."""
+    import app.backup as backup
+
+    _save(site, contents='full')
+    data = Path(site.state.database.database_path).resolve().parent
+    monkeypatch.setattr(backup, '_device', lambda path: 1 if str(path).startswith(str(site.drive)) else 2)
+    monkeypatch.setattr(backup, 'free_space_shortfall', lambda path, *, planned_bytes=0: (
+        planned_bytes if Path(path) == data else 0
+    ))
+    monkeypatch.setattr(backup, '_snapshot_database_file', lambda _path: pytest.fail('copied without room for it'))
+    site.scheduled.run_backup(site.scheduled.effective_settings())
+    assert str(data) in site.scheduled.status()['error']
+    assert _names(site) == []
+
+
 def test_only_old_automatic_backups_of_the_same_kind_are_deleted(site):
     _save(site, keep=2)
     site.folder.mkdir()
