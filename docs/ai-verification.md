@@ -210,10 +210,11 @@ Go to **Intelligence → AI** (admin only). The page is split into tabs. **Model
 | Model | `gemma3:4b` | Must be a model that can read images. |
 | API Key | (none) | Only if the server requires one. Ollama doesn't. |
 | Timeout (seconds) | 20 | Per question for alerts, including any wait for another request to finish. On timeout the alert is sent unverified. Background descriptions (Other Events, catch-up, Describe Past Events) wait up to 90 s, because the model keeps working on a request the app gives up on. |
-| Focus on Object | Enabled | Sends a close-up around the detected object, with context, instead of the whole frame. Small models judge small or distant objects much better this way. The close-up is at least 35% of the picture's width and height; on a high-resolution stream (over about 1830 px wide) it goes closer on very small objects, down to 640 px of the original picture, a sixth of a 4K one. |
 | Alert Events | Off | Under Descriptions & Search. What the model writes for events that send an alert: **Off**, **Tags only**, **Description only**, or **Description and tags**. See [Event descriptions](#event-descriptions). |
 | Other Events | Off | The same choice for every other event with a snapshot. |
 | Cameras | (all) | Under Descriptions & Search. Tick cameras to limit **Alert Events** and **Other Events** to them. It does not affect verification, which is set per alert. |
+
+**The model gets a close-up** around the detected object, with context, instead of the whole frame. Small models judge small or distant objects much better this way. The close-up is at least 35% of the picture's width and height; on a high-resolution stream (over about 1830 px wide) it goes closer on very small objects, down to 640 px of the original picture, a sixth of a 4K one. The stored setting is `focus_crop`; it is on by default and has no control on the page.
 
 **Test on Latest Event** sends the most recent object event's snapshot to the
 model, using the unsaved form values, and shows the verdict, how long it
@@ -258,8 +259,8 @@ tag alert always gets what its alert matches on (see below).
   first. Events from the last 3 hours are caught up; use **Describe Past
   Events** for anything older.
 - **The model is told what the object detector found** (e.g. *"An object
-  detector flagged: bird. It can be wrong."*). With **Focus on Object** on,
-  small objects (at most a fifth of the frame) are described from a
+  detector flagged: bird. It can be wrong."*). Small objects
+  (at most a fifth of the frame) are described from a
   close-up with their surroundings instead of the whole frame. On a wide
   camera, a small distant object is only a few pixels once the frame is
   resized for the model, and without this a small model guesses (a magpie

@@ -225,6 +225,9 @@ function timeSelect(value, attr) {
     const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
     options.push(`<option value="${time}" ${time === value ? 'selected' : ''}>${time}</option>`);
   }
+  // A time saved off the quarter hour (through the API, or by an older page)
+  // is still in force, so it must not read as Any Time.
+  if (value && !options.some((option) => option.includes(`"${value}"`))) options.push(`<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}</option>`);
   return `<select ${attr}>${options.join('')}</select>`;
 }
 

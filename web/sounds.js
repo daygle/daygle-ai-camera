@@ -527,9 +527,10 @@ async function loadSounds() {
   soundClasses = classPayload.classes || [];
   cameras = settings.cameras || (settings.camera ? [settings.camera] : []);
   const requested = new URLSearchParams(window.location.search).get('camera');
-  selectedCameraId = requested && cameras.some((camera) => camera.id === requested)
-    ? requested
-    : (selectedCameraId || cameras[0]?.id || '');
+  // The ?camera= deep link only picks the first camera; a reload must keep the
+  // one chosen since.
+  const known = (id) => Boolean(id) && cameras.some((camera) => camera.id === id);
+  selectedCameraId = [selectedCameraId, requested].find(known) || cameras[0]?.id || '';
   await refreshStatus();
   await refreshDetectorStatuses();
 }
@@ -539,6 +540,7 @@ soundCameraStatusList?.addEventListener('click', (event) => {
   if (row) selectCamera(row.getAttribute('data-camera-row') || '');
 });
 soundEnabled.addEventListener('change', () => { markSoundDirty(); renderStatus(); });
+soundDetectionInterval?.addEventListener('change', markSoundDirty);
 addSoundClassBtn?.addEventListener('click', addSoundClass);
 saveBtn.addEventListener('click', saveSoundDetection);
 saveSoundColorsBtn?.addEventListener('click', saveSoundColors);

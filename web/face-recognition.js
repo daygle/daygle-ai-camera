@@ -61,7 +61,8 @@ async function loadFaceMode() {
 }
 
 // Read the select and merge it into the CURRENT objects settings so other
-// per-object overrides are untouched. 'inherit' removes the explicit entry,
+// per-object overrides are untouched. The PUT replaces the whole record, so
+// everything else (box colours included) has to be sent back as it is. 'inherit' removes the explicit entry,
 // restoring the backend's moving-and-still default for faces.
 async function saveFaceMode() {
   const mode = frForm.face_mode.value;
@@ -69,15 +70,9 @@ async function saveFaceMode() {
   const labels = { ...(current.labels || {}) };
   if (mode === 'inherit') delete labels.face;
   else labels.face = mode;
-  await api('/api/settings/objects', {
-    method: 'PUT',
-    body: JSON.stringify({
-      default_mode: current.default_mode || 'moving',
-      labels,
-      group_modes: current.group_modes || {},
-      still_alerts: current.still_alerts || {},
-    }),
-  });
+  const payload = { ...current, labels };
+  delete payload.available_labels;
+  await api('/api/settings/objects', { method: 'PUT', body: JSON.stringify(payload) });
 }
 
 function fillForm(status) {

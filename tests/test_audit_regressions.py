@@ -206,10 +206,35 @@ def test_rtsp_redirect_policy_rewrites_same_authority_and_keeps_crlf():
     ('rtsp://admin:se:cr@et@camera/live', 'rtsp://admin:***@camera/live'),
     ('ffmpeg: rtsp://admin:a:b@cam:554/x failed', 'ffmpeg: rtsp://admin:***@cam:554/x failed'),
     ('rtsp://cam.local/live', 'rtsp://cam.local/live'),
+    # Every scheme a camera may use, not only rtsp.
+    ('Error opening input file http://user:pass@cam/video.', 'Error opening input file http://user:***@cam/video.'),
+    ('rtmp://user:p@ss@cam/live', 'rtmp://user:***@cam/live'),
+    # Passwords given as URL parameters.
+    ('srt://cam:9000?passphrase=secret&mode=caller', 'srt://cam:9000?passphrase=***&mode=caller'),
+    ('http://cam/flv?user=admin&password=secret', 'http://cam/flv?user=admin&password=***'),
+    ('rtsp://cam/user=admin_password=secret_channel=1.sdp', 'rtsp://cam/user=admin_password=***'),
 ])
 def test_redact_stream_credentials(raw, expected):
     recordings = importlib.import_module('app.recordings')
     assert recordings.RecordingService.redact_stream_credentials(raw) == expected
+
+
+def test_stream_url_change_summary_hides_credentials_of_any_scheme():
+    service = importlib.import_module('app.recordings').RecordingService
+    assert service._url_diff_summary('http://u:old@cam/a', 'http://u:new@cam/a') == '(credentials-only change)'
+    summary = service._url_diff_summary('srt://cam:1?passphrase=old', 'srt://cam:2?passphrase=new')
+    assert summary == 'srt://cam:1?passphrase=*** -> srt://cam:2?passphrase=***'
+
+
+def test_first_error_line_redacts_before_shortening():
+    service_class = importlib.import_module('app.recordings').RecordingService
+    service = service_class.__new__(service_class)
+    prefix = 'Error opening input: '
+    # The 500-character cut falls inside the password.
+    line = f"{prefix}{'x' * (500 - len(prefix) - len('rtsp://admin:sec'))}rtsp://admin:secret@cam/live"
+    result = service._first_error_line(line)
+    assert ':sec' not in result
+    assert 'rtsp://admin:***' in result
 
 
 # ── Detection state / camera config / zones ────────────────────────────────

@@ -133,3 +133,15 @@ def test_disabled_camera_is_stopped_and_marked_disabled(monkeypatch):
     assert old.stopped is True
     assert 'cam-1' not in _state._sound_detectors
     assert _state._sound_statuses['cam-1']['state'] == 'disabled'
+
+
+def test_camera_without_a_stream_no_longer_reads_as_listening(monkeypatch):
+    cam = _cam('front')
+    _setup(monkeypatch, [{**cam, 'rtsp_url': ''}])
+    det = _seed('front', cam)
+    _state._sound_statuses['front'] = {'state': 'listening', 'backend': 'yamnet'}
+
+    sound_monitor.apply_sound_settings()
+
+    assert not det.running
+    assert 'front' not in _state._sound_statuses

@@ -183,6 +183,35 @@ def test_delete_snapshot_removes_image_keeps_event(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
+def test_a_failed_snapshot_delete_keeps_the_image(tmp_path, monkeypatch):
+    """The event is updated first, so it never points at an image that is gone."""
+    app, _database_path = _load_app(tmp_path, monkeypatch)
+    state = _m().state
+    snapshot_file = Path(state.storage.save_image_snapshot(TEST_IMAGE_PNG, 'keep.png'))
+    event_id = add_event(
+        state.database, created_at=datetime.now(timezone.utc).isoformat(), source='motion',
+        snapshot_path=str(snapshot_file), detections=[], metadata={'camera_id': 'front'},
+    )
+
+    def fail(_event_id):
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(state.database, 'clear_event_snapshot', fail)
+    server, thread, base_url = _server(app)
+    admin = LocalClient(base_url)
+    try:
+        _setup_admin(admin)
+        csrf = _login(admin)
+        status, _headers, _body = admin.request(
+            f'/api/snapshots/{event_id}', method='DELETE', headers={'X-CSRF-Token': csrf},
+        )
+        assert status >= 500
+        assert snapshot_file.exists()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_delete_snapshot_gates_and_404s(tmp_path, monkeypatch):
     """Non-admins get 403; missing events and frameless events get 404."""
     app, _database_path = _load_app(tmp_path, monkeypatch)

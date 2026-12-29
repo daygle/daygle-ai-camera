@@ -204,7 +204,13 @@ def apply_sound_settings(*, prime: bool = False) -> None:
     for cam in list(_state.cameras_config):
         cam_id = str(cam.get('id') or '')
         stream_url = build_stream_url(cam)
-        if not cam_id or not stream_url:
+        if not cam_id:
+            continue
+        if not stream_url:
+            # Its detector is stopped below, so its status must not stay
+            # 'listening'.
+            with _state._sound_statuses_lock:
+                _state._sound_statuses.pop(cam_id, None)
             continue
         sound_cfg = cam.get('detection', {}).get('sound', {})
         if not normalize_bool_setting(sound_cfg.get('enabled'), False):

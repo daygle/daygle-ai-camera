@@ -62,8 +62,6 @@ class _SentinelRecordingService:
     on the OLD service while it is mid-teardown.
     """
 
-    _NO_OP_MARKER = '__sentinel_no_op__'
-
     def __getattr__(self, name: str) -> Any:
         # Recognize the special method names so every monitor-side call is
         # absorbed as a no-op rather than raising ``AttributeError``.

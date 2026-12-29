@@ -205,7 +205,10 @@ def emit_tripwire_crossings(camera_id: str, settings: dict[str, Any], detections
     zones = _enabled_zones_with_tripwire(settings)
     if not zones:
         return 0
-    crossings = behaviour.zone_tripwire_crossings(detections, zones)
+    crossings = behaviour.zone_tripwire_crossings(detections, [
+        {**zone, 'tripwire': {**zone['tripwire'], 'labels': sorted(_rule_labels(zone['tripwire']))}}
+        for zone in zones
+    ])
     if not crossings:
         return 0
     wires = {str(z.get('id') or z.get('name') or ''): z.get('tripwire') for z in zones}
@@ -277,7 +280,7 @@ def _enabled_zones_with_co_presence(settings: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _co_presence_group(label: Any) -> set[str]:
+def _label_with_group(label: Any) -> set[str]:
     """A configured label plus every concrete label its group covers."""
     from app.label_groups import cached_label_groups
     from app.zone_schema import canonical_label
@@ -288,10 +291,15 @@ def _co_presence_group(label: Any) -> set[str]:
     return {configured} | set(cached_label_groups().get(configured) or ())
 
 
+def _rule_labels(rule: dict[str, Any]) -> set[str]:
+    """The concrete labels a rule counts, groups expanded. Empty means any."""
+    return set().union(*(_label_with_group(label) for label in rule.get('labels') or []))
+
+
 def _co_presence_rule_groups(rule: dict[str, Any]) -> tuple[list[set[str]], list[set[str]]]:
     """``all_of`` / ``any_of`` as lists of concrete-label sets."""
-    all_of = [_co_presence_group(label) for label in (rule.get('all_of') or [])]
-    any_of = [_co_presence_group(label) for label in (rule.get('any_of') or [])]
+    all_of = [_label_with_group(label) for label in (rule.get('all_of') or [])]
+    any_of = [_label_with_group(label) for label in (rule.get('any_of') or [])]
     return [group for group in all_of if group], [group for group in any_of if group]
 
 
@@ -601,7 +609,7 @@ def emit_loiter_anomalies(camera_id: str, settings: dict[str, Any], detections: 
         zone_id = str(zone.get('id') or zone.get('name') or '')
         zone_name = str(zone.get('name') or zone.get('id') or '').strip() or None
         loiter_by_zone[zone_id] = rule
-        wanted = {str(label).strip().lower() for label in (rule.get('labels') or []) if str(label).strip()}
+        wanted = _rule_labels(rule)
         for det in detections or []:
             if not isinstance(det, dict) or det.get('track_id') is None:
                 continue
@@ -784,7 +792,7 @@ def emit_time_of_day_anomalies(camera_id: str, settings: dict[str, Any], detecti
         zone_id = str(zone.get('id') or zone.get('name') or '')
         zone_name = str(zone.get('name') or zone.get('id') or '').strip() or None
         time_by_zone[zone_id] = rule
-        wanted = {str(label).strip().lower() for label in (rule.get('labels') or []) if str(label).strip()}
+        wanted = _rule_labels(rule)
         for det in detections or []:
             if not isinstance(det, dict) or det.get('track_id') is None:
                 continue
@@ -955,7 +963,7 @@ def emit_activity_spike_anomalies(camera_id: str, settings: dict[str, Any], dete
         zone_id = str(zone.get('id') or zone.get('name') or '')
         zone_name = str(zone.get('name') or zone.get('id') or '').strip() or None
         activity_by_zone[zone_id] = rule
-        wanted = {str(label).strip().lower() for label in (rule.get('labels') or []) if str(label).strip()}
+        wanted = _rule_labels(rule)
         for det in detections or []:
             if not isinstance(det, dict) or det.get('track_id') is None:
                 continue

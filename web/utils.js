@@ -2385,7 +2385,7 @@ function formatUserDate(isoDateString) {
 function formatUserTime(date) {
   if (!date) return '';
   if (window.daygleDatePrefs.timeFormat === '12h') {
-    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: true });
   }
   return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 }

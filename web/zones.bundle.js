@@ -2830,7 +2830,7 @@ function bindZoneControls(zones) {
       const index = Number(button.dataset.deleteZone);
       const zone = zones[index];
       const ruleCount = Array.isArray(zone?.object_rules) ? zone.object_rules.length : 0;
-      const label = escapeHtml(zone?.name || `Zone ${index + 1}`);
+      const label = zone?.name || `Zone ${index + 1}`;
       const ruleHint = ruleCount
         ? ` This zone has ${ruleCount} object rule${ruleCount === 1 ? '' : 's'} that will also be deleted.`
         : '';

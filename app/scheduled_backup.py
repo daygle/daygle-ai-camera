@@ -192,6 +192,8 @@ def _back_up_database_to(folder: Path) -> Path:
     try:
         unfinished = folder / local.name
         try:
+            # Owner-only from the start: it holds password hashes and secrets.
+            os.close(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             shutil.copyfile(local, unfinished)
             _flush(unfinished)
             finished = folder / backup_download_name(local)
@@ -223,6 +225,7 @@ def _make_backup(settings: dict[str, Any]) -> Path:
         leftover.unlink(missing_ok=True)
     if settings['contents'] == 'full':
         made = create_full_backup('auto-daygle-full', keep=True, directory=folder)
+        _flush(made)
     else:
         made = _back_up_database_to(folder)
     # Only now that the new one is complete, and never another kind of file.

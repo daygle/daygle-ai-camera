@@ -56,7 +56,8 @@ def enabled(live_settings: dict[str, Any]) -> bool:
 
 
 def _matching(camera_id: str, det: dict[str, Any], now: float) -> dict[str, Any] | None:
-    from app.second_look import _box, _iou
+    from app.box_geometry import box_iou
+    from app.second_look import _box
 
     box = _box(det.get('box'))
     label = str(det.get('label') or '').strip().lower()
@@ -65,7 +66,7 @@ def _matching(camera_id: str, det: dict[str, Any], now: float) -> dict[str, Any]
     entries = [entry for entry in _entries.get(camera_id, []) if entry['expires'] > now]
     _entries[camera_id] = entries
     for entry in entries:
-        if entry['label'] == label and _iou(entry['box'], box) >= MATCH_IOU:
+        if entry['label'] == label and box_iou(entry['box'], box) >= MATCH_IOU:
             return entry
     return None
 

@@ -927,7 +927,11 @@ function bindRecordingButtons() {
     button.addEventListener('click', (event) => {
       event.preventDefault();
       const id = button.dataset.playRecording;
-      if (id) playRecording(id);
+      if (!id) return;
+      playRecording(id).catch((error) => {
+        if (window.daygleAuth?.redirecting) return;
+        window.showToast?.(error.message || 'Could not open the recording.', true);
+      });
     });
   });
   document.querySelectorAll('[data-delete-recording]').forEach((button) => {

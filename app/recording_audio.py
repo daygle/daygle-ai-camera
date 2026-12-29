@@ -683,7 +683,7 @@ class RecordingAudioMixin:
                     # finished with error code: -28" propagation cascade. The
                     # scheduler's teardown chatter is verbose, so the origin sits
                     # a few lines back from the very end.
-                    stderr_tail = self.redact_stream_credentials(stderr_full[-2000:])
+                    stderr_tail = self.redact_stream_credentials(stderr_full)[-2000:]
                     # Preserve the first line that names the actual error verbatim
                     # so it survives even when it falls outside the tail window;
                     # this is what distinguishes a genuine filesystem ENOSPC from

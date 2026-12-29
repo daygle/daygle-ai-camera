@@ -335,6 +335,7 @@ async function refreshFrame() {
       liveEls.status.textContent = error?.name === 'AbortError'
         ? 'Live footage is taking too long to load. Retrying...'
         : error.message;
+      markLiveOffline();
     }
   } finally {
     if (stallTimer !== null) clearTimeout(stallTimer);
@@ -1169,6 +1170,15 @@ liveEls.frame.addEventListener('load', () => {
   }
 });
 
+function markLiveOffline() {
+  liveEls.status.classList.add('live-status-offline');
+  liveEls.status.classList.remove('live-status-online');
+  if (liveEls.pulse) {
+    liveEls.pulse.classList.add('offline');
+    liveEls.pulse.classList.remove('online');
+  }
+}
+
 liveEls.frame.addEventListener('error', () => {
   liveEls.frame.dataset.loading = 'false';
   revokePreviousLiveFrameUrl();
@@ -1180,12 +1190,7 @@ liveEls.frame.addEventListener('error', () => {
   liveEls.status.textContent = selectedCamera?.name
     ? `${selectedCamera.name} - Unable to load live footage. Retrying...`
     : 'Unable to load live footage. Retrying...';
-  liveEls.status.classList.add('live-status-offline');
-  liveEls.status.classList.remove('live-status-online');
-  if (liveEls.pulse) {
-    liveEls.pulse.classList.add('offline');
-    liveEls.pulse.classList.remove('online');
-  }
+  markLiveOffline();
 });
 
 window.addEventListener('resize', drawLiveOverlay);

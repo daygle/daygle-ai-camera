@@ -25,6 +25,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from app.behaviour import cooldown_passed
+
 # Defaults, all overridable per zone. ``MIN_SAMPLES`` is how many dwell
 # observations a (zone, label) baseline needs before its learned mean/std is
 # trusted; below it, only the configured floor fires. ``DEFAULT_SENSITIVITY``
@@ -176,12 +178,6 @@ def evaluate_dwell(
 DEFAULT_DEPARTURE_GRACE_SECONDS = 5.0
 
 
-def _cooldown_ok(last_fired: float | None, now: float, cooldown_seconds: float) -> bool:
-    if cooldown_seconds <= 0 or last_fired is None:
-        return True
-    return (now - last_fired) >= cooldown_seconds
-
-
 def loiter_step(
     presence: Any,
     baselines: Any,
@@ -270,7 +266,7 @@ def loiter_step(
             cooldown = max(0.0, float(obs.get('cooldown_seconds', 0)))
         except (TypeError, ValueError):
             cooldown = 0.0
-        if not _cooldown_ok(cooldowns.get(baseline_key), now, cooldown):
+        if not cooldown_passed(cooldowns.get(baseline_key), now, cooldown):
             continue
         rec['fired'] = True
         cooldowns[baseline_key] = now
@@ -469,7 +465,7 @@ def time_of_day_step(
             cooldown = max(0.0, float(obs.get('cooldown_seconds', 0)))
         except (TypeError, ValueError):
             cooldown = 0.0
-        if not _cooldown_ok(cooldowns.get(key), now, cooldown):
+        if not cooldown_passed(cooldowns.get(key), now, cooldown):
             continue
         cooldowns[key] = now
         fires.append({
@@ -585,7 +581,7 @@ def activity_step(
             cooldown = max(0.0, float(obs.get('cooldown_seconds', 0)))
         except (TypeError, ValueError):
             cooldown = 0.0
-        if not _cooldown_ok(cooldowns.get(baseline_key), now, cooldown):
+        if not cooldown_passed(cooldowns.get(baseline_key), now, cooldown):
             continue
         state['fired'] = True
         cooldowns[baseline_key] = now

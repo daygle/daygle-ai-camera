@@ -156,29 +156,8 @@ class EventsMixin:
         )
         # 3) Time-window overlap on the same camera: an event whose created_at
         #    falls inside a recording's [started_at, ended_at] and whose camera
-        #    matches is treated as belonging to that clip. Conservative - the
-        #    camera predicate rejects a recording that names a camera the event
-        #    does not, and only NULL links are filled.
-        window_predicate = """
-            events.created_at >= r.started_at
-            AND events.created_at <= COALESCE(r.ended_at, r.started_at)
-            AND (
-                r.camera_id IS NULL
-                OR r.camera_id = json_extract(CASE WHEN json_valid(events.metadata) THEN events.metadata ELSE '{}' END, '$.camera_id')
-            )
-        """
-        db.execute(
-            f"""
-            UPDATE events
-            SET recording_id = (
-                SELECT r.id FROM recordings r
-                WHERE {window_predicate}
-                ORDER BY r.started_at DESC, r.id DESC LIMIT 1
-            )
-            WHERE recording_id IS NULL
-              AND EXISTS (SELECT 1 FROM recordings r WHERE {window_predicate})
-            """
-        )
+        #    matches is treated as belonging to that clip.
+        self._link_events_by_time_window(db)
         linked = db.execute(
             "SELECT COUNT(*) AS c FROM events WHERE recording_id IS NOT NULL"
         ).fetchone()["c"]
@@ -208,6 +187,51 @@ class EventsMixin:
         for rid, labels in by_rec_labels.items():
             self._insert_recording_labels(db, rid, labels, source="backfill", confidences=by_rec_conf.get(rid))
         return int(linked)
+
+    @staticmethod
+    def _link_events_by_time_window(db: sqlite3.Connection) -> None:
+        """Link each unlinked event to the latest-started recording that covers it.
+
+        A recording without a camera matches any event; one that names a camera
+        matches only that camera's events. Both tables are walked once in time
+        order, because a lookup per event scans every earlier recording and made
+        start-up slower with the square of the library size.
+        """
+        events = db.execute(
+            """
+            SELECT id, created_at,
+                   CAST(json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.camera_id') AS TEXT)
+                       AS camera_id
+            FROM events WHERE recording_id IS NULL ORDER BY created_at
+            """
+        ).fetchall()
+        if not events:
+            return
+        recordings = iter(db.execute(
+            "SELECT id, camera_id, started_at, COALESCE(ended_at, started_at) AS ended_at"
+            " FROM recordings ORDER BY started_at, id"
+        ).fetchall())
+        upcoming = next(recordings, None)
+        # Started recordings per camera, latest last. One that ended before the
+        # current event also ended before every later event, so it is dropped.
+        started: dict[str | None, list[sqlite3.Row]] = defaultdict(list)
+        links: list[tuple[int, int]] = []
+        for event in events:
+            moment = event["created_at"]
+            while upcoming is not None and upcoming["started_at"] <= moment:
+                started[upcoming["camera_id"]].append(upcoming)
+                upcoming = next(recordings, None)
+            covering = []
+            for camera_id in {event["camera_id"], None}:
+                candidates = started[camera_id]
+                while candidates and candidates[-1]["ended_at"] < moment:
+                    candidates.pop()
+                if candidates:
+                    covering.append(candidates[-1])
+            if covering:
+                best = max(covering, key=lambda row: (row["started_at"], row["id"]))
+                links.append((best["id"], event["id"]))
+        db.executemany("UPDATE events SET recording_id = ? WHERE id = ?", links)
 
     @staticmethod
     def _purge_event_children(db: sqlite3.Connection, event_ids: list[int]) -> None:

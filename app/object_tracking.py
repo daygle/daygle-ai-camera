@@ -315,31 +315,6 @@ def _recent_displacement(track: dict[str, Any]) -> float | None:
     return None if change is None else change[0]
 
 
-def _iou(box_a: dict[str, Any], box_b: dict[str, Any]) -> float:
-    """Intersection-over-union of two normalized ``{x,y,width,height}`` boxes."""
-    ax1 = float(box_a.get("x") or 0.0)
-    ay1 = float(box_a.get("y") or 0.0)
-    ax2 = ax1 + max(0.0, float(box_a.get("width") or 0.0))
-    ay2 = ay1 + max(0.0, float(box_a.get("height") or 0.0))
-    bx1 = float(box_b.get("x") or 0.0)
-    by1 = float(box_b.get("y") or 0.0)
-    bx2 = bx1 + max(0.0, float(box_b.get("width") or 0.0))
-    by2 = by1 + max(0.0, float(box_b.get("height") or 0.0))
-    ix1 = max(ax1, bx1)
-    iy1 = max(ay1, by1)
-    ix2 = min(ax2, bx2)
-    iy2 = min(ay2, by2)
-    iw = ix2 - ix1
-    ih = iy2 - iy1
-    if iw <= 0 or ih <= 0:
-        return 0.0
-    intersection = iw * ih
-    area_a = (ax2 - ax1) * (ay2 - ay1)
-    area_b = (bx2 - bx1) * (by2 - by1)
-    union = area_a + area_b - intersection
-    return intersection / union if union > 0 else 0.0
-
-
 def _box_area(box: dict[str, Any]) -> float:
     try:
         return max(0.0, float(box.get("width") or 0.0)) * max(0.0, float(box.get("height") or 0.0))
@@ -710,7 +685,7 @@ def update_object_tracks(
             for track_index, track in enumerate(tracks):
                 if track["label"] != label:
                     continue
-                score = _iou(box, _predicted_box(track))
+                score = box_geometry.box_iou(box, _predicted_box(track))
                 if score >= iou_threshold:
                     candidates.append((score, detection_index, track_index))
         candidates.sort(reverse=True)
@@ -994,7 +969,7 @@ def match_weak_track_boxes(
             for track, box in predictions:
                 if track["label"] != label:
                     continue
-                overlap = _iou(detection["box"], box)
+                overlap = box_geometry.box_iou(detection["box"], box)
                 if overlap >= 0.60:
                     matches.append((overlap, track))
             # A weak box may neither compete with a regular observation nor

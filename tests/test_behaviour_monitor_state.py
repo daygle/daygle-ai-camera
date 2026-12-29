@@ -171,3 +171,39 @@ def test_failed_load_never_flushes_over_the_stored_baselines(monkeypatch):
     bm.emit_time_of_day_anomalies('cam-tz', settings, [_detection()])
 
     assert [key for key, _ in database.saved] == []
+
+
+def _rule_zone(key, **rule):
+    return {'id': 'z-group', 'name': 'Yard', 'enabled': True, 'x': 0, 'y': 0, 'width': 1, 'height': 1,
+            key: {'enabled': True, 'labels': ['animal'], **rule}}
+
+
+@pytest.mark.parametrize(('label', 'counted'), [('cat', True), ('person', False)])
+def test_rules_limited_to_a_group_count_its_members(monkeypatch, label, counted):
+    """The zone editor offers groups for these rules, as for object rules."""
+    monkeypatch.setattr(state, 'database', _FakeDatabase())
+    monkeypatch.setattr(bm, '_loiter_presence', {})
+    detection = {**_detection(), 'label': label, 'track_prev_center': (0.3, 0.5), 'track_center': (0.7, 0.5)}
+
+    bm.emit_loiter_anomalies('cam', _camera_settings(zone=_rule_zone('loiter')), [detection])
+    bm.emit_time_of_day_anomalies('cam', _camera_settings(zone=_rule_zone('time_of_day')), [detection])
+    bm.emit_activity_spike_anomalies('cam', _camera_settings(zone=_rule_zone('activity_spike')), [detection])
+    assert bool(bm._loiter_presence['cam']) is counted
+    assert (f'cam|z-group|{label}' in bm._time_today) is counted
+    assert (f'cam|z-group|{label}' in bm._activity_today) is counted
+
+    crossings = []
+    monkeypatch.setattr(bm, '_tripwire_last_fired', {})
+    monkeypatch.setattr(bm, '_emit_one', lambda *args: crossings.append(args))
+    wire = _rule_zone('tripwire', a={'x': 0.5, 'y': 0}, b={'x': 0.5, 'y': 1}, direction='both')
+    bm.emit_tripwire_crossings('cam', _camera_settings(zone=wire), [detection])
+    assert bool(crossings) is counted
+
+
+def test_a_clock_set_back_does_not_silence_loiter_alerts():
+    from app.behaviour_baseline import loiter_step
+
+    observation = {'key': 'cam|z|1', 'baseline_key': 'cam|z|person', 'min_dwell_seconds': 5, 'cooldown_seconds': 60}
+    presence, cooldowns = {}, {'cam|z|person': 5000.0}  # fired before the clock went back an hour
+    loiter_step(presence, {}, cooldowns, [observation], 1400.0)
+    assert loiter_step(presence, {}, cooldowns, [observation], 1406.0)['fires']

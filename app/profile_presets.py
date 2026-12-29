@@ -427,6 +427,10 @@ def list_presets(raw: Any) -> list[dict[str, Any]]:
 def create_preset(raw: Any, existing: list[dict[str, Any]]) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError('Preset must be an object.')
+    # ``list_presets`` reads no further than this, so one more would be saved and
+    # then never shown.
+    if len(custom_presets(existing)) >= _MAX_PRESETS:
+        raise ValueError(f'You can save up to {_MAX_PRESETS} profiles. Delete one first.')
     name = str(raw.get('name') or '').strip()
     mode = str(raw.get('mode') or 'day').strip().lower()
     if mode not in {'day', 'night'}:

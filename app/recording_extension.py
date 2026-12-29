@@ -1,16 +1,14 @@
 """Recording extension and detection-track helpers.
 
-This module owns four helpers:
+This module owns three helpers:
 
 * ``extend_active_rtsp_recording(*, camera_id, event_time,
   recording_config=None, detections=None) -> int | None`` - extends an
   in-flight RTSP recording's capture deadline by the configured
   ``extension_step_seconds`` post-event horizon and updates the recording row
   (timing, labels, trigger).
-* ``recording_track_sidecar_path(file_path) -> Path`` - the ``.track.json``
-  sidecar path next to a recording file.
 * ``write_recording_detection_track(file_path, track) -> None`` - atomic-ish
-  write of that sidecar JSON.
+  write of the ``.track.json`` sidecar next to a recording file.
 * ``load_recording_detection_track(file_path) -> list[dict] | None`` - reads
   and parses the sidecar, returning ``None`` for a missing, corrupt or
   non-detection shape.
@@ -25,12 +23,12 @@ The generic-label set used here and in ``app.detection_status`` is the single
 ``GENERIC_TRIGGER_LABELS`` frozenset, which the recordings label backfill also
 uses. Adding or removing a generic marker is a one-line edit there.
 
-External callers: ``app/api/recordings_router.py`` (sidecar path and track
-loading) and the recording and live-detection test suites. Inside the
-pipeline, ``extend_active_rtsp_recording`` makes the live-stream
-event-recording decision, ``write_recording_detection_track`` persists the
-stream-loop track, and ``load_recording_detection_track`` serves playback and
-recording-access sites.
+External callers: ``app/api/recordings_router.py`` (track loading) and the
+recording and live-detection test suites. Inside the pipeline,
+``extend_active_rtsp_recording`` makes the live-stream event-recording
+decision, ``write_recording_detection_track`` persists the stream-loop track,
+and ``load_recording_detection_track`` serves playback and recording-access
+sites.
 """
 
 from __future__ import annotations
@@ -56,6 +54,7 @@ from app.detection_status import (
     json_safe_detections,
 )
 from app.media_utils import probe_video_duration, safe_storage_path, schedule_playback_conversion
+from app.recording_files import recording_track_sidecar_path
 
 logger = logging.getLogger('daygle.ai.recording')
 
@@ -406,10 +405,6 @@ def continue_active_recording(
             reason='motion', label='motion', step_seconds=post_seconds,
         )
     return None
-
-
-def recording_track_sidecar_path(file_path: Path) -> Path:
-    return file_path.with_name(f'{file_path.stem}.track.json')
 
 
 def write_recording_detection_track(

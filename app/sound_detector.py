@@ -182,7 +182,6 @@ class _YamnetBackend:
     """Lazy-loaded CPU-only YAMNet TensorFlow Lite backend."""
 
     _METADATA_PATH = _MODELS_DIR / 'yamnet-metadata.json'
-    _MANIFEST_URL = 'https://raw.githubusercontent.com/daygle/daygle-ai-camera/main/models/yamnet-manifest.json'
 
     def __init__(self) -> None:
         self._model: Any = None

@@ -116,6 +116,40 @@ def test_difficult_detections_are_ignored_instead_of_counted_as_false_positives(
     assert result["overall"]["map_50"] == 0.0
 
 
+def test_false_positive_on_a_frame_without_that_object_lowers_average_precision():
+    """An empty annotated frame is exactly where a false detection shows."""
+    ground_truth = {0: [_truth("cat", [0.1, 0.1, 0.2, 0.2])], 1: []}
+    found = _prediction(0, "cat", [0.1, 0.1, 0.2, 0.2], 0.6)
+    ghost = _prediction(1, "cat", [0.1, 0.1, 0.2, 0.2], 0.9)
+
+    # The false detection ranked first used to divide by zero.
+    result = evaluate_detection.evaluate_detections(ground_truth, [found, ghost])
+    assert result["overall"]["precision"] == 0.5
+    assert result["overall"]["map_50"] == 0.5
+
+    # A frame nobody annotated says nothing either way.
+    unknown = {**ghost, "frame": 7}
+    result = evaluate_detection.evaluate_detections(ground_truth, [found, unknown])
+    assert result["overall"]["map_50"] == 1.0
+
+
+def test_difficult_object_beside_a_regular_one_is_still_ignored():
+    """The regular object elsewhere in the frame must not claim the detection."""
+    ground_truth = {0: [
+        _truth("cat", [0.1, 0.1, 0.2, 0.2]),
+        _truth("cat", [0.6, 0.6, 0.2, 0.2], difficult=True),
+    ]}
+    predictions = [
+        _prediction(0, "cat", [0.6, 0.6, 0.2, 0.2], 0.9),
+        _prediction(0, "cat", [0.1, 0.1, 0.2, 0.2], 0.8),
+    ]
+
+    result = evaluate_detection.evaluate_detections(ground_truth, predictions)
+
+    assert result["overall"]["false_positives"] == 0
+    assert result["overall"]["map_50"] == 1.0
+
+
 def test_parse_label_thresholds_and_apply_per_label_floor():
     thresholds = evaluate_detection.parse_label_thresholds('Person=0.50, car=0.70')
     assert thresholds == {'person': 0.5, 'car': 0.7}
@@ -617,3 +651,25 @@ def test_scenarios_runs_both_inference_modes(tmp_path, monkeypatch):
     ]) == 0
     # Two scenarios over one motion-free frame: always-on inferred, gated did not.
     assert shared_detector.calls == 1
+
+
+def test_printed_heading_names_the_confidence_of_its_own_run(monkeypatch, capsys):
+    """Runs are ordered confidence, then input size: not one confidence each."""
+    monkeypatch.setattr(evaluate_detection, 'evaluate', lambda args: {
+        'settings': {'confidence': args.confidence}, 'benchmark': None,
+        'objects': {'ms_per_inference': {}}, 'ran_at': (args.confidence, args.input_size),
+    })
+    monkeypatch.setattr(evaluate_detection, '_print_human', lambda report: print('RAN', report['ran_at'][0]))
+    monkeypatch.setattr(evaluate_detection, 'recommend_input_size', lambda *a, **k: {})
+    monkeypatch.setattr(evaluate_detection, '_print_input_size_recommendation', lambda recommendation: None)
+
+    evaluate_detection.main([
+        '--input', 'unused', '--model', 'model.onnx',
+        '--confidence-sweep', '0.3,0.5', '--sweep-input-sizes', '320,640',
+    ])
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    pairs = [(lines[i], lines[i + 1]) for i in range(len(lines) - 1) if lines[i].startswith('===')]
+    assert len(pairs) == 4
+    for heading, ran in pairs:
+        assert f"confidence {float(ran.split()[1]):.3f}" in heading

@@ -16,9 +16,9 @@ object separates its boxes (low containment), and a subject approaching the
 camera scales its box uniformly (stable aspect).
 
 This lives in its own module rather than in ``app.object_tracking`` so the
-detection-confirmation gate can use it without depending on the tracker (see
-the note on ``_box_iou`` in ``app.detection_state``) and without a second copy
-of the logic drifting out of step.
+detection-confirmation gate can use it without depending on the tracker and
+without a second copy of the logic drifting out of step. ``box_iou`` is here
+for the same reason.
 """
 from __future__ import annotations
 
@@ -52,6 +52,25 @@ def box_tuple(box: Any) -> tuple[float, float, float, float] | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return (x, y, w, h)
+
+
+def box_iou(box_a: Any, box_b: Any) -> float:
+    """Intersection-over-union of two normalized ``{x,y,width,height}`` boxes.
+
+    ``0.0`` when either box is missing or degenerate.
+    """
+    a, b = box_tuple(box_a), box_tuple(box_b)
+    if a is None or b is None:
+        return 0.0
+    ax, ay, aw, ah = a[0], a[1], max(0.0, a[2]), max(0.0, a[3])
+    bx, by, bw, bh = b[0], b[1], max(0.0, b[2]), max(0.0, b[3])
+    iw = min(ax + aw, bx + bw) - max(ax, bx)
+    ih = min(ay + ah, by + bh) - max(ay, by)
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    intersection = iw * ih
+    union = aw * ah + bw * bh - intersection
+    return intersection / union if union > 0 else 0.0
 
 
 def extent_unstable(

@@ -69,7 +69,6 @@ _ENRICH_MAX_PER_PERSON = 20  # max auto-enriched embeddings per person (per mode
 def _maybe_enrich_person(
     camera_id: str,
     track_id: Any,
-    detection: dict[str, Any],
     crop_bgr: Any,
     result: Any,
     service: Any,
@@ -448,7 +447,7 @@ def annotate_face_identities(camera_id: str, detections: list[dict[str, Any]], f
             _maybe_capture_unknown(camera_id, track_id, detection, crop, service)
         # Auto-enrich: store a new embedding for high-confidence matches.
         if result is not None and track_id is not None:
-            _maybe_enrich_person(camera_id, track_id, detection, crop, result, service)
+            _maybe_enrich_person(camera_id, track_id, crop, result, service)
 
     # Phase 3 (under lock): write the fresh results back and prune tracks no
     # longer present so the cache cannot grow unbounded.

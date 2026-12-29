@@ -92,8 +92,8 @@ def presence_keys(
     animal away from it, or a label in no group with the one on record, still
     counts as its own.
     """
-    from app.box_geometry import box_tuple, extent_unstable
-    from app.detection_state import GROUP_MATE_MIN_IOU, _box_iou, _group_mates
+    from app.box_geometry import box_iou, box_tuple, extent_unstable
+    from app.detection_state import GROUP_MATE_MIN_IOU, _group_mates
 
     now = time.time() if now is None else now
     with _state.live_event_presence_lock:
@@ -110,7 +110,7 @@ def presence_keys(
                 if not entry or now - float(entry.get('boxes_seen') or float('-inf')) > GROUP_MATE_WINDOW_SECONDS:
                     continue
                 if any(
-                    _box_iou(box, seen) >= GROUP_MATE_MIN_IOU
+                    box_iou(box, seen) >= GROUP_MATE_MIN_IOU
                     or (current is not None and (previous := box_tuple(seen)) is not None
                         and extent_unstable(current, previous))
                     for seen in entry.get('boxes') or ()
