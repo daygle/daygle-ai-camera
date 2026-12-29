@@ -643,7 +643,7 @@ class OnnxYoloDetector:
             raise DetectorUnavailableError(self.unavailable_reason or "ONNX detector is not available")
         return self._run_inference(self._decode_image(image_bytes), confidence)
 
-    def _run_inference(self, image: Any, confidence: float | None) -> list[dict[str, Any]]:
+    def _run_inference(self, image: Any, confidence: float | None, session: Any = None) -> list[dict[str, Any]]:
         """Preprocess, run the session, postprocess -- timing each step.
 
         ``last_timing`` is refreshed on every call with the millisecond cost of
@@ -657,13 +657,15 @@ class OnnxYoloDetector:
         # Pin the session before any awaitable work: a concurrent
         # ``reload_detector`` nulls ``self.session`` as part of its swap, and
         # this call must either run to completion on the session it started
-        # with or fail the documented way -- never ``NoneType.run``.
-        session = self.session
+        # with or fail the documented way -- never ``NoneType.run``. A
+        # widescreen model passes the session it pinned on its square partner.
+        session = session if session is not None else self.session
         if session is None:
             raise DetectorUnavailableError(self.unavailable_reason or "ONNX detector is not available")
-        square = self._square_detector_for(image)
-        if square is not None:
-            detections = square._run_inference(image, confidence)
+        partner = self._square_detector_for(image)
+        if partner is not None:
+            square, square_session = partner
+            detections = square._run_inference(image, confidence, square_session)
             # Callers read the timing off the detector they called.
             self._publish_timing(square.last_timing)
             return detections
@@ -707,10 +709,10 @@ class OnnxYoloDetector:
     def set_square_model(self, model_path: Path, factory: Callable[[], OnnxYoloDetector]) -> None:
         """Pair this widescreen model with a square export of the same model.
 
-        Every picture then goes to whichever of the two shows it larger: whole
-        16:9 frames and tiles here, tall and square close-ups (Region Boost,
-        Second Look) and 4:3 cameras to the square model. The square session is
-        only loaded once a picture needs it.
+        Tall and square close-ups (Region Boost, Second Look) and 4:3 cameras
+        then go to the square model when it shows them larger; whole 16:9
+        frames and tiles always stay here. The square session is only loaded
+        once a picture needs it.
         """
         self.square_model_path = model_path
         self._square_factory = factory
@@ -725,8 +727,10 @@ class OnnxYoloDetector:
         if square is not None:
             square.release()
 
-    def _square_detector_for(self, image: Any) -> OnnxYoloDetector | None:
-        """The square partner when it shows ``image`` larger than this model does."""
+    def _square_detector_for(self, image: Any) -> tuple[OnnxYoloDetector, Any] | None:
+        """The square partner and its session when it shows ``image`` larger than
+        this model does. The session is pinned here, because ``release`` can
+        clear it before the partner runs."""
         if self._square_factory is None and self._square_detector is None:
             return None
         if getattr(image, 'ndim', 0) != 3:
@@ -737,15 +741,20 @@ class OnnxYoloDetector:
         own_scale = min(self.input_width / width, self.input_height / height)
 
         def shows_larger(side: int) -> bool:
-            return side / max(width, height) > own_scale * _SQUARE_MODEL_MIN_GAIN
+            # No more than this model's own width counts: a larger square would
+            # otherwise take the whole 16:9 frames too, and the work with them.
+            return min(side, self.input_width) / max(width, height) > own_scale * _SQUARE_MODEL_MIN_GAIN
 
-        # Decided on the size in the file name, so cameras that never need the
-        # square model never load it.
+        # Decided before loading, so cameras that never need the square model
+        # never load it. A file without a size in its name could be any size.
         _base_name, side = split_model_name(self.square_model_path)
-        if isinstance(side, int) and not shows_larger(side):
+        if not shows_larger(side if isinstance(side, int) else self.input_width):
             return None
         square = self._load_square_detector()
-        return square if square is not None and shows_larger(square.input_width) else None
+        if square is None or not shows_larger(square.input_width):
+            return None
+        session = square.session
+        return (square, session) if session is not None else None
 
     def _load_square_detector(self) -> OnnxYoloDetector | None:
         if self._square_detector is not None:

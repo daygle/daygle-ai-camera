@@ -8,8 +8,8 @@ the same scale with 40% fewer pixels.
 Close-ups (Motion-Region Boost, Second Look) are cut around the subject and can
 be tall or square, and those would come out smaller on a widescreen input. So a
 widescreen model is paired with an installed square export of the same model
-(:func:`square_model_for`), and the detector sends each picture to whichever
-shows it larger (``OnnxYoloDetector._run_inference``).
+(:func:`square_model_for`), and the detector sends it the pictures it shows
+larger (``OnnxYoloDetector.set_square_model``).
 
 A size is written canonically as an ``int`` for a square export and as
 ``'WIDTHxHEIGHT'`` otherwise; ``str(size)`` is the suffix of the model's file

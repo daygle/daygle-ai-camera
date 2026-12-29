@@ -137,6 +137,42 @@ def test_tall_square_and_4_3_pictures_go_to_the_square_model(widescreen, width, 
     assert detector._square_detector._inference_semaphore is detector._inference_semaphore
 
 
+def test_whole_frames_stay_on_the_widescreen_model_beside_a_larger_square(widescreen):
+    """640x384 is picked for less work: a 1280 square must only take the close-ups."""
+    _write_model(widescreen.folder / 'yolo26n-1280.onnx', 1280, 1280)
+    (widescreen.folder / 'yolo26n-640.onnx').unlink()
+    detector = widescreen.build()
+    detector.detect_frame(_picture(3840, 2160))
+    assert detector._square_detector is None
+    detector.detect_frame(_picture(400, 800))
+    assert detector._square_detector.input_height == 1280
+
+
+def test_a_square_file_without_a_size_loads_only_for_a_close_up(widescreen):
+    (widescreen.folder / 'yolo26n-640.onnx').rename(widescreen.folder / 'yolo26n.onnx')
+    detector = widescreen.build()
+    detector.detect_frame(_picture(3840, 2160))
+    assert detector.square_model_path.name == 'yolo26n.onnx' and detector._square_detector is None
+    detector.detect_frame(_picture(400, 800))
+    assert detector._square_detector.input_height == 640
+
+
+def test_a_reload_during_a_close_up_does_not_lose_the_frame(widescreen, monkeypatch):
+    detector = widescreen.build()
+    picture = _picture(400, 800)
+    expected = detector.detect_frame(picture)
+    pick = detector._square_detector_for
+
+    def pick_then_reload(image):
+        chosen = pick(image)
+        detector.release()
+        return chosen
+
+    monkeypatch.setattr(detector, '_square_detector_for', pick_then_reload)
+    assert detector.detect_frame(picture) == expected
+    assert detector.session is None
+
+
 def test_a_square_model_has_no_partner(widescreen):
     detector = widescreen.build('yolo26n-640.onnx')
     detector.detect_frame(_picture(400, 800))

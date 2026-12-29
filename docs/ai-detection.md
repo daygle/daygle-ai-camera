@@ -108,9 +108,9 @@ slightly higher or lower than before.
 
 **Keep a square size of the same model installed.** Motion-Region Boost and
 Second Look cut close-ups around the subject, and a tall or square close-up
-would come out smaller on a widescreen model. Each picture goes to whichever of
-the two shows it larger: whole 16:9 frames and tiles to the widescreen model,
-other close-ups and 4:3 cameras to the square one. This is automatic. It uses
+would come out smaller on a widescreen model. Those close-ups and 4:3 cameras go
+to the square model when it shows them larger; whole 16:9 frames and tiles stay
+on the widescreen one. This is automatic. It uses
 the square size of the same width when that is installed, else the nearest one,
 and loads it the first time it is needed, which takes some extra GPU memory.
 Without a square size everything runs on the widescreen model and close-ups lose
