@@ -114,8 +114,9 @@ on the widescreen one. This is automatic. It uses
 the square size of the same width when that is installed, else the nearest one,
 and loads it the first time it is needed, which takes some extra GPU memory.
 Without a square size everything runs on the widescreen model and close-ups lose
-some detail; the status card says so. The square size cannot be deleted while a
-widescreen model in use relies on it.
+some detail; the status card says so. While a widescreen model in
+use relies on the square size, it shows **Used for Close-Ups** instead of
+**Delete**.
 
 To switch, download both sizes and press **Use** on the widescreen one, or try it
 on one camera first under **Camera Models** (`/models/cameras`). To compare them

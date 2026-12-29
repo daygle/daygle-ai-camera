@@ -112,6 +112,25 @@ test('widescreen sizes are offered, shown and acted on by their full size', asyn
   }
 });
 
+test('a model used for close-ups says so instead of offering Delete', async () => {
+  const page = await modelsPage([
+    row('yolo26s', 'yolo26s-new'),
+    row('yolo26s', 'yolo26s-640x384', { installed: true, active: true, can_delete: false, exported_imgsz: 640, export_size: '640x384', used_for_close_ups: false }),
+    row('yolo26s', 'yolo26s-640', { installed: true, can_delete: true, exported_imgsz: 640, export_size: 640, used_for_close_ups: true }),
+    row('yolo26s', 'yolo26s-1024', { installed: true, can_delete: true, exported_imgsz: 1024, export_size: 1024, used_for_close_ups: false }),
+  ]);
+  try {
+    const [, square, spare] = page.$$('#model-card-yolo26s .model-variant-row');
+    assert.match(square.textContent, /Used for Close-Ups/);
+    assert.equal(square.querySelector('[data-action="delete"]'), null);
+    assert.ok(square.querySelector('[data-action="use"]'), 'it can still be switched to');
+    assert.doesNotMatch(spare.textContent, /Used for Close-Ups/);
+    assert.ok(spare.querySelector('[data-action="delete"]'));
+  } finally {
+    page.close();
+  }
+});
+
 test('the status card says which model runs the close-ups of a widescreen one', async () => {
   const text = async (square_model_path) => {
     const page = await loadPage('models.html', {

@@ -182,6 +182,19 @@ def _is_square_partner_of(model_path: Any, square_path: str) -> bool:
     return bool(path) and _same_model_path(square_model_for(BASE_DIR / path), square_path)
 
 
+def model_paths_in_use(ai_settings: dict[str, Any]) -> list[str]:
+    """Paths of the models in use, any of which may be a widescreen one that
+    needs its square partner: the default, the enabled face model and every
+    camera's own model."""
+    from app.camera_models import camera_model_assignment
+    from app.config_facades import effective_cameras_config
+    paths = [str(ai_settings.get('model_path') or '')]
+    if ai_settings.get('face_enabled'):
+        paths.append(str(ai_settings.get('face_model_path') or ''))
+    paths += [assigned[0] for assigned in map(camera_model_assignment, effective_cameras_config()) if assigned]
+    return paths
+
+
 def _resolution_filename(model_name: str, imgsz: int | str) -> str:
     """Return the stable filename for one model/export resolution."""
     info = YOLO_MODELS[model_name]
@@ -772,11 +785,7 @@ def delete_model(model_name: str, imgsz: int | str | None = None) -> dict[str, A
 
     # And the square model a widescreen one in use sends its close-ups to:
     # without it, those silently lose detail on the next reload.
-    in_use = [active_path]
-    if ai_settings.get('face_enabled'):
-        in_use.append(str(ai_settings.get('face_model_path') or ''))
-    in_use += [assigned[0] for assigned in map(camera_model_assignment, effective_cameras_config()) if assigned]
-    if any(_is_square_partner_of(path, rel_path) for path in in_use):
+    if any(_is_square_partner_of(path, rel_path) for path in model_paths_in_use(ai_settings)):
         raise HTTPException(
             status_code=400,
             detail=(
