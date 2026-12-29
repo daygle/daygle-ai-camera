@@ -13,6 +13,7 @@ const els = {
   detectionLog: document.getElementById('detectionLog'),
   detectionLogSummary: document.getElementById('detectionLogSummary'),
   detectionLogBody: document.getElementById('detectionLogBody'),
+  exportDetectionLog: document.getElementById('exportDetectionLog'),
   showDroppedToggle: document.getElementById('showDroppedToggle'),
   clipPlayerCard: document.getElementById('clipPlayerCard'),
   clipPlayerTitle: document.getElementById('clipPlayerTitle'),
@@ -632,6 +633,29 @@ function renderDetectionLog(recording) {
   els.detectionLog.hidden = false;
 }
 
+// Save the open recording's Detection Log as a text file.
+function exportDetectionLog() {
+  const recording = activeRecording;
+  if (!Array.isArray(recording?.track) || !recording.track.length) return;
+  const text = detectionLogText(recording.track, [
+    `Detection Log for recording #${recording.id}`,
+    `Event: ${recording.event_id || 'none'}`,
+    `Camera: ${recordingCameraName(recording)}`,
+    `Trigger: ${recordingDisplayTrigger(recording)}`,
+    `Started: ${formatDateTime(recording.started_at)} (${recording.started_at})`,
+    `Duration: ${Number(recording.duration_seconds || 0).toFixed(1)}s`,
+  ]);
+  // The byte order mark makes Windows editors read the file as UTF-8.
+  const url = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `detection_log_${recording.id}.txt`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function detectionAnchorSeconds(recording) {
   const startedAt = Date.parse(recording?.started_at || '');
   const eventAt = Date.parse(recording?.event?.created_at || '');
@@ -1146,6 +1170,8 @@ els.recordings?.addEventListener('click', (event) => {
   const button = event.target.closest('[data-save-recording]');
   if (button) setRecordingSaved(button, button.dataset.saveRecording, button.dataset.saved !== 'true');
 });
+
+els.exportDetectionLog?.addEventListener('click', exportDetectionLog);
 
 els.detectionLogBody?.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-seek]');

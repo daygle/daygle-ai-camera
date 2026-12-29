@@ -106,9 +106,9 @@ def test_an_animal_the_user_added_to_the_group_is_followed_too(monkeypatch):
     assert len(set(_track('small-cat', [_cat(0.8), _cat(0.8 - STEP)]))) == 1
 
 
-def test_cars_keep_the_shorter_reach():
-    path = [_cat(0.8, label='car'), _cat(0.8 - STEP, label='car')]
-    assert len(set(_track('small-car', path))) == 2
+def test_people_keep_the_shorter_reach():
+    path = [_cat(0.8, label='person'), _cat(0.8 - STEP, label='person')]
+    assert len(set(_track('small-person', path))) == 2
 
 
 @pytest.mark.parametrize('always_run', [True, False])

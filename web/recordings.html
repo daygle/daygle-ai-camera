@@ -76,10 +76,13 @@
       <details id="detectionLog" class="detection-log" hidden>
         <summary><span>Detection Log</span> <span id="detectionLogSummary" class="muted"></span></summary>
         <p class="form-help muted">Every detection check during this clip: what counted, and what was dropped and why. Tap a time to jump there.</p>
-        <label class="toggle-control" for="showDroppedToggle">
-          <input id="showDroppedToggle" type="checkbox" />
-          <span>Show Dropped Boxes on the Video</span>
-        </label>
+        <div class="detection-log-controls">
+          <label class="toggle-control" for="showDroppedToggle">
+            <input id="showDroppedToggle" type="checkbox" />
+            <span>Show Dropped Boxes on the Video</span>
+          </label>
+          <button id="exportDetectionLog" class="secondary" type="button">Export Detection Log</button>
+        </div>
         <div id="detectionLogBody" class="detection-log-body"></div>
       </details>
     </section>

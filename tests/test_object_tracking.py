@@ -1016,3 +1016,57 @@ def test_ai_answer_stays_with_its_track_until_the_track_ends():
     for _ in range(7):
         ot.update_object_tracks(cam, [])
     assert ot.apply_ai_labels(cam, [_det('person', 0.42, 0.40)])[0].get('ai_checked') is None
+
+
+def _vehicle_ids(monkeypatch, sightings, *, seconds=0.8, changed=True):
+    """Track ids of one box per check, ``seconds`` apart; ``None`` is a check without it."""
+    cam = 'trk-vehicle'
+    _reset(cam)
+    clock = [1000.0]
+    monkeypatch.setattr(ot.time, 'time', lambda: clock[0])
+    ids = []
+    for index, sighting in enumerate(sightings):
+        clock[0] += seconds
+        moved = changed[index] if isinstance(changed, list) else changed
+        out = ot.update_object_tracks(cam, [sighting] if sighting else [], has_changed_pixels=lambda _d, m=moved: m)
+        ids.extend(det['track_id'] for det in out)
+    return ids
+
+
+# Recording 66591: a 4WD coming out from behind a hedge, then in full view.
+PASSING = [_det('car', 0.82, 0.15, 0.05, 0.08, 0.75), _det('car', 0.61, 0.06, 0.15, 0.12, 0.73), _det('car', 0.40, 0.03, 0.14, 0.10, 0.83)]
+
+
+def _copies(dets):
+    return [{**d, 'box': dict(d['box'])} if d else None for d in dets]
+
+
+def test_a_passing_vehicle_keeps_its_id_from_its_second_check(monkeypatch):
+    assert len(set(_vehicle_ids(monkeypatch, _copies(PASSING)))) == 1
+    # A second apart it is further away still; and one missed check is no bar.
+    assert len(set(_vehicle_ids(monkeypatch, _copies([PASSING[1], _det('car', 0.33, 0.03, 0.13, 0.10)]), seconds=1.0))) == 1
+    assert len(set(_vehicle_ids(monkeypatch, _copies([PASSING[0], None, PASSING[2] | {'box': PASSING[1]['box']}]), seconds=0.5))) == 1
+
+
+@pytest.mark.parametrize(('second', 'seconds', 'changed'), [
+    (PASSING[1], 0.8, [False, True]),                             # first box stood on an unchanged picture: a parked car
+    (PASSING[1], 0.8, [True, False]),                             # nothing changed where the second one is
+    (_det('car', 0.61, 0.06, 0.15, 0.12, 0.45), 0.8, True),       # not a clear sighting
+    (_det('car', 0.45, 0.06, 0.40, 0.30), 0.8, True),             # far too tall to be the same vehicle
+    (_det('truck', 0.61, 0.06, 0.15, 0.12), 0.8, True),           # another label
+    (_det('car', 0.10, 0.06, 0.15, 0.12), 0.8, True),             # further than any vehicle gets in the time
+    (_det('car', 0.55, 0.15, 0.05, 0.08), 0.5, True),             # too far for a vehicle this small
+])
+def test_another_vehicle_does_not_take_over_the_track(monkeypatch, second, seconds, changed):
+    assert len(set(_vehicle_ids(monkeypatch, _copies([PASSING[0], second]), seconds=seconds, changed=changed))) == 2
+
+
+def test_a_passing_vehicle_never_takes_a_parked_cars_track(monkeypatch):
+    parked = _det('car', 0.80, 0.14, 0.12, 0.10)
+    ids = _vehicle_ids(monkeypatch, _copies([parked] * 3 + [PASSING[1]]))
+    assert len(set(ids[:3])) == 1 and ids[3] != ids[0]
+
+
+def test_a_person_does_not_get_a_vehicles_reach(monkeypatch):
+    boxes = [_det('person', 0.82, 0.15, 0.05, 0.08), _det('person', 0.61, 0.10, 0.05, 0.12)]
+    assert len(set(_vehicle_ids(monkeypatch, _copies(boxes)))) == 2
