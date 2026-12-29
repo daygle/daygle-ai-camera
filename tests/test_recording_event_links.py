@@ -10,6 +10,8 @@ event to the clip it belongs to. These tests exercise, at the DB layer:
 """
 from __future__ import annotations
 
+import json
+
 from tests.support import add_event, list_recordings
 
 
@@ -149,3 +151,71 @@ def test_backfill_links_events_via_primary_alert_and_time_window(tmp_path):
     recording = db.get_recording(rid)
     assert {'person', 'car', 'dog'} <= set(recording['labels'])
     assert 'cat' not in recording['labels']
+
+
+def _set_up_unlinked(db, recordings, events):
+    """Insert bare rows: recordings as (camera, start, end), events as (camera, time)."""
+    def stamp(second):
+        return f'2026-06-06T{second // 3600:02d}:{second // 60 % 60:02d}:{second % 60:02d}+00:00'
+
+    with db.connect() as conn:
+        conn.executemany(
+            "INSERT INTO recordings(camera_id, started_at, ended_at, duration_seconds, file_path, source, created_at)"
+            " VALUES (?, ?, ?, 1, 'x.mp4', 'rtsp', '2026-06-06')",
+            [(camera, stamp(start), stamp(end)) for camera, start, end in recordings],
+        )
+        conn.executemany(
+            "INSERT INTO events(created_at, source, metadata) VALUES (?, 'rtsp', ?)",
+            [(stamp(at), json.dumps({'camera_id': camera} if camera else {})) for camera, at in events],
+        )
+
+
+def test_backfill_time_window_picks_the_latest_covering_recording(tmp_path):
+    from app.database import EventDatabase
+
+    db = EventDatabase(str(tmp_path / 'ev.sqlite3'))
+    _set_up_unlinked(
+        db,
+        [
+            ('front', 0, 100),   # 1: long clip around the next one
+            ('front', 10, 20),   # 2
+            (None, 15, 30),      # 3: no camera, matches any event
+            ('back', 0, 100),    # 4
+            ('front', 10, 20),   # 5: same start as 2, higher id wins
+        ],
+        [
+            ('front', 5), ('front', 12), ('front', 15), ('front', 20), ('front', 25), ('front', 31),
+            ('front', 100), ('front', 101), ('back', 12), ('back', 30), (None, 12), (None, 30), ('side', 16),
+        ],
+    )
+    db.backfill_event_recording_links()
+    with db.connect() as conn:
+        linked = [row['recording_id'] for row in conn.execute('SELECT recording_id FROM events ORDER BY id')]
+    assert linked == [1, 5, 3, 3, 3, 1, 1, None, 4, 3, None, 3, 3]
+
+
+def test_backfill_work_grows_with_the_library_not_its_square(tmp_path):
+    """It runs at every start-up, and events outside any clip stay unlinked."""
+    from app.database import EventDatabase
+
+    def steps(count):
+        db = EventDatabase(str(tmp_path / f'{count}.sqlite3'))
+        _set_up_unlinked(
+            db,
+            [('front', 20 * i, 20 * i + 5) for i in range(count)],
+            [('front', 20 * i + 10) for i in range(count)],
+        )
+        ticks = 0
+
+        def tick():
+            nonlocal ticks
+            ticks += 1
+
+        with db.connect() as conn:
+            conn.set_progress_handler(tick, 100)
+            db.backfill_event_recording_links(conn)
+            conn.set_progress_handler(None, 0)
+        return ticks
+
+    # Eight times the rows: about 8 times the work, not 64.
+    assert steps(1600) < 16 * steps(200)
