@@ -377,6 +377,22 @@ def box_iou(left: Any, right: Any) -> float:
     return intersection / union if union > 0 else 0.0
 
 
+def _best_candidate(
+    candidates: list[tuple[float, int]],
+    truths: list[dict[str, Any]],
+    threshold: float,
+) -> tuple[float, int] | None:
+    """The truth object a prediction matches, from ``(iou, index)`` pairs sorted best first.
+
+    A regular object wins over a difficult one, but only when it overlaps
+    enough itself: a poorly overlapping regular object must not hide the
+    difficult one the prediction really covers.
+    """
+    reaching = [candidate for candidate in candidates if candidate[0] >= threshold]
+    regular = [candidate for candidate in reaching if not truths[candidate[1]]["difficult"]]
+    return next(iter(regular or reaching), None)
+
+
 def _match_frame(
     ground_truth: list[dict[str, Any]],
     predictions: list[dict[str, Any]],
@@ -400,13 +416,8 @@ def _match_frame(
             ),
             key=lambda item: (-item[0], item[1]),
         )
-        regular = [
-            candidate
-            for candidate in candidates
-            if not ground_truth[candidate[1]]["difficult"]
-        ]
-        best = regular[0] if regular else (candidates[0] if candidates else None)
-        if best is None or best[0] < threshold:
+        best = _best_candidate(candidates, ground_truth, threshold)
+        if best is None:
             continue
         iou, truth_index = best
         if ground_truth[truth_index]["difficult"]:
@@ -459,13 +470,11 @@ def _average_precision(
     false_positives: list[int] = []
     for prediction in label_predictions:
         index = int(prediction["frame"])
+        if index not in ground_truth:
+            continue  # Not annotated, so neither right nor wrong.
         frame_truth = [
-            obj for obj in ground_truth.get(index, []) if obj["label"] == label
+            obj for obj in ground_truth[index] if obj["label"] == label
         ]
-        if not frame_truth:
-            false_positives.append(0)
-            true_positives.append(0)
-            continue
         candidates = sorted(
             (
                 (box_iou(prediction["box"], obj["box"]), obj_index)
@@ -474,13 +483,8 @@ def _average_precision(
             ),
             key=lambda item: (-item[0], item[1]),
         )
-        regular = [
-            candidate
-            for candidate in candidates
-            if not frame_truth[candidate[1]]["difficult"]
-        ]
-        best = regular[0] if regular else (candidates[0] if candidates else None)
-        if best is not None and best[0] >= threshold:
+        best = _best_candidate(candidates, frame_truth, threshold)
+        if best is not None:
             _iou, truth_index = best
             if frame_truth[truth_index]["difficult"]:
                 # Difficult matches are removed from evaluation, not scored.
@@ -1230,18 +1234,15 @@ def main(argv: list[str] | None = None) -> int:
     elif args.json:
         print(json.dumps(report, indent=2))
     else:
-        label_index = 0
         for run_report in reports:
             header_parts = []
             if args.scenarios:
                 header_parts.append(str(run_report.get('settings', {}).get('inference_mode') or '?'))
             if len(reports) > 1:
-                confidence_index = label_index % len(confidences)
-                header_parts.append(f"confidence {confidences[confidence_index]:.3f}")
+                header_parts.append(f"confidence {run_report['settings']['confidence']:.3f}")
             if header_parts:
                 print(f"\n=== {' / '.join(header_parts)} ===")
             _print_human(run_report)
-            label_index += 1
     failures = []
     if any(value is not None for value in quality_limits.values()):
         failures = [
