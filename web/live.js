@@ -846,7 +846,7 @@ function renderDetectionStatus(summary) {
   const motionFraction = summary.motion_fraction != null ? summary.motion_fraction : null;
   if (liveEls.motionZones) {
     liveEls.motionZones.hidden = motionZones.length === 0;
-    liveEls.motionZones.innerHTML = motionZones.map((level) => motionZoneMeterHtml(level)).join('');
+    liveEls.motionZones.innerHTML = motionZones.map((level) => motionZoneMeterHtml(level, { showState: motionZones.length > 1 })).join('');
   }
   if (liveEls.motionFrame) liveEls.motionFrame.hidden = motionZones.length > 0;
   if (liveEls.motionBar && motionZones.length === 0) {
@@ -1062,8 +1062,9 @@ function overallMotionZoneState(levels) {
 }
 
 // One zone's meter: the bar runs to twice the trigger, so the trigger tick
-// sits in the middle and "past the tick" reads as "will fire".
-function motionZoneMeterHtml(level, { showName = true } = {}) {
+// sits in the middle and "past the tick" reads as "will fire". A lone zone
+// passes showState: false, since the lane's own badge already says the same.
+function motionZoneMeterHtml(level, { showState = true } = {}) {
   const state = MOTION_ZONE_STATES[level?.state] ? level.state : 'quiet';
   const badge = MOTION_ZONE_STATES[state];
   const trigger = Math.max(0, Number(level?.trigger) || 0);
@@ -1082,8 +1083,8 @@ function motionZoneMeterHtml(level, { showName = true } = {}) {
     : '';
   return `<div class="motion-zone-meter is-${state}">
     <div class="motion-zone-head">
-      ${showName ? `<span class="motion-zone-name">${escapeHtml(level?.zone_name || 'Zone')}</span>` : ''}
-      <span class="sense-badge ${badge.badge}" title="${escapeHtml(badge.help)}">${badge.label}</span>
+      <span class="motion-zone-name">${escapeHtml(level?.zone_name || 'Zone')}</span>
+      ${showState ? `<span class="sense-badge ${badge.badge}" title="${escapeHtml(badge.help)}">${badge.label}</span>` : ''}
     </div>
     <div class="motion-bar-wrap motion-zone-bar" role="meter" aria-valuemin="0" aria-valuemax="${(fullScale * 100).toFixed(3)}" aria-valuenow="${(fraction * 100).toFixed(3)}" aria-label="${escapeHtml(`${level?.zone_name || 'Zone'}: ${parts.join(', ')}`)}">
       <div class="motion-bar" style="width: ${barPct.toFixed(1)}%"></div>

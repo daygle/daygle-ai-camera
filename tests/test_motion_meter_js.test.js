@@ -81,6 +81,22 @@ test('a triggered zone caps its bar and the lane reads the loudest zone', async 
   }
 });
 
+test('a lone zone leaves its state to the lane badge; several zones each show theirs', async () => {
+  const zone = (zone_name, state) => ({ zone_name, fraction: 0, trigger: 0.02, state });
+  const badges = async (motion_zones) => {
+    const page = await livePage({ motion_zones });
+    try {
+      assert.deepEqual(page.errors, []);
+      return [page.text('#liveMotionState'), ...page.$$('#liveMotionZones .sense-badge').map((badge) => badge.textContent)];
+    } finally {
+      page.close();
+    }
+  };
+  assert.deepEqual(await badges([zone('Driveway', 'quiet')]), ['Quiet']);
+  assert.deepEqual(await badges([zone('Driveway', 'triggered')]), ['Triggered']);
+  assert.deepEqual(await badges([zone('Driveway', 'quiet'), zone('Path', 'moving')]), ['Moving', 'Quiet', 'Moving']);
+});
+
 test('without motion zones the lane shows the whole-frame share', async () => {
   const page = await livePage({ motion_fraction: 0.0135 });
   try {
