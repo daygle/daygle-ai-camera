@@ -955,6 +955,9 @@ def test_playback_leaves_out_still_objects_moving_only_dropped(tmp_path, monkeyp
         {'t': 2.0, 'detections': [cat_sat, parked, faint], 'dropped': dropped},
         {'t': 3.5, 'detections': [cat_sat, parked]},
         {'t': 5.0, 'detections': [cat]},
+        # A "still for N minutes" alert is shown on its own check only.
+        {'t': 60.0, 'detections': [{**parked, 'display_only': False}, parked]},
+        {'t': 60.5, 'detections': [parked]},
     ]
     server, thread, base_url = _server(app)
     client = LocalClient(base_url)
@@ -974,7 +977,7 @@ def test_playback_leaves_out_still_objects_moving_only_dropped(tmp_path, monkeyp
         status, _headers, detail = client.request(f'/api/recordings/{recording_id}')
         assert status == 200
         assert [[d['label'] for d in sample['detections']] for sample in detail['track']] == [
-            ['cat'], ['cat', 'dog'], [], ['cat']]
+            ['cat'], ['cat', 'dog'], [], ['cat'], ['car'], []]
         assert detail['track'][0]['dropped'] == dropped, 'the detection log still explains it'
         assert _rex.load_recording_detection_track(clip) == saved, 'the saved track is untouched'
     finally:
