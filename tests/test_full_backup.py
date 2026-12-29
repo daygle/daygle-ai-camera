@@ -147,7 +147,8 @@ def test_create_full_backup_skips_backups_dir_inside_recordings(tmp_path, monkey
     (data / "backups").mkdir(parents=True)
     (data / "clip.mp4").write_bytes(b"video")
     restore_upload = data / '.restore-upload.sqlite3'
-    restore_upload.write_bytes(b'pending restore')
+    with zipfile.ZipFile(restore_upload, 'w') as pending:
+        pending.writestr('manifest.json', '{}')
     for suffix in ('-wal', '-shm', '-journal'):
         db_path.with_name(db_path.name + suffix).write_bytes(b'live database sidecar')
     monkeypatch.setattr(

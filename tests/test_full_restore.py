@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import errno
 import json
 import sqlite3
 import zipfile
@@ -188,6 +189,16 @@ def test_full_restore_cleans_staged_media_when_copy_fails(tmp_path, monkeypatch)
         (target_root / 'clip.mp4').write_bytes(b'old-video')
         (target_snapshots / 'event.jpg').write_bytes(b'old-snapshot')
         live_db_bytes = target_db.read_bytes()
+        # The media folders are on another drive than the database, so files
+        # are copied there instead of moved.
+        real_replace = backup_module.os.replace
+
+        def across_drives(source, destination):
+            if '.full-restore-' in str(source):
+                raise OSError(errno.EXDEV, 'Invalid cross-device link')
+            return real_replace(source, destination)
+
+        monkeypatch.setattr(backup_module.os, 'replace', across_drives)
         real_copy2 = backup_module.shutil.copy2
         copy_calls = {'count': 0}
 

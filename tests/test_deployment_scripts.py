@@ -104,6 +104,12 @@ def test_other_local_users_cannot_read_the_data_directory(tmp_path):
 
 # --- update.sh ---------------------------------------------------------------
 
+def test_update_checks_that_the_new_version_loads_before_it_finishes():
+    installed = UPDATER.index('install_python_deps.sh" "${APP_DIR}/.venv/bin/python"')
+    checked = UPDATER.index("-c 'import app.server, app.main'")
+    assert installed < checked < UPDATER.index('=== Update complete.')
+
+
 
 def _launcher_dropin(tmp_path: Path, unit: str, updates: int) -> list[str]:
     """The drop-in's contents after each of ``updates`` consecutive updates."""

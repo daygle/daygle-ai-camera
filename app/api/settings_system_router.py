@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 import threading
 import zipfile
 from pathlib import Path
@@ -14,8 +13,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import UploadFile
-from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.auth import SESSION_COOKIE, utc_now
 from app.cloudflare_tunnel import MAX_TUNNEL_TOKEN_LENGTH, CloudflareTunnelSecretStore, resolve_cloudflare_tunnel_settings
@@ -48,14 +45,17 @@ from app.backup import (
     DATABASE_RESTORE_LOCK,
     FULL_BACKUP_MAX_UNCOMPRESSED_BYTES,
     FullRestoreRollbackError,
+    backup_download_name,
     create_database_backup,
     create_full_backup,
+    free_space_shortfall,
     overwrite_database_from_file,
     refresh_runtime_after_database_restore,
     restore_full_backup,
     validate_full_backup,
     validate_restore_database,
 )
+from app.backup_upload import InvalidUpload, receive_backup_upload
 from app.utils import _current_version
 from app.profile_automation import profile_status
 from app.profile_presets import list_presets
@@ -64,6 +64,7 @@ import app.state as _state
 router = APIRouter()
 
 # Allow room for multipart framing around a maximum-size full backup.
+BACKUP_BUSY = 'A backup, restore or update is already in progress. Try again when it has finished.'
 MAX_BACKUP_UPLOAD_BYTES = FULL_BACKUP_MAX_UNCOMPRESSED_BYTES + 1024 * 1024
 
 
@@ -84,6 +85,18 @@ async def _bounded_backup_stream(request: Request):
         if total > MAX_BACKUP_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail='Backup upload is too large.')
         yield chunk
+
+
+def _require_space_for_upload(request: Request, directory: Path) -> None:
+    """Refuse an upload the drive has no room for, before any of it is written."""
+    declared = request.headers.get('content-length', '')
+    size = int(declared) if declared.isdigit() else 0
+    shortfall = free_space_shortfall(directory, planned_bytes=size)
+    if size and shortfall:
+        raise HTTPException(status_code=507, detail=(
+            f'Not enough free space to upload this backup: {shortfall / 1024 ** 3:.1f} GB more is needed on the '
+            'data drive. Nothing was changed.'
+        ))
 
 
 @router.get('/api/settings/system')
@@ -129,29 +142,29 @@ def backup_database(request: Request, db=Depends(get_database)):
     # restore would archive a half-swapped database, and duplicate concurrent
     # full archives can exhaust the recordings disk.
     if not DATABASE_RESTORE_LOCK.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail='Another database backup or restore is already in progress.')
+        raise HTTPException(status_code=409, detail=BACKUP_BUSY)
     try:
         backup_path = create_database_backup()
     finally:
         DATABASE_RESTORE_LOCK.release()
-    write_audit_log(request, db, 'backup', 'database', details={'filename': backup_path.name})
-    return FileResponse(backup_path, media_type='application/vnd.sqlite3', filename=backup_path.name, headers={'Cache-Control': 'no-store'}, background=BackgroundTask(backup_path.unlink, missing_ok=True))
+    write_audit_log(request, db, 'backup', 'database', details={'filename': backup_download_name(backup_path)})
+    return FileResponse(backup_path, media_type='application/vnd.sqlite3', filename=backup_download_name(backup_path), headers={'Cache-Control': 'no-store'}, background=BackgroundTask(backup_path.unlink, missing_ok=True))
 
 
 @router.get('/api/settings/system/database/backup/full')
 def backup_database_full(request: Request, db=Depends(get_database)):
     require_admin(request)
     if not DATABASE_RESTORE_LOCK.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail='Another database backup or restore is already in progress.')
+        raise HTTPException(status_code=409, detail=BACKUP_BUSY)
     try:
         backup_path = create_full_backup()
     finally:
         DATABASE_RESTORE_LOCK.release()
-    write_audit_log(request, db, 'backup', 'database.full', details={'filename': backup_path.name})
+    write_audit_log(request, db, 'backup', 'database.full', details={'filename': backup_download_name(backup_path)})
     return FileResponse(
         backup_path,
         media_type='application/zip',
-        filename=backup_path.name,
+        filename=backup_download_name(backup_path),
         headers={'Cache-Control': 'no-store'},
         background=BackgroundTask(backup_path.unlink, missing_ok=True),
     )
@@ -161,34 +174,29 @@ def backup_database_full(request: Request, db=Depends(get_database)):
 async def restore_database(request: Request, db=Depends(get_database)):
     require_admin(request)
     if not DATABASE_RESTORE_LOCK.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail='Another database restore is already in progress.')
-    restore_temp = None
-    form = None
+        raise HTTPException(status_code=409, detail=BACKUP_BUSY)
+    restore_temp: Path | None = None
+
+    def _created(path: Path) -> None:
+        nonlocal restore_temp
+        restore_temp = path
+
     try:
-        if not request.headers.get('content-type', '').lower().startswith('multipart/form-data'):
+        content_type = request.headers.get('content-type', '')
+        if not content_type.lower().startswith('multipart/form-data'):
             raise HTTPException(status_code=400, detail='Expected a multipart backup upload.')
+        directory = Path(db.database_path).parent
+        await run_in_threadpool(_require_space_for_upload, request, directory)
         try:
-            form = await MultiPartParser(request.headers, _bounded_backup_stream(request), max_files=1, max_fields=0).parse()
-        except MultiPartException as exc:
+            filename = await receive_backup_upload(
+                content_type, _bounded_backup_stream(request), directory, on_created=_created,
+            )
+        except InvalidUpload as exc:
             raise HTTPException(status_code=400, detail='Invalid multipart backup upload.') from exc
-        file = form.get('file')
-        if not isinstance(file, UploadFile) or not Path(file.filename or '').name:
+        except OSError as exc:
+            raise HTTPException(status_code=507, detail='The backup could not be saved on the data drive. Check its free space.') from exc
+        if not filename or restore_temp is None:
             raise HTTPException(status_code=400, detail='Choose a SQLite database or full ZIP backup file to restore.')
-        filename = Path(file.filename).name
-        # The upload can be a full backup (database + media + models), so every
-        # blocking file call is pushed to the threadpool: writing chunks inline
-        # would stall the event loop -- and every concurrent live stream -- for
-        # the whole upload. ``file.read`` stays on the loop (bounded 1 MiB
-        # chunks) and hands each chunk to the pool for the disk write.
-        with tempfile.NamedTemporaryFile(
-            mode='wb', prefix='.restore-', suffix='.sqlite3', dir=db.database_path.parent, delete=False,
-        ) as handle:
-            restore_temp = Path(handle.name)
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                await run_in_threadpool(handle.write, chunk)
 
         def _upload_info(path: Path) -> tuple[int, bool]:
             return path.stat().st_size, zipfile.is_zipfile(path)
@@ -199,11 +207,11 @@ async def restore_database(request: Request, db=Depends(get_database)):
         if is_full_backup:
             await run_in_threadpool(validate_full_backup, restore_temp)
             safety_backup = await run_in_threadpool(
-                create_full_backup, 'pre-restore-daygle-full', restore_upload=restore_temp,
+                create_full_backup, 'pre-restore-daygle-full', restore_upload=restore_temp, keep=True,
             )
         else:
             await run_in_threadpool(validate_restore_database, restore_temp)
-            safety_backup = await run_in_threadpool(create_database_backup, 'pre-restore-daygle-database')
+            safety_backup = await run_in_threadpool(create_database_backup, 'pre-restore-daygle-database', keep=True)
         try:
             if is_full_backup:
                 restore_result = await run_in_threadpool(restore_full_backup, restore_temp)
@@ -226,8 +234,6 @@ async def restore_database(request: Request, db=Depends(get_database)):
             restore_temp.unlink(missing_ok=True)
             for sidecar_suffix in ('-wal', '-shm', '-journal'):
                 restore_temp.with_name(restore_temp.name + sidecar_suffix).unlink(missing_ok=True)
-        if form is not None:
-            await form.close()
 
 
 def _boolean_setting(payload: dict[str, Any], key: str, default: bool) -> bool:

@@ -171,6 +171,9 @@ def test_lifespan_sweeps_before_the_ingest_workers_start(tmp_path, monkeypatch):
         def recording_file_paths(self):
             return set()
 
+        def get_setting(self, _key):
+            return None
+
         def start_maintenance(self, callback=None):
             return None
 

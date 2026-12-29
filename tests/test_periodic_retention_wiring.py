@@ -211,6 +211,9 @@ def _stub_retention(monkeypatch, calls, *, record_paths=None):
         def recording_file_paths(self):
             return record_paths or set()
 
+        def get_setting(self, _key):
+            return None
+
     class _Service:
         recordings_dir = 'unused-root'
 

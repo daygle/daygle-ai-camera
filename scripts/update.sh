@@ -115,6 +115,17 @@ else
   exit 1
 fi
 
+# A new version that cannot even load would leave the cameras unwatched after
+# the restart. Stop here instead: the web updater then puts the old one back.
+echo ""
+echo "Checking that the new version starts..."
+VENV_PYTHON="${APP_DIR}/.venv/bin/python"
+[[ -f "${VENV_PYTHON}" ]] || VENV_PYTHON="${APP_DIR}/.venv/Scripts/python.exe"
+if ! "${VENV_PYTHON}" -c 'import app.server, app.main'; then
+  echo "ERROR: the new version does not start with the installed components (see above)." >&2
+  exit 1
+fi
+
 echo ""
 echo "Installing optional Cloudflare Tunnel runtime..."
 if run_privileged env DAYGLE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared \
