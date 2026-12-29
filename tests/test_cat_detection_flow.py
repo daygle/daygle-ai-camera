@@ -380,6 +380,19 @@ def test_live_view_shows_a_match_that_waits_for_confirmation(tmp_path, monkeypat
     assert [result['event_id'] is not None for result in results] == [False, True, False]
 
 
+def test_a_waiting_match_stays_drawn_when_something_else_fires(tmp_path, monkeypatch):
+    def dog(x):
+        return {**_seen('dog', x), 'box': {'x': x, 'y': 0.1, 'width': 0.1, 'height': 0.1}}
+
+    frames = [[dog(0.60)], [dog(0.65), _seen('cat', 0.10)], [dog(0.70), _seen('cat', 0.15)]]
+    _state, _settings, results, _routed = _drive(
+        tmp_path, monkeypatch, frames, rules=[_rule('cat', verify=False), _rule('dog', verify=False)],
+        live={'detection_confirm_frames': 2, 'detection_confirm_window': 3},
+    )
+    assert results[1]['event_id'] is not None, 'the dog fires while the cat still waits'
+    assert [len(result['cats']) for result in results] == [0, 1, 1]
+
+
 def test_sitting_cat_stays_on_clip_playback_display_only(tmp_path, monkeypatch):
     positions = [0.10, 0.14, 0.18] + [0.20] * 8
     start = time.time()
