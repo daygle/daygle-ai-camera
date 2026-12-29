@@ -288,10 +288,12 @@ def test_upstream_connect_failure_is_recorded():
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(('127.0.0.1', 0))
     port = int(listener.getsockname()[1])
-    listener.close()  # nothing listens on this port now
+    # Bound but never listening, so connections are refused. Closing it instead
+    # would let another test take the port and answer.
     broker = RtspBroker(f'rtsp://127.0.0.1:{port}/stream').start()
     try:
         _exchange(broker.url)
         assert broker.last_error and 'Cannot connect to camera' in broker.last_error
     finally:
         broker.close()
+        listener.close()
