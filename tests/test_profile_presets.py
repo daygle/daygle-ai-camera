@@ -383,3 +383,14 @@ def test_simultaneous_preset_edits_keep_each_other(preset_routes):
         lambda: preset_routes.delete_camera_profile_preset(created['Gate'], None, db),
     )
     assert [preset['name'] for preset in db.values['camera_profile_presets']] == ['Lawn']
+
+
+def test_a_profile_past_the_limit_is_refused_instead_of_lost():
+    """Only the first 100 are read back, so number 101 was saved and never seen."""
+    stored: list[dict] = []
+    for number in range(100):
+        stored.append(create_preset({'name': f'Yard {number}', 'mode': 'night', 'settings': {}}, list_presets(stored)))
+    assert get_preset(stored, stored[-1]['id']) is not None
+
+    with pytest.raises(ValueError, match='up to 100 profiles'):
+        create_preset({'name': 'One More', 'mode': 'night', 'settings': {}}, list_presets(stored))
