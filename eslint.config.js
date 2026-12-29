@@ -234,6 +234,7 @@ const WEB_SHARED_GLOBALS = {
   // and Snapshots pages (loaded after utils.js, before the page script).
   createLibraryFilters: 'readonly',
   libraryDefaultQuery: 'readonly',
+  LIBRARY_GROUP_PREFIX: 'readonly',
   // Also used by timeline.js (which loads library_filters.js) for today's
   // local YYYY-MM-DD.
   libraryLocalDateString: 'readonly',

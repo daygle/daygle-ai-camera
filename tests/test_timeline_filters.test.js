@@ -105,6 +105,27 @@ test('detected objects and AI tags are matched and listed apart', () => {
   assert.deepEqual(facets.ai_tags, [{ value: 'bowl', count: 1 }, { value: 'cat', count: 2 }]);
 });
 
+test('an object group matches a clip showing any of its members, once', () => {
+  const sandbox = createSandbox();
+  sandbox.__recordings = [
+    { id: 31, labels: ['cat', 'dog'], ai_labels: [], detections: [{ label: 'cat' }, { label: 'dog' }] },
+    { id: 32, labels: ['bird'], ai_labels: ['cat'], detections: [{ label: 'bird' }] },
+    { id: 33, labels: ['car'], ai_labels: ['animal'], detections: [{ label: 'car' }] },
+  ];
+  sandbox.__groups = { pet: ['cat', 'dog'], animal: ['bird', 'cat', 'dog'], tools: ['ladder'] };
+  vm.runInContext('timelineLabelGroups = __groups', sandbox);
+  const ids = (label) => {
+    sandbox.__query = { ...vm.runInContext('libraryDefaultQuery()', sandbox), label };
+    return Array.from(vm.runInContext('__recordings.filter((r) => matchesTimelineFilters(r, __query)).map((r) => r.id)', sandbox));
+  };
+  assert.deepEqual(ids('group:pet'), [31], 'an AI tag is not a detection');
+  assert.deepEqual(ids('group:animal'), [31, 32], 'nor is a tag named like the group');
+  assert.deepEqual(ids('group:gone'), []);
+  assert.deepEqual(ids('group:constructor'), []);
+  const facets = JSON.parse(vm.runInContext('JSON.stringify(timelineFacets(__recordings))', sandbox));
+  assert.deepEqual(facets.groups, [{ value: 'animal', count: 2 }, { value: 'pet', count: 1 }], 'an empty group is not offered');
+});
+
 test('a clip is found by its own id or its event id, exactly', () => {
   const sandbox = createSandbox();
   for (const [q, ids] of [['#2', [2]], ['2', [2]], ['#12', [3]], ['#1', [1]], ['#99', []], ['#', []], ['#10 parcel', [1]], ['#11 parcel', []]]) {

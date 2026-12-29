@@ -330,9 +330,12 @@ allows it. A parked car set to **Moving Only** is not drawn, and neither is a ca
 outside every zone that watches cars. An object that matches is drawn straight
 away, also while it waits for a second sighting or for a moving camera to
 settle. It keeps its box for up to three seconds after it stops or the detector
-is less sure of it, so a slow walker does not blink. A camera without object rules shows everything it detects. To see what was
-found and left out, open a recording's detection log. Its playback also draws
-still objects that were left out, tagged `Still`.
+is less sure of it, so a slow walker does not blink. A camera without object
+rules shows everything it detects.
+
+Clip playback leaves out the same still objects, for recordings you already have
+too. To see what was found and left out, open a recording's detection log, where
+**Show Dropped Boxes on the Video** draws them.
 
 **Still alerts ("still for N minutes").** Each row also has a **Still alert
 after (min)** field. When set, the monitor watches how long that object has

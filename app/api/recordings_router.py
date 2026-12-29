@@ -18,7 +18,7 @@ from app.camera_config import normalize_camera_id
 from app.config_facades import effective_cameras_config, effective_recording_config
 from app.db.recordings import SavedRecordingError
 from app.deps import get_database
-from app.label_groups import expand_label_filter
+from app.label_groups import cached_label_groups, expand_label_filter
 from app.pagination import decode_cursor, encode_cursor
 from app.media_utils import (
     _recording_timeline_segment,
@@ -35,6 +35,7 @@ from app.recording_extension import (
     write_live_history_detection_track,
 )
 from app.request_helpers import DbRowId, write_audit_log
+from app.track_continuation import playback_track
 from app.utils import camera_default_name
 from app.backup import purge_recordings_by_policy
 
@@ -292,6 +293,8 @@ def recordings_timeline(
         'day_end': day_end.isoformat(),
         'timeline_timezone_offset_minutes': tz_offset_minutes if tz_offset_minutes is not None else 0,
         'pre_event_seconds': pre_event_seconds,
+        # The loaded day is filtered in the browser, by object group too.
+        'label_groups': {name: sorted(members) for name, members in cached_label_groups().items()},
         'recordings': segments,
     }
 
@@ -312,7 +315,7 @@ def purge_recordings(request: Request, db=Depends(get_database)):
 def recording_detail(request: Request, recording_id: DbRowId, db=Depends(get_database)):
     recording = _visible_recording(require_user(request), db, recording_id)
     file_path = safe_storage_path(recording.get('file_path'), roots=('recordings_dir',))
-    recording['track'] = load_recording_detection_track(file_path) if file_path is not None else None
+    recording['track'] = playback_track(load_recording_detection_track(file_path)) if file_path is not None else None
     if (
         file_path is not None
         and recording['track'] is None
@@ -323,7 +326,7 @@ def recording_detail(request: Request, recording_id: DbRowId, db=Depends(get_dat
         if window and write_live_history_detection_track(
             recording_id, file_path, str(recording.get('camera_id') or '') or None, window[0], window[1],
         ):
-            recording['track'] = load_recording_detection_track(file_path)
+            recording['track'] = playback_track(load_recording_detection_track(file_path))
     return recording
 
 

@@ -115,7 +115,7 @@ changes the behavior of your existing per-class rules. Pick a group from the
 dropdown lists your current groups by name. Renaming a group also renames it in
 every zone rule, line-crossing rule and Objects-page mode override that uses it.
 
-The Events, Recordings and Snapshots pages can list a whole group too: open
+The Events, Recordings, Snapshots and Timeline pages can list a whole group too: open
 **Filters** and pick it under **Groups** in the **Detected** dropdown. It works on
 footage you already have, and always uses the group's current members.
 
