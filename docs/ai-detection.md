@@ -22,6 +22,8 @@ and quick diagnostic actions.
   failed*.
 - **Model** - the active model name and its file path.
 - **Resolution** - the input size the loaded model expects.
+- **Close-Ups** - widescreen models only: the square model that runs the
+  close-ups (see [Widescreen models](#widescreen-models)).
 - **Precision** - the precision actually running. If a requested precision
   fell back (for example INT8 or FP16 dropping to FP32), the requested value is
   shown alongside so silent fallbacks are visible.
@@ -85,6 +87,44 @@ The recommendation is declared once, in `app.ai_settings._DEFAULT_MODEL`.
 
 Models are stored under `models/` alongside the label file `models/coco.names`
 (the 80 standard COCO classes).
+
+### Widescreen models
+
+A square 640×640 model shows a 16:9 camera picture with grey bars above and
+below it, and the GPU works through the bars too. A widescreen size leaves them
+out. Pick one under **Widescreen (16:9 Cameras)** in the size list:
+
+| Size | Compared with | Work per check | Detail on a 16:9 picture |
+|---|---|---|---|
+| 640×384 | 640×640 | 40% less | Same |
+| 768×448 | 768×768 | 42% less | Same |
+| 832×480 | 640×640 | About the same | 30% more |
+| 1024×576 | 768×768 | Same | 33% more |
+| 1280×736 | 1280×1280 | 42% less | Same |
+
+"Work" is the number of pixels the model processes; the real GPU saving is
+usually a little smaller. Objects a model only just recognises can score
+slightly higher or lower than before.
+
+**Keep a square size of the same model installed.** Motion-Region Boost and
+Second Look cut close-ups around the subject, and a tall or square close-up
+would come out smaller on a widescreen model. Those close-ups and 4:3 cameras go
+to the square model when it shows them larger; whole 16:9 frames and tiles stay
+on the widescreen one. This is automatic. It uses
+the square size of the same width when that is installed, else the nearest one,
+and loads it the first time it is needed, which takes some extra GPU memory.
+Without a square size everything runs on the widescreen model and close-ups lose
+some detail; the status card says so. The square size cannot be deleted while a
+widescreen model in use relies on it.
+
+To switch, download both sizes and press **Use** on the widescreen one, or try it
+on one camera first under **Camera Models** (`/models/cameras`). To compare them
+on your own footage:
+
+```bash
+python scripts/evaluate_detection.py --input clip.mp4 --model models/yolo26n-640.onnx
+python scripts/evaluate_detection.py --input clip.mp4 --model models/yolo26n-640x384.onnx
+```
 
 ### Loaded labels
 
@@ -511,7 +551,9 @@ before changing thresholds or rules.
 - **NVIDIA GPU host** - install the NVIDIA driver and `onnxruntime-gpu` (see the
   README), set Device to *Auto* or *CUDA*, and confirm *Device* reads
   CUDA in the Object Models status card. FP16 precision and CUDA IO Binding can further reduce
-  latency. Use **GPU Memory Limit** to leave headroom on shared GPUs.
+  latency. Use **GPU Memory Limit** to leave headroom on shared GPUs. With 16:9
+  cameras, a [widescreen model](#widescreen-models) does about 40% less work for
+  the same detail.
 - **Accuracy over speed** - move up a model size (m/l/x) and/or a higher export
   resolution. YOLO26 models offer strong accuracy with NMS-free inference.
 

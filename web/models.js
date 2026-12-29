@@ -201,6 +201,13 @@ function renderStatus(status) {
     // settings (CPU vs GPU group) applies to their host.
     safeHtml`<div><span>Device</span><strong>${status.active_device || 'N/A'}</strong></div>`,
   ];
+  // Widescreen models only (null for a square one): the square model that runs
+  // the close-ups, which would lose detail on a widescreen input.
+  if (typeof status.square_model_path === 'string') {
+    objectRows.push(status.square_model_path
+      ? safeHtml`<div><span>Close-Ups</span><strong>${status.square_model_path.split('/').pop()}</strong></div>`
+      : safeHtml`<div class="wide"><span>Close-Ups</span><strong>No square size of this model is installed, so close-ups lose some detail. Download one below; it is used automatically.</strong></div>`);
+  }
   // Only surface the error row when there's an actual error -- a full-width
   // "None" row just wastes space on an otherwise healthy panel.
   if (status.last_detector_error) {
@@ -395,20 +402,43 @@ const RESOLUTION_OPTIONS = [
   [768, '768'], [800, '800'], [896, '896'], [1024, '1024 (Accurate)'], [1280, '1280 (Max)'],
 ];
 
+// 16:9 exports: the picture at the same scale as a square model of the same
+// width, without the grey bars above and below it.
+const WIDESCREEN_OPTIONS = ['640x384', '768x448', '832x480', '1024x576', '1280x736'];
+
+// The size an installed row was exported at, as the API takes it: 640, or
+// '640x384' for a widescreen model.
+function variantSize(m) {
+  return m.export_size || m.exported_imgsz || null;
+}
+
+function sizeLabel(size) {
+  const text = String(size);
+  return text.includes('x') ? text.replace('x', '×') : `${text}×${text}`;
+}
+
+// A size read back from the page: a number unless it is a widescreen one.
+function parseSize(value) {
+  if (!value) return null;
+  return String(value).includes('x') ? String(value) : parseInt(value, 10);
+}
+
 // Resolution picker + Download button. Sizes already installed are disabled so
 // "add another size" can never silently re-export an existing one.
 function downloadControlsHtml(group, installedSizes = []) {
-  const taken = new Set(installedSizes);
+  const taken = new Set(installedSizes.map(String));
   // Default to 640, else the nearest larger size, else the nearest smaller.
-  const preferred = [640, 768, 800, 896, 1024, 1280, 512, 480, 416, 320].find((size) => !taken.has(size));
-  const options = RESOLUTION_OPTIONS.map(([size, label]) => {
-    const disabled = taken.has(size) ? ' disabled' : '';
+  const preferred = [640, 768, 800, 896, 1024, 1280, 512, 480, 416, 320].find((size) => !taken.has(String(size)));
+  const option = ([size, label]) => {
+    const disabled = taken.has(String(size)) ? ' disabled' : '';
     const selected = size === preferred ? ' selected' : '';
     return `<option value="${size}"${disabled}${selected}>${label}${disabled ? ' - Installed' : ''}</option>`;
-  }).join('');
+  };
+  const options = `<optgroup label="Square">${RESOLUTION_OPTIONS.map(option).join('')}</optgroup>`
+    + `<optgroup label="Widescreen (16:9 Cameras)">${WIDESCREEN_OPTIONS.map((size) => option([size, sizeLabel(size)])).join('')}</optgroup>`;
   const key = escapeHtml(group.downloadKey);
   return `
-    <select class="model-res-select" data-model-id="${key}" aria-label="Export resolution for ${escapeHtml(group.label)}" title="Model export resolution  -  this determines the input size the model accepts. Higher = more accurate on small objects, slower inference.">${options}</select>
+    <select class="model-res-select" data-model-id="${key}" aria-label="Export resolution for ${escapeHtml(group.label)}" title="Model export resolution  -  this determines the input size the model accepts. Higher = more accurate on small objects, slower inference. Widescreen = the same detail on a 16:9 camera for about 40% less work than the square size of the same width; keep a square size installed as well for close-ups.">${options}</select>
     <button class="btn-info model-action-btn" data-action="download" data-model-id="${key}" data-model-name="${escapeHtml(group.id)}" data-model-family="${escapeHtml(group.info.family || 'object')}" title="Install this model. It will not change the default model - press Use afterwards to switch to it, or assign it to a camera on Camera Models."${preferred === undefined ? ' disabled' : ''}>⬇ Download</button>`;
 }
 
@@ -435,7 +465,7 @@ function sizeBarHtml(m) {
 function renderVariantRow(m) {
   const key = escapeHtml(m.variant_id || m.id);
   const family = escapeHtml(m.family || 'object');
-  const common = `data-model-id="${key}" data-model-name="${escapeHtml(m.id)}" data-model-family="${family}" data-model-imgsz="${m.exported_imgsz || ''}"`;
+  const common = `data-model-id="${key}" data-model-name="${escapeHtml(m.id)}" data-model-family="${family}" data-model-size="${escapeHtml(String(variantSize(m) || ''))}"`;
   const hasUpdate = modelUpdateMap[m.id]?.update_available === true;
   const canDelete = m.can_delete !== false;
   const updateBtn = hasUpdate
@@ -456,7 +486,7 @@ function renderVariantRow(m) {
     <div class="model-variant-row${m.active ? ' is-active' : ''}">
       <div class="model-variant-info">
         <div class="model-variant-title">
-          <strong>${m.exported_imgsz ? `${m.exported_imgsz}×${m.exported_imgsz}` : 'Default size'}</strong>
+          <strong>${variantSize(m) ? escapeHtml(sizeLabel(variantSize(m))) : 'Default size'}</strong>
           ${m.active ? '<span class="model-status model-status-active">● Active</span>' : ''}
           ${meta ? `<span class="model-version">${escapeHtml(meta)}</span>` : ''}
         </div>
@@ -478,7 +508,7 @@ function renderInstalledCard(group) {
     ? '<span class="model-status model-status-active">● Active</span>'
     : '<span class="model-status model-status-installed">○ Installed</span>';
   const updateBadge = hasUpdate ? '<span class="model-badge model-badge-update">Update Available</span>' : '';
-  const sizes = group.variants.map((v) => v.exported_imgsz).filter(Boolean);
+  const sizes = group.variants.map(variantSize).filter(Boolean);
   const cardKey = group.id;
   return `
     <div class="model-card ${isActive ? 'model-card-active' : 'model-card-installed'}" id="model-card-${escapeHtml(cardKey)}">
@@ -582,10 +612,10 @@ function bindModelCardActions() {
       const modelId = btn.dataset.modelId;
       const modelName = btn.dataset.modelName || modelId;
       const modelPath = btn.dataset.modelPath;
-      const modelImgsz = btn.dataset.modelImgsz ? parseInt(btn.dataset.modelImgsz, 10) : null;
+      const modelSize = parseSize(btn.dataset.modelSize);
       // Resolution this action wrote, so the post-render confirmation can find
       // the card that now holds it (a download picks it from the dropdown).
-      let matchedImgsz = modelImgsz;
+      let matchedSize = modelSize;
       const isFace = btn.dataset.modelFamily === 'face';
       const originalText = btn.textContent;
 
@@ -611,15 +641,15 @@ function bindModelCardActions() {
           btn.textContent = 'Downloading\u2026';
           // Read selected resolution from the dropdown next to the button
           const resSelect = document.querySelector(`.model-res-select[data-model-id="${modelId}"]`);
-          const imgsz = resSelect ? parseInt(resSelect.value, 10) : 640;
-          matchedImgsz = imgsz;
+          const imgsz = resSelect ? parseSize(resSelect.value) : 640;
+          matchedSize = imgsz;
           result = await api('/api/settings/ai/download-model', { method: 'POST', body: JSON.stringify({ model: modelName, imgsz }) });
         } else if (action === 'use') {
           btn.textContent = 'Switching\u2026';
           const current = await api('/api/settings/ai');
           const payload = isFace
             ? { ...current, face_model_path: modelPath, face_enabled: true }
-            : { ...current, model_path: modelPath, input_size: modelImgsz || current.input_size };
+            : { ...current, model_path: modelPath, input_size: parseInt(modelSize, 10) || current.input_size };
           result = await api('/api/settings/ai', { method: 'PUT', body: JSON.stringify(payload) });
         } else if (action === 'update') {
           btn.textContent = 'Updating\u2026';
@@ -630,7 +660,7 @@ function bindModelCardActions() {
           // file. The backend falls back to the catalog-derived label file
           // if this flag is omitted, so omitting it still does the right
           // thing for the canonical catalog entries.
-          result = await api('/api/settings/ai/update-model', { method: 'POST', body: JSON.stringify({ model: modelName, imgsz: modelImgsz || undefined, is_face_model: isFace }) });
+          result = await api('/api/settings/ai/update-model', { method: 'POST', body: JSON.stringify({ model: modelName, imgsz: modelSize || undefined, is_face_model: isFace }) });
           // The update map and renderCard key on the CATALOG id (yolo26n) while
           // the button carries the card's variant id (yolo26n-640), so deleting
           // only the variant key cleared nothing and "Update Available" stayed
@@ -639,7 +669,7 @@ function bindModelCardActions() {
           delete modelUpdateMap[modelName];
         } else if (action === 'delete') {
           btn.textContent = 'Deleting\u2026';
-          const query = modelImgsz ? `?imgsz=${encodeURIComponent(modelImgsz)}` : '';
+          const query = modelSize ? `?imgsz=${encodeURIComponent(modelSize)}` : '';
           result = await api(`/api/settings/ai/models/${encodeURIComponent(modelName)}${query}`, { method: 'DELETE' });
           // This card is about to disappear; drop its stored message so a later
           // reinstall of the same resolution cannot resurrect "Deleted ...".
@@ -679,7 +709,7 @@ function bindModelCardActions() {
         // install turns the catalog card into a "-new" download card plus an
         // installed-variant card), so aim at whichever card holds it now.
         await loadModels();
-        setModelMessage(confirmationCardKey(modelName, matchedImgsz, modelId), feedback.text, feedback.type);
+        setModelMessage(confirmationCardKey(modelName, matchedSize, modelId), feedback.text, feedback.type);
         // The confirmation stays until the next action on that card, the way an
         // error message already does: the toast only lives a few seconds and
         // this may be the only in-page proof the operation finished.
@@ -715,10 +745,10 @@ let lastLoadedModels = [];
 // the time the confirmation is written. Prefer the variant matching the
 // resolution just written, then any installed card for that model, then the
 // button's original card.
-function confirmationCardKey(modelName, imgsz, fallbackKey) {
+function confirmationCardKey(modelName, size, fallbackKey) {
   const candidates = (lastLoadedModels || []).filter((model) => model.id === modelName);
   if (!candidates.length) return fallbackKey;
-  const match = (Number.isFinite(imgsz) ? candidates.find((model) => model.exported_imgsz === imgsz) : null)
+  const match = (size ? candidates.find((model) => String(variantSize(model)) === String(size)) : null)
     || candidates.find((model) => model.installed)
     || candidates.find((model) => (model.variant_id || model.id) === fallbackKey)
     || candidates[0];
@@ -738,8 +768,8 @@ function populateFaceModelSelect(models, currentValue) {
     const selected = model.path === currentValue ? ' selected' : '';
     // The label already carries the size ("YOLO11n · Face · 640×640"); only
     // add it when it is missing.
-    const label = model.exported_imgsz && !String(model.label || '').includes('×')
-      ? `${model.label} · ${model.exported_imgsz}×${model.exported_imgsz}`
+    const label = variantSize(model) && !String(model.label || '').includes('×')
+      ? `${model.label} · ${sizeLabel(variantSize(model))}`
       : model.label;
     options.push(`<option value="${escapeHtml(model.path)}"${selected}>${escapeHtml(label)}</option>`);
   }

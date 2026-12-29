@@ -536,6 +536,10 @@ def _build_ai_status_payload(settings: dict[str, Any]) -> dict[str, Any]:
     model_input_size = None
     if model_loaded and detector_input_w and detector_input_h:
         model_input_size = f'{detector_input_w}\u00d7{detector_input_h}'
+    square_model_path = None
+    if model_input_size and detector_input_w != detector_input_h:
+        square_file = getattr(_state.detector, 'square_model_path', None)
+        square_model_path = f'models/{Path(square_file).name}' if square_file else ''
     # The precision actually running (after any INT8/FP16 fallback), so the
     # Status panel can show when a requested int8/fp16 silently ran as fp32.
     active_precision = getattr(_state.detector, 'active_precision', None) if model_loaded else None
@@ -565,6 +569,9 @@ def _build_ai_status_payload(settings: dict[str, Any]) -> dict[str, Any]:
         'last_detector_error': error,
         'active_config_source': active_ai_config_source(),
         'model_input_size': model_input_size,
+        # Only for a widescreen model: the square file that takes its
+        # close-ups, or '' when none is installed. None for a square model.
+        'square_model_path': square_model_path,
         'active_precision': active_precision,
         'active_device': active_device,
         # Keep the persisted request beside the runtime result so operators
@@ -616,6 +623,7 @@ def detector_status(ai_settings: dict[str, Any]) -> dict[str, Any]:
         'error': ai_status['error'],
         'last_detector_error': ai_status['last_detector_error'],
         'model_input_size': ai_status.get('model_input_size'),
+        'square_model_path': ai_status.get('square_model_path'),
         'active_precision': ai_status.get('active_precision'),
         'active_device': ai_status.get('active_device'),
         'model_name': ai_status.get('model_name'),
