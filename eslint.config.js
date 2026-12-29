@@ -243,6 +243,7 @@ const WEB_SHARED_GLOBALS = {
   // detections per check) and its dropped-box overlay, used by recordings.js.
   detectionLogHtml: 'readonly',
   detectionLogSummary: 'readonly',
+  detectionLogText: 'readonly',
   drawDroppedBoxesOnCanvas: 'readonly',
   droppedDetectionsAtTime: 'readonly',
 

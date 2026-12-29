@@ -60,7 +60,6 @@ function detectionLogRows(track) {
   return rows;
 }
 
-// eslint-disable-next-line no-unused-vars -- ESLint: exported for recordings.js
 function detectionLogSummary(track) {
   const samples = Array.isArray(track) ? track : [];
   let kept = 0;
@@ -194,10 +193,16 @@ function _ptzEntryHtml(ptz) {
     + `<span class="detection-log-detail">${_logEscape(detail)}</span></li>`;
 }
 
+function _logEntryParts(detection, droppedEntry) {
+  return {
+    name: _logDetectionName(detection),
+    detail: droppedEntry ? describeDroppedDetection(detection) : describeKeptDetection(detection),
+    status: droppedEntry ? 'Dropped' : detection?.track_continued ? 'Continued track' : 'Kept',
+  };
+}
+
 function _logEntryHtml(detection, droppedEntry) {
-  const name = _logDetectionName(detection);
-  const detail = droppedEntry ? describeDroppedDetection(detection) : describeKeptDetection(detection);
-  const status = droppedEntry ? 'Dropped' : detection?.track_continued ? 'Continued track' : 'Kept';
+  const { name, detail, status } = _logEntryParts(detection, droppedEntry);
   return `<li class="detection-log-entry ${droppedEntry ? 'is-dropped' : 'is-kept'}">`
     + `<span class="detection-log-status">${status}</span>`
     + `<strong>${_logEscape(name)}</strong>`
@@ -221,6 +226,39 @@ function detectionLogHtml(track) {
     return `<div class="detection-log-row"><button type="button" class="detection-log-time" data-seek="${row.t}">${_logEscape(formatDetectionLogTime(row.t))}</button>`
       + `<ul class="detection-log-entries">${entries.join('')}</ul></div>`;
   }).join('');
+}
+
+// Where a detection was, as shares of the picture: "[box x 40% y 3% w 14% h 10%]".
+function _logBoxText(detection) {
+  const box = detection?.box;
+  if (!box || typeof box !== 'object') return '';
+  const share = (value) => `${((Number(value) || 0) * 100).toFixed(1)}%`;
+  return `[box x ${share(box.x)} y ${share(box.y)} w ${share(box.width)} h ${share(box.height)}]`;
+}
+
+// The whole log as plain text for the exported file: the ``info`` lines, then
+// the same rows as on the page plus where each box was.
+// eslint-disable-next-line no-unused-vars -- ESLint: exported for recordings.js
+function detectionLogText(track, info = []) {
+  const summary = detectionLogSummary(track);
+  const lines = [...info, `Checks: ${summary.checks} · ${summary.kept} kept · ${summary.dropped} dropped`];
+  const entry = (detection, droppedEntry) => {
+    const { name, detail, status } = _logEntryParts(detection, droppedEntry);
+    return `  ${[`${status}: ${name}`, detail].filter(Boolean).join(' · ')} ${_logBoxText(detection)}`.trimEnd();
+  };
+  for (const row of detectionLogRows(track)) {
+    if (row.kind === 'gap') {
+      const until = row.count > 1 ? ` - ${formatDetectionLogTime(row.to)} (${row.count} checks)` : '';
+      lines.push('', `${formatDetectionLogTime(row.from)}${until}`, '  Nothing seen');
+      continue;
+    }
+    lines.push('', formatDetectionLogTime(row.t));
+    lines.push(...row.kept.map((d) => entry(d, false)), ...row.dropped.map((d) => entry(d, true)));
+    const ptz = describePtzDecision(row.ptz);
+    if (ptz) lines.push(`  PTZ: ${ptz}`);
+  }
+  // One entry per line, whatever a label or reason holds.
+  return `${lines.map((line) => line.replace(/[\r\n]+/g, ' ')).join('\r\n')}\r\n`;
 }
 
 // The dropped boxes to draw at playback time ``t``: those of the last check at

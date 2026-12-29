@@ -7860,7 +7860,8 @@ label.field-inactive > :is(input, select, textarea) { background: var(--muted-bg
 .detection-log { margin: 14px 0 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .detection-log > summary { cursor: pointer; padding: 12px 14px; font-weight: 800; list-style-position: inside; }
 .detection-log > summary .muted { font-weight: 600; font-size: 13px; }
-.detection-log > .form-help, .detection-log > .toggle-control { margin: 0 14px 10px; }
+.detection-log > .form-help, .detection-log-controls { margin: 0 14px 10px; }
+.detection-log-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .detection-log-body { max-height: 420px; overflow-y: auto; border-top: 1px solid var(--border); }
 .detection-log-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 14px; border-bottom: 1px solid var(--border); }
 .detection-log-row:last-child { border-bottom: 0; }

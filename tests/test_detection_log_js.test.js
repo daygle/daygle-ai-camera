@@ -176,3 +176,32 @@ test('continued tracks show the actual score and stay out of kept detection tota
   assert.match(html, /#1214/);
   assert.deepEqual({ ...log.detectionLogSummary(track) }, { checks: 1, kept: 0, dropped: 0 });
 });
+
+test('the exported text holds every row, with where each box was', () => {
+  const log = load();
+  const text = log.detectionLogText([
+    ...TRACK,
+    { t: 65, detections: [], dropped: [{ label: 'car', confidence: 0.5, track_id: 4, track_age: 2, reason: 'Judged still\n(displacement)' }], ptz: { state: 'paused' } },
+  ], ['Detection Log for recording #7']);
+  assert.deepEqual(text.split('\r\n'), [
+    'Detection Log for recording #7',
+    'Checks: 8 · 1 kept · 2 dropped',
+    '',
+    '0:01.9 - 0:03.9 (2 checks)',
+    '  Nothing seen',
+    '',
+    '0:10.6',
+    '  Kept: Person 95% · moving (mask) · #125 · seen 2x [box x 16.0% y 32.0% w 7.0% h 26.0%]',
+    '',
+    '0:12.4',
+    '  Dropped: Person 55% · Below the person rule minimum (0.65) [box x 80.0% y 30.0% w 5.0% h 20.0%]',
+    '',
+    '0:12.9 - 0:14.4 (3 checks)',
+    '  Nothing seen',
+    '',
+    '1:05.0',
+    '  Dropped: Car 50% · #4 · seen 2x · Judged still (displacement)',
+    '  PTZ: Paused for manual control',
+    '',
+  ]);
+});

@@ -52,7 +52,10 @@ seen same-label track when it sits near where that track's last step predicts
 and is a similar size. An animal may be further away: up to five body lengths for
 every second since it was last seen, because a cat crossing the view covers more
 than its own length between two checks. That needs changed pixels where it now
-is, and two clear sightings (50% or more) to start with. A stationary track (one whose measured velocity is near
+is, and two clear sightings (50% or more) to start with. A vehicle gets the same
+allowance for its second sighting: up to three of its own lengths a second, so a
+car driving past is recognised on its second check instead of counting as a new
+one each time. A stationary track (one whose measured velocity is near
 zero) only accepts a detection within half its box size, so two cars parked side
 by side never swap identities. Once a track has stayed still for a full
 history window it is anchored to its settled box: a passing car briefly hiding

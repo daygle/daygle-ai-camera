@@ -10,7 +10,8 @@ The tracker is intentionally simple and dependency-free (no Kalman filter / no
 Hungarian assignment): globally ranked IoU matching within the same object
 label, then a motion-gated nearest-center fallback (``MOTION_MATCH_GATE``) for
 subjects that moved further than their own box since the last cycle, and a
-time-based reach for animals (``ANIMAL_REACH_LENGTHS_PER_SECOND``). That is
+time-based reach for animals (``ANIMAL_REACH_LENGTHS_PER_SECOND``) and for a
+vehicle's second sighting (``VEHICLE_REACH_LENGTHS_PER_SECOND``). That is
 plenty for the per-camera detection cadence here, and it never blocks or
 allocates on a hot path beyond a handful of small dict/list operations.
 
@@ -119,6 +120,21 @@ MOTION_MATCH_AREA_RATIO = 2.5
 ANIMAL_REACH_LENGTHS_PER_SECOND = 5.0
 ANIMAL_MAX_REACH = 0.25
 ANIMAL_REACH_CONFIDENCE = 0.5
+# A passing vehicle outruns the gate too, and is often first seen half behind a
+# hedge or a wall, so its next box is several times larger. Recording 66591: a 4WD
+# scoring 80% crossed the view in 2.6 seconds under a new track on each check. A
+# vehicle nothing else matched may therefore claim a track seen once so far, within
+# ``VEHICLE_REACH_LENGTHS_PER_SECOND`` of its own lengths per second (at most
+# ``VEHICLE_MAX_REACH`` of the frame), if the box heights agree within
+# ``VEHICLE_HEIGHT_RATIO`` (the length is what was hidden). Only the second
+# sighting needs this: from then on the track has a velocity to predict with.
+# Both sightings must score ``VEHICLE_REACH_CONFIDENCE`` where the picture changed,
+# so a vehicle never takes over the track of one that stood still.
+VEHICLE_LABELS = frozenset({'bicycle', 'bus', 'car', 'motorcycle', 'truck'})
+VEHICLE_REACH_LENGTHS_PER_SECOND = 3.0
+VEHICLE_MAX_REACH = 0.4
+VEHICLE_REACH_CONFIDENCE = 0.5
+VEHICLE_HEIGHT_RATIO = 1.75
 # A track whose measured velocity is below this (normalized units per cycle)
 # is stationary, and its gate shrinks to ``MOTION_MATCH_STATIONARY_GATE`` x its
 # box side: a parked car cannot jump to the car parked beside it. Without this,
@@ -597,6 +613,30 @@ def _animal_match_distance(
     return distance if distance <= reach else None
 
 
+def _vehicle_match_distance(
+    detection: dict[str, Any], track: dict[str, Any], now: float,
+) -> float | None:
+    """Distance a vehicle covered since its first sighting, or None when this
+    is not that vehicle (see ``VEHICLE_REACH_LENGTHS_PER_SECOND``)."""
+    if track.get("hits") != 1 or not track.get("appeared_moving"):
+        return None
+    if int(track.get("misses") or 0) > MOTION_MATCH_MAX_MISSES:
+        return None
+    center, last = _center_of(detection.get("box") or {}), _center_of(track.get("box") or {})
+    current, previous = _box_tuple(detection.get("box")), _box_tuple(track.get("box") or {})
+    if center is None or last is None or current is None or previous is None:
+        return None
+    if min(*current[2:], *previous[2:]) <= 0:
+        return None
+    if max(current[3], previous[3]) / min(current[3], previous[3]) > VEHICLE_HEIGHT_RATIO:
+        return None
+    elapsed = max(0.0, now - float(track.get("last_ts") or 0.0))
+    length = max(*current[2:], *previous[2:])
+    reach = min(VEHICLE_MAX_REACH, VEHICLE_REACH_LENGTHS_PER_SECOND * elapsed * length)
+    distance = ((center[0] - last[0]) ** 2 + (center[1] - last[1]) ** 2) ** 0.5
+    return distance if distance <= reach else None
+
+
 def update_object_tracks(
     camera_id: str,
     detections: list[dict[str, Any]],
@@ -625,8 +665,9 @@ def update_object_tracks(
     track, the identity cache).
 
     ``has_changed_pixels`` tells whether the picture changed inside a
-    detection's box. With it, an animal may be matched further from where it was
-    last seen than other objects (see ``ANIMAL_REACH_LENGTHS_PER_SECOND``)."""
+    detection's box. With it, an animal or a vehicle may be matched further from
+    where it was last seen than other objects (see
+    ``ANIMAL_REACH_LENGTHS_PER_SECOND`` and ``VEHICLE_REACH_LENGTHS_PER_SECOND``)."""
     if not detections:
         # Still age out existing tracks on an empty cycle so a track that left
         # the frame is retired instead of lingering forever.
@@ -744,6 +785,31 @@ def update_object_tracks(
                 assigned_detection_indices.add(detection_index)
                 revived_indices.add(detection_index)
 
+        # A vehicle driving past is further away than that by its second check.
+        # After the parked ones took their own tracks back, so it cannot be one.
+        moving_vehicles = {
+            detection_index for detection_index, detection in enumerate(detections)
+            if has_changed_pixels is not None and detection_index not in assigned_detection_indices
+            and _label_key(detection) in VEHICLE_LABELS and _confidence(detection) >= VEHICLE_REACH_CONFIDENCE
+            and has_changed_pixels(detection)
+        }
+        vehicle_candidates: list[tuple[float, int, int]] = []
+        for detection_index in moving_vehicles:
+            for track_index, track in enumerate(tracks):
+                if track["label"] != _label_key(detections[detection_index]) or track["id"] in matched_track_ids:
+                    continue
+                distance = _vehicle_match_distance(detections[detection_index], track, now)
+                if distance is not None:
+                    vehicle_candidates.append((distance, detection_index, track_index))
+        vehicle_candidates.sort()
+        for _distance, detection_index, track_index in vehicle_candidates:
+            track = tracks[track_index]
+            if detection_index in assigned_detection_indices or track["id"] in matched_track_ids:
+                continue
+            assignments[detection_index] = track
+            assigned_detection_indices.add(detection_index)
+            matched_track_ids.add(track["id"])
+
         # Apply the precomputed assignments in input order so the returned list
         # remains in detector order; only ownership of a track is order-free.
         matched_track_ids.clear()
@@ -835,6 +901,7 @@ def update_object_tracks(
                     "first_ts": now,
                     "last_ts": now,
                     "best_confidence": _confidence(detection),
+                    "appeared_moving": detection_index in moving_vehicles,
                 })
                 matched_track_ids.add(track_id)
                 detection["track_id"] = track_id
