@@ -309,6 +309,7 @@ def _resolve_storage_root(storage_config: dict[str, Any], key: str) -> Path:
 
 def create_full_backup(
     prefix: str = 'daygle-full', *, restore_upload: Path | None = None, keep: bool = False,
+    directory: Path | None = None,
 ) -> Path:
     """Create a downloadable zip containing the database, recordings, and snapshots.
 
@@ -326,6 +327,8 @@ def create_full_backup(
     * ``manifest.json`` - format marker, timestamp, and per-section file
       counts/sizes for restore-time verification.
 
+    ``directory`` builds it on another drive instead of in the backups folder.
+
     Returns the archive path; without ``keep`` the caller is responsible for
     deleting it once served. The temporary database snapshot is always cleaned up here.
     """
@@ -335,9 +338,12 @@ def create_full_backup(
     snapshots_root = _resolve_storage_root(storage_config, 'snapshots_dir')
     events_root = _resolve_storage_root(storage_config, 'events_dir')
     models_root = MODELS_ROOT
-    _require_space_for_full_backup((recordings_root, snapshots_root, events_root, models_root), restore_upload)
+    directory = directory or backup_directory()
+    _require_space_for_full_backup(
+        (recordings_root, snapshots_root, events_root, models_root), restore_upload, directory,
+    )
     archive_path = _private_temp_path(
-        backup_directory(), f'{BACKUP_WORK_PREFIX}{prefix}-{safe_backup_timestamp()}-', '.zip',
+        directory, f'{BACKUP_WORK_PREFIX}{prefix}-{safe_backup_timestamp()}-', '.zip',
     )
     database_path = Path(_state.database.database_path).absolute()
     db_filename = database_path.name
@@ -1103,7 +1109,9 @@ def _full_restore_bytes(archive_path: Path) -> list[tuple[Path, int]]:
     return [(folder, size) for folder, size in totals.items() if folder == staging or _device(folder) != staging_device]
 
 
-def _require_space_for_full_backup(media_roots: tuple[Path, ...], restore_upload: Path | None = None) -> None:
+def _require_space_for_full_backup(
+    media_roots: tuple[Path, ...], restore_upload: Path | None = None, directory: Path | None = None,
+) -> None:
     """Refuse a full backup, or restore, that would fill a drive.
 
     The archive is about as large as the media it holds. Building one without
@@ -1113,7 +1121,7 @@ def _require_space_for_full_backup(media_roots: tuple[Path, ...], restore_upload
     from app.storage_metrics import database_size, directory_size
 
     writes = [(
-        backup_directory(),
+        directory or backup_directory(),
         database_size(_state.database.database_path) + sum(directory_size(root) for root in media_roots),
     )]
     if restore_upload is not None:

@@ -185,9 +185,26 @@ Open **Models → Sound Model** (`/models/sound`) to confirm whether the sound d
 - Restores accept either a previously downloaded `.sqlite` database backup or a `.zip` full backup. Full restores validate the archive, protect against traversal and symbolic links, remap media paths to the current storage directories, restore media/models, and create a full safety backup first. A restore that the drive has no room for is refused before anything changes.
 - Safety backups are in the `backups` folder of the data directory (`pre-restore-…`, and `pre-update-…` from before an update) and are deleted after 14 days. Copy one elsewhere to keep it longer.
 - A database-only restore forgets recordings made after that backup, but their files stay for 14 days too, unless the drive runs short of space. Restoring the safety backup within that time brings them back.
-- Backups are only made when you ask for one, and the safety backups are on the same drive as everything else. Download one now and then and keep it on another computer or drive, so a failed drive does not take your settings with it.
+- Safety backups are on the same drive as everything else, so they do not help when that drive fails. Turn on [automatic backups](#automatic-backups) to another drive, or download a backup now and then and keep it on another computer.
 - A backup never contains signed-in sessions, and restoring one signs everyone out. It does contain password hashes and the saved camera, email and push credentials, so keep the file somewhere private. Backups made by earlier versions also hold the sessions that were active at the time: delete old copies you no longer need.
 - Configuration supplied through environment variables, external `config.yaml` files, protected secret files (including the Cloudflare Tunnel token), and external service credentials must be configured separately after recovery. These are intentionally not copied into a downloadable archive.
+
+### Automatic backups
+
+**Settings → Maintenance → Automatic Backups** saves a backup to another drive every day or every week, at the time you set.
+
+1. Connect a USB drive, second disk or network share to the server and mount it under `/mnt`, `/media`, `/srv` or `/backup`. Add it to `/etc/fstab` with the `nofail` option, so it is mounted again after a restart and the server still starts without it.
+2. Choose it under **Backup Drive**, set **Automatic Backups** to Enabled, and save.
+3. Press **Back Up Now** once to check that it works.
+
+- The list only shows drives that are mounted. One on the same disk as your settings cannot be chosen, nor, for a backup that includes recordings, one on the same disk as those.
+- **Settings and History** is the database: users, cameras, rules, events and the list of recordings. **Everything, Including Recordings** makes the same zip as **Download Full Backup**, about as large as your whole library every time, so weekly suits it better. While it is being made, updates and restores have to wait.
+- Files go in a `daygle-backups` folder on the drive, named `auto-daygle-…`. The newest ones are kept, as many as **Backups to Keep** says, and an old one is only deleted once its replacement is complete. Nothing else on the drive is touched.
+- If the drive is unplugged, full or read-only, the card shows why, the people chosen under **Camera Offline Notifications** are told once, and it is tried again every hour. Nothing is ever written to the main disk instead.
+- A FAT32 drive cannot hold a file over 4 GB. Use exFAT or ext4 for backups that include recordings.
+- The files hold password hashes and saved camera, email and push credentials, so keep the drive somewhere private.
+- With Docker, pass the drive through as a volume, for example `- /mnt/usb:/backup`, and choose `/backup`.
+- To recover on a new disk or computer, install the application, then upload the newest file under **Database Backup & Restore**.
 
 ## Update checks
 

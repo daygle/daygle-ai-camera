@@ -711,6 +711,8 @@ button.ollama-suggest { background: none; border: 0; padding: 0; min-height: 0; 
   min-height: 2.8em;
 }
 .field-help[title] { cursor: help; }
+/* A note that says what to do: never cut off (a phone has no hover title). */
+.field-help.field-help-full:not([hidden]) { display: block; min-height: 0; }
 
 /* ─── Info-tip icon + hover tooltip ──────────────────────────────────── */
 /* Scoped under .status-panel (0,2,0) so the circle beats the shared

@@ -668,6 +668,62 @@
       </div>
     </section>
 
+    <section class="card" id="backupScheduleCard">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" aria-hidden="true">🗄️</div>
+        <div>
+          <h2>Automatic Backups</h2>
+          <p class="settings-section-subtitle">Save a backup to another drive on a schedule, so a failed disk does not take your settings with it. If one fails, the people chosen under Camera Offline Notifications are told.</p>
+        </div>
+      </div>
+      <div id="backupScheduleStatus" class="status-panel" role="status" hidden></div>
+      <form id="backupScheduleForm" class="form-grid">
+        <label>
+          <span>Automatic Backups <span class="info-tip" role="img" data-tip="When enabled, a backup is made at the time below. One missed because the server was off is made once it is back. Default: Disabled" title="When enabled, a backup is made at the time below. One missed because the server was off is made once it is back. Default: Disabled" tabindex="0" aria-label="Help: When enabled, a backup is made at the time below. One missed because the server was off is made once it is back. Default: Disabled"></span></span>
+          <select name="enabled">
+            <option value="false">Disabled</option>
+            <option value="true">Enabled</option>
+          </select></label>
+        <label>
+          <span>Backup Drive <span class="info-tip" role="img" data-tip="A USB drive, second disk or network share connected to the server. Backups go in its daygle-backups folder." title="A USB drive, second disk or network share connected to the server. Backups go in its daygle-backups folder." tabindex="0" aria-label="Help: A USB drive, second disk or network share connected to the server. Backups go in its daygle-backups folder."></span></span>
+          <select name="drive"></select></label>
+        <label>
+          <span>What to Back Up <span class="info-tip" role="img" data-tip="Settings and history is small: users, cameras, rules, events and the list of recordings. Everything adds the video, snapshots and models, and is about as large as your recordings." title="Settings and history is small: users, cameras, rules, events and the list of recordings. Everything adds the video, snapshots and models, and is about as large as your recordings." tabindex="0" aria-label="Help: Settings and history is small: users, cameras, rules, events and the list of recordings. Everything adds the video, snapshots and models, and is about as large as your recordings."></span></span>
+          <select name="contents">
+            <option value="database">Settings and History</option>
+            <option value="full">Everything, Including Recordings</option>
+          </select></label>
+        <label>
+          <span>How Often <span class="info-tip" role="img" data-tip="How often a backup is made. Default: Every Day" title="How often a backup is made. Default: Every Day" tabindex="0" aria-label="Help: How often a backup is made. Default: Every Day"></span></span>
+          <select name="frequency">
+            <option value="daily">Every Day</option>
+            <option value="weekly">Every Week</option>
+          </select></label>
+        <label>
+          <span>Day <span class="info-tip" role="img" data-tip="The day a weekly backup is made." title="The day a weekly backup is made." tabindex="0" aria-label="Help: The day a weekly backup is made."></span></span>
+          <select name="weekday">
+            <option value="0">Monday</option>
+            <option value="1">Tuesday</option>
+            <option value="2">Wednesday</option>
+            <option value="3">Thursday</option>
+            <option value="4">Friday</option>
+            <option value="5">Saturday</option>
+            <option value="6">Sunday</option>
+          </select></label>
+        <label>
+          <span>Time <span class="info-tip" role="img" data-tip="When the backup starts, in your time zone. Default: 3:00 am" title="When the backup starts, in your time zone. Default: 3:00 am" tabindex="0" aria-label="Help: When the backup starts, in your time zone. Default: 3:00 am"></span></span>
+          <input name="time" type="time" required /></label>
+        <label>
+          <span>Backups to Keep <span class="info-tip" role="img" data-tip="Once there are more than this, the oldest automatic backup of the same kind is deleted. Other files on the drive are never touched. Default: 7" title="Once there are more than this, the oldest automatic backup of the same kind is deleted. Other files on the drive are never touched. Default: 7" tabindex="0" aria-label="Help: Once there are more than this, the oldest automatic backup of the same kind is deleted. Other files on the drive are never touched. Default: 7"></span></span>
+          <input name="keep" type="number" min="1" max="365" step="1" required /></label>
+      </form>
+      <p class="field-help field-help-full" id="backupDriveHelp" hidden></p>
+      <div class="button-row">
+        <button type="submit" form="backupScheduleForm">Save Automatic Backups</button>
+        <button id="backupNowBtn" class="btn-info" type="button" disabled>Back Up Now</button>
+      </div>
+    </section>
+
     <section class="card" id="logMaintenanceCard">
       <div class="settings-section-header">
         <div class="settings-section-icon" aria-hidden="true">🧹</div>

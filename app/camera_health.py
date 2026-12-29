@@ -163,6 +163,13 @@ def _deliver_camera_offline_notification(camera_id: str, camera_name: str, event
     else:
         title = f'Camera Online: {camera_name}'
         body = f'Camera {camera_name} ({camera_id}) is back online.'
+    send_admin_notice(settings, title, body, key=camera_id, name=camera_name, camera_id=camera_id)
+
+
+def send_admin_notice(
+    settings: dict[str, Any], title: str, body: str, *, key: str, name: str, camera_id: str = '',
+) -> None:
+    """Send a notice to the recipients in ``settings`` (the camera offline ones), by push and email."""
     now = datetime.now(UTC).isoformat()
 
     def send(channel: str, service: Any, targets: list[str], entries: list[str]) -> None:
@@ -170,16 +177,16 @@ def _deliver_camera_offline_notification(camera_id: str, camera_name: str, event
         # notice that cannot be sent now is queued like any other alert. The
         # label keeps one outage's notices apart from the next one's.
         alert = {
-            'rule_name': title, 'label': f'{camera_id}:{now}', 'notice': {'title': title, 'body': body},
+            'rule_name': title, 'label': f'{key}:{now}', 'notice': {'title': title, 'body': body},
         }
         try:
             alert_outbox.send_or_queue(
                 channel, 0, alert, lambda: send_camera_notice(channel, service, title, body, targets),
-                targets=targets, entries=entries, camera_name=camera_name, camera_id=camera_id,
+                targets=targets, entries=entries, camera_name=name, camera_id=camera_id,
                 detected_at=_format_alert_datetime(now),
             )
         except Exception as exc:  # noqa: BLE001 - one channel's failure must not stop the other
-            logger.warning('Could not send the %s notice for camera %s by %s: %s', event_type, camera_id, channel, exc)
+            logger.warning('Could not send the notice "%s" by %s: %s', title, channel, exc)
 
     push_settings_obj = effective_push_notification_settings()
     if push_settings_obj.get('enabled'):

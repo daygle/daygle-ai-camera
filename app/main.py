@@ -34,6 +34,7 @@ from app.alert_outbox import start_worker as start_alert_outbox_worker, stop_wor
 from app.false_positives import start_checker as start_false_positive_checker, stop_checker as stop_false_positive_checker
 from app.live_monitor import start_live_alert_monitor, stop_live_alert_monitor
 from app.profile_automation import start_profile_monitor, stop_profile_monitor
+from app.scheduled_backup import start_scheduler as start_backup_scheduler, stop_scheduler as stop_backup_scheduler
 from app.postprocess_pool import shutdown_pools
 from app.sound_monitor import apply_sound_settings, stop_sound_monitor
 
@@ -232,6 +233,7 @@ async def app_lifespan(_app: FastAPI):
     # Checks new object events for false positives while the AI is idle
     # (does nothing unless the AI false-positive check is turned on).
     start_false_positive_checker()
+    start_backup_scheduler()
 
     def _run_periodic_retention() -> None:
         from app.backup import clean_up_backup_files, purge_recordings_by_policy
@@ -272,6 +274,7 @@ async def app_lifespan(_app: FastAPI):
     finally:
         stop_alert_outbox_worker()
         stop_false_positive_checker()
+        stop_backup_scheduler()
         stop_live_alert_monitor()
         stop_profile_monitor()
         stop_sound_monitor()

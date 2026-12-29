@@ -10,7 +10,7 @@ requireElements([
   'pushSettingsForm', 'testPushBtn', 'startCleanBtn',
   'cloudflareTunnelForm', 'cloudflareTunnelStatus',
   'cloudflareTunnelState', 'cloudflareTunnelDetail', 'cloudflareTunnelTokenSummary',
-  'cloudflareTunnelTokenIndicator',
+  'cloudflareTunnelTokenIndicator', 'backupScheduleForm',
 ]);
 const messageEl = document.getElementById('systemMessage');
 let cloudflareTunnelServerStatus = null;
@@ -1214,6 +1214,99 @@ document.getElementById('alertOutboxList')?.addEventListener('click', guard(asyn
 }));
 
 
+// ─── Automatic Backups ─────────────────────────────────────────────────────
+const backupForm = document.getElementById('backupScheduleForm');
+let backupDrives = [];
+let savedBackupDrive = '';
+
+function backupSizeText(bytes) {
+  const gb = Number(bytes) / 1024 ** 3;
+  if (gb >= 1000) return `${(gb / 1024).toFixed(1)} TB`;
+  if (gb >= 1) return `${gb.toFixed(gb >= 10 ? 0 : 1)} GB`;
+  return `${Math.max(0.1, gb * 1024).toFixed(1)} MB`;
+}
+
+function renderBackupStatus(status) {
+  const panel = document.getElementById('backupScheduleStatus');
+  const last = status?.last_success
+    ? `Last backup: ${formatDateTime(status.last_success)} (${backupSizeText(status.size_bytes)}), saved as ${status.file}` : '';
+  const lines = [];
+  if (status?.running) lines.push('A backup is being made…');
+  else if (status?.error) lines.push(`The last backup failed (${formatDateTime(status.last_failure)}): ${status.error}`);
+  if (last) lines.push(last);
+  panel.hidden = !lines.length;
+  panel.className = `status-panel ${status?.error && !status.running ? 'status-error' : 'status-ok'}`;
+  panel.innerHTML = lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('');
+  document.getElementById('backupNowBtn').disabled = Boolean(status?.running) || !savedBackupDrive;
+  if (status?.running) startPageInterval(pollBackupStatus, 3000);
+  else stopPageInterval(pollBackupStatus);
+}
+
+async function pollBackupStatus() {
+  try {
+    renderBackupStatus((await api('/api/settings/system/backup-schedule?drives=0')).status);
+  } catch { /* the next tick asks again */ }
+}
+
+// Which drives can be chosen depends on what is backed up: a full backup must
+// not go to the disk the recordings are on.
+function renderBackupDrives(selected) {
+  const contents = backupForm.elements.contents.value;
+  const options = ['<option value="">Choose a Drive</option>'];
+  if (selected && !backupDrives.some((drive) => drive.path === selected)) {
+    options.push(`<option value="${escapeHtml(selected)}">${escapeHtml(selected)} - Not Connected</option>`);
+  }
+  for (const drive of backupDrives) {
+    const problem = drive.problems?.[contents] || '';
+    const free = drive.free_bytes === null || drive.free_bytes === undefined ? '' : ` - ${backupSizeText(drive.free_bytes)} Free`;
+    options.push(`<option value="${escapeHtml(drive.path)}"${problem && drive.path !== selected ? ' disabled' : ''}>${escapeHtml(drive.path + free)}</option>`);
+  }
+  backupForm.elements.drive.innerHTML = options.join('');
+  backupForm.elements.drive.value = selected;
+  const help = document.getElementById('backupDriveHelp');
+  const notes = backupDrives.filter((drive) => drive.problems?.[contents]).map((drive) => `${drive.path}: ${drive.problems[contents]}`);
+  if (!backupDrives.length) {
+    notes.push('No other drive was found. Mount one on the server under /mnt, /media, /srv or /backup, then reload this page.');
+  }
+  help.textContent = notes.join(' ');
+  help.hidden = !notes.length;
+}
+
+function syncBackupFields() {
+  setFieldInactive(backupForm.elements.weekday, backupForm.elements.frequency.value !== 'weekly', 'Only used for a weekly backup.');
+}
+
+function renderBackupSchedule({ settings, status, drives }) {
+  if (drives) backupDrives = drives;
+  savedBackupDrive = settings.drive;
+  for (const key of ['enabled', 'contents', 'frequency', 'weekday', 'time', 'keep']) {
+    backupForm.elements[key].value = String(settings[key]);
+  }
+  renderBackupDrives(settings.drive);
+  syncBackupFields();
+  renderBackupStatus(status);
+}
+
+backupForm.addEventListener('change', (event) => {
+  if (event.target.name === 'contents') renderBackupDrives(backupForm.elements.drive.value);
+  syncBackupFields();
+});
+
+backupForm.addEventListener('submit', guard(async (event) => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(backupForm).entries());
+  data.enabled = data.enabled === 'true';
+  data.weekday = Number(data.weekday);
+  data.keep = Number(data.keep);
+  renderBackupSchedule(await api('/api/settings/system/backup-schedule', { method: 'PUT', body: JSON.stringify(data) }));
+  setMessage(data.enabled ? 'Automatic backups saved.' : 'Automatic backups saved. They are off.');
+}));
+
+document.getElementById('backupNowBtn').addEventListener('click', guard(async () => {
+  renderBackupStatus((await api('/api/settings/system/backup-schedule/run', { method: 'POST' })).status);
+  setMessage('Backup started.');
+}));
+
 const fullBackupLink = document.getElementById('fullBackupLink');
 fullBackupLink?.addEventListener('click', () => {
   // Full backups zip the database plus every recording/snapshot file, so they
@@ -1234,6 +1327,14 @@ forms.databaseRestore.addEventListener('submit', guard(async (event) => {
   await loadSettings();
 }));
 
+
+// Separate from the other settings: looking at a network drive can take a while.
+window.daygleAuthReady.then(() => api('/api/settings/system/backup-schedule')).then(renderBackupSchedule).catch((error) => {
+  if (window.daygleAuth?.redirecting) return;
+  const help = document.getElementById('backupDriveHelp');
+  help.textContent = `Automatic backups could not be loaded: ${error.message}`;
+  help.hidden = false;
+});
 
 loadSettings().catch((error) => {
   // Skip UI updates if api() triggered a 401 redirect
