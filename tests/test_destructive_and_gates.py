@@ -25,6 +25,7 @@ from contextlib import closing
 import inspect
 import json
 import sqlite3
+import time
 
 from tests.support import LocalClient, _load_app, _login, _server, _setup_admin
 
@@ -202,6 +203,14 @@ class TestM2RuntimeDataTwoStepDelete:
         finally:
             server.should_exit = True
             thread.join(timeout=5)
+
+    def test_non_ascii_token_is_refused_not_an_error(self, tmp_path, monkeypatch):
+        _load_app(tmp_path, monkeypatch)
+        import app.state as state
+
+        monkeypatch.setattr(state, '_runtime_delete_tokens', {1: ('a' * 64, time.time())})
+        # Headers are decoded as latin-1, so any byte can reach the comparison.
+        assert state.consume_runtime_delete_token(1, 'caf\xe9') == 'Token invalid or has already been used.'
 
     def test_full_preview_then_delete_with_valid_token_wipes_data(
         self, tmp_path, monkeypatch,

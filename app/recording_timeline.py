@@ -342,7 +342,7 @@ class RecordingTimelineMixin:
             if 'no space left on device' in lowered or 'error' in lowered:
                 origin = line
                 break
-        return self.redact_stream_credentials(origin[:500])
+        return self.redact_stream_credentials(origin)[:500]
 
     @classmethod
     def _probe_clip(cls, file_path: Path) -> tuple[bool, dict[str, Any]]:

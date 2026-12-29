@@ -199,6 +199,7 @@ def test_back_up_now_saves_a_database_that_can_be_restored(site):
     assert state['error'] == '' and state['size_bytes'] > 0
     saved = Path(state['file'])
     assert saved.parent == site.folder and _names(site) == [saved.name]
+    assert saved.stat().st_mode & 0o777 == 0o600
     from app.backup import backup_directory, validate_restore_database
     validate_restore_database(saved)
     with sqlite3.connect(saved) as db:
@@ -220,6 +221,19 @@ def test_a_full_backup_is_built_on_the_backup_drive(site):
     with zipfile.ZipFile(made) as archive:
         assert archive.read('recordings/clip.mp4') == b'footage'
     assert not list(backup_directory().iterdir())
+
+
+def test_a_new_full_backup_is_on_disk_before_older_ones_go(site, monkeypatch):
+    _save(site, contents='full', keep=1)
+    site.folder.mkdir()
+    older = site.folder / 'auto-daygle-full-2026-01-01T00-00-00Z.zip'
+    names = []
+    monkeypatch.setattr(site.scheduled, '_auto_backups', lambda folder, kind: [older] if older.exists() else [])
+    monkeypatch.setattr(site.scheduled, '_flush', lambda path: names.append((path.name, older.exists())))
+    older.write_bytes(b'older')
+    assert site.scheduled.run_backup(site.scheduled.effective_settings())
+    [(flushed, older_was_there)] = names
+    assert flushed in _names(site) and older_was_there and not older.exists()
 
 
 def test_a_full_backup_needs_room_for_its_database_copy_on_the_data_drive(site, monkeypatch):

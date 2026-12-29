@@ -109,7 +109,8 @@ def delete_snapshot(event_id: DbRowId, request: Request, db=Depends(get_database
         raise HTTPException(status_code=404, detail='Event not found')
     if not event.get('snapshot_path'):
         raise HTTPException(status_code=404, detail='Snapshot not found')
-    unlink_event_media((event.get('snapshot_path'), event.get('thumbnail_path')))
+    # Database first, so a failure cannot leave the event pointing at a missing file.
     db.clear_event_snapshot(event_id)
+    unlink_event_media((event.get('snapshot_path'), event.get('thumbnail_path')))
     write_audit_log(request, db, 'delete', 'snapshot', event_id)
     return {'ok': True}

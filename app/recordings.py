@@ -39,6 +39,12 @@ from app.video_decode import (
 
 logger = logging.getLogger('daygle.ai.recording')
 
+# Passwords and keys that cameras and SRT take as URL parameters. The value runs
+# to the next ``&``, quote or space.
+_URL_SECRET_VALUE_RE = re.compile(
+    r'''(?i)((?:pass(?:word|wd|phrase)?|pwd|token|secret|api_?key|auth)=)[^&\s'"]+''',
+)
+
 
 class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
     """Event recording facade with policy selection and generated test footage."""
@@ -468,8 +474,8 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 return
             if tmp_path.exists():
                 tmp_path.unlink(missing_ok=True)
-            stderr = result.stderr or ''
-            error_detail = self.redact_stream_credentials(stderr if len(stderr) <= 500 else f'{stderr[:500]}\n...\n{stderr[-1000:]}')
+            stderr = self.redact_stream_credentials(result.stderr or '')
+            error_detail = stderr if len(stderr) <= 500 else f'{stderr[:500]}\n...\n{stderr[-1000:]}'
             raise RuntimeError(f'ffmpeg failed to record RTSP clip: {error_detail}')
         if not tmp_path.exists():
             raise RuntimeError('ffmpeg did not create an RTSP recording file.')
@@ -1220,7 +1226,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 stderr_tail = ''
                 return_code = None
             else:
-                stderr_tail = self.redact_stream_credentials((result.stderr or '')[-1000:])
+                stderr_tail = self.redact_stream_credentials(result.stderr or '')[-1000:]
                 return_code = result.returncode
                 render_reason = 'no_video_frames' if 'frame= 0' in stderr_tail or 'video:0KiB' in stderr_tail else 'render_failed'
             self._emit_diagnostic(
@@ -2073,7 +2079,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                 try:
                     stderr_content = stderr_path.read_text(encoding='utf-8', errors='replace')
                     if stderr_content.strip():
-                        logger.debug('Prebuffer ffmpeg %s: %s', camera_key, stderr_content.strip()[:1000])
+                        logger.debug('Prebuffer ffmpeg %s: %s', camera_key, self.redact_stream_credentials(stderr_content.strip())[:1000])
                 except OSError:
                     stderr_content = ''
                 # GPU decoding that fails right away (driver, codec or ffmpeg
@@ -2096,7 +2102,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                         'GPU video decoding failed for this camera, so it now decodes on the CPU. '
                         'Check the NVIDIA driver and that ffmpeg supports CUDA (ffmpeg -hwaccels).',
                         severity='warning',
-                        details={'stderr_tail': self.redact_stream_credentials((stderr_content or '')[-500:])},
+                        details={'stderr_tail': self.redact_stream_credentials(stderr_content or '')[-500:]},
                     )
                 # ffmpeg aborts with "Output file does not contain any stream"
                 # when an output target has no mapped streams - on a video-only
@@ -2146,7 +2152,7 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
                     last_restart_note_at = time.monotonic()
                     uptime = time.time() - ffmpeg_started_at
                     camera_id = worker_state.get('camera_id') or camera_key
-                    stderr_tail = self.redact_stream_credentials((stderr_content or '')[-500:])
+                    stderr_tail = self.redact_stream_credentials(stderr_content or '')[-500:]
                     self._emit_diagnostic(
                         camera_id,
                         'ingest_restart',
@@ -2517,24 +2523,33 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
 
     @staticmethod
     def redact_stream_credentials(message: str) -> str:
-        # Case-insensitive; the username may be empty. The username stops at
-        # the first ':' (a colon in the password must never be kept as part of
-        # the username), and the password may contain ':' or '@' (match
-        # greedily up to the last '@' before '/' or whitespace).
-        return re.sub(r'(?i)(rtsps?://[^:/\s@]*):[^/\s]*@', r'\1:***@', message)
+        """Mask passwords in any stream URL inside ``message``.
+
+        Redact before shortening the text: a cut inside a URL removes the
+        ``://`` or ``@`` that marks the password.
+        """
+        # Any scheme: cameras may also use http, rtmp, srt and others. The
+        # username may be empty. It stops at the first ':' (a colon in the
+        # password must never be kept as part of the username), and the
+        # password may contain ':' or '@' (match greedily up to the last '@'
+        # before '/' or whitespace).
+        message = re.sub(r'(://[^:/\s@]*):[^/\s]*@', r'\1:***@', message)
+        return _URL_SECRET_VALUE_RE.sub(r'\1***', message)
 
     @staticmethod
     def _url_diff_summary(old_url: str, new_url: str) -> str:
         """Return a short human-readable summary of what changed between two
-        RTSP URLs, with credentials stripped. Returns 'credentials-only change'
+        stream URLs, with credentials stripped. Returns 'credentials-only change'
         when they differ only in the credential portion.
 
         Uses a broader credential-strip regex than ``redact_stream_credentials``
         because the diff only needs to show host/port/path differences;
         ``redact_stream_credentials`` preserves the username portion for
         operator recognition in error messages."""
-        a = re.sub(r'(?i)(rtsps?://)[^/\s]*@', r'\1<creds>@', old_url)
-        b = re.sub(r'(?i)(rtsps?://)[^/\s]*@', r'\1<creds>@', new_url)
+        a, b = (
+            _URL_SECRET_VALUE_RE.sub(r'\1***', re.sub(r'(://)[^/\s]*@', r'\1<creds>@', url))
+            for url in (old_url, new_url)
+        )
         if a == b:
             return '(credentials-only change)'
         return f'{a} -> {b}'

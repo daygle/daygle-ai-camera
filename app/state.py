@@ -392,6 +392,9 @@ def consume_runtime_delete_token(user_id: Any, presented_token: str) -> str | No
         stored_token, _issued_at = entry
         # Constant-time comparison: the token is a 256-bit secret, so compare
         # it the same way as the CSRF/session secrets rather than with ``!=``.
-        if not isinstance(presented_token, str) or not hmac.compare_digest(stored_token, presented_token):
+        # As bytes: ``compare_digest`` raises on non-ASCII strings.
+        if not isinstance(presented_token, str) or not hmac.compare_digest(
+            stored_token.encode('utf-8'), presented_token.encode('utf-8', 'surrogatepass'),
+        ):
             return 'Token invalid or has already been used.'
         return None
