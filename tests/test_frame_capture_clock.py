@@ -250,8 +250,12 @@ def test_real_ffmpeg_frames_land_on_the_segment_clock(tmp_path):
     camera_dir.mkdir()
     latest = tmp_path / 'latest.jpg'
     read_fd, write_fd = os.pipe()
+    # ffmpeg 8 reads at 1.05x after any stall until it has caught up. A camera
+    # never does, and the ground truth below needs file time to pass at 1x.
+    options = subprocess.run([_FFMPEG, '-hide_banner', '-h', 'full'], capture_output=True, text=True, check=True).stdout
+    no_catchup = ['-readrate_catchup', '1'] if '-readrate_catchup' in options else []
     command = [
-        _FFMPEG, '-nostdin', '-hide_banner', '-loglevel', 'error', '-re', '-i', str(source),
+        _FFMPEG, '-nostdin', '-hide_banner', '-loglevel', 'error', '-re', *no_catchup, '-i', str(source),
         '-map', '0:v:0', '-c:v', 'copy', '-an', '-f', 'segment', '-segment_time', '2', '-segment_format', 'mp4',
         '-segment_format_options', 'movflags=+frag_keyframe+empty_moov+default_base_moof',
         *segment_list_args(camera_dir), str(camera_dir / 'segment-%03d.mp4'),
