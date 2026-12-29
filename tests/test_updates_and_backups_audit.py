@@ -193,7 +193,9 @@ def test_an_upload_is_written_once_and_never_to_the_system_temp_folder(site, mon
     payload = os.urandom(3 * 1024 * 1024)
     status, _headers, result = _upload(site, payload)
     assert status == 400 and result['detail'] == 'Uploaded file is not a valid SQLite database.'
-    status, _headers, result = _upload(site, payload, field='other')
+    # Refused at its first line. This client closes the connection after one
+    # request, so a large body still on its way would cost it the answer.
+    status, _headers, result = _upload(site, payload[:1000], field='other')
     assert status == 400 and result['detail'] == 'Invalid multipart backup upload.'
     assert not list(Path(site.state.database.database_path).parent.glob('.restore-*'))
 
