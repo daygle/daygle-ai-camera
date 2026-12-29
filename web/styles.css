@@ -3600,23 +3600,34 @@ button.activity-item-action.activity-item-action-save:hover {
   color: #047857;
   border-color: rgba(5, 150, 105, 0.35);
 }
-:root.light button.activity-item-action.activity-item-action-save,
-:root.light a.activity-item-action.activity-item-action-download {
+:root.light button.activity-item-action.activity-item-action-save {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: #0369a1;
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
-/* Download (blue): saves the clip file to disk - same tint as Save. */
+/* Download (violet): saves the clip file to disk. Its own colour, so it does
+   not read as Save (blue) beside it or Play (green) in the list. */
 a.activity-item-action.activity-item-action-download,
 button.activity-item-action.activity-item-action-download {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: rgba(167, 139, 250, 0.10);
+  color: #a78bfa;
+  border: 1px solid rgba(167, 139, 250, 0.4);
 }
 a.activity-item-action.activity-item-action-download:hover,
 button.activity-item-action.activity-item-action-download:hover {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  border-color: var(--accent);
+  background: rgba(167, 139, 250, 0.18);
+  border-color: #a78bfa;
+}
+:root.light a.activity-item-action.activity-item-action-download,
+:root.light button.activity-item-action.activity-item-action-download {
+  background: rgba(124, 58, 237, 0.10);
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.35);
+}
+:root.light a.activity-item-action.activity-item-action-download:hover,
+:root.light button.activity-item-action.activity-item-action-download:hover {
+  background: rgba(124, 58, 237, 0.18);
+  border-color: #7c3aed;
 }
 /* Close (red): dismisses the clip player - same tint as Delete. */
 button.activity-item-action.activity-item-action-close {
