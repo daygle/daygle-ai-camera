@@ -37,6 +37,7 @@ from app.detector_nms import (
     non_max_suppression,
 )
 from app.diagnostics import log_ai_diagnostic
+from app.gpu_libraries import load_cuda_libraries
 from app.model_sizes import parse_model_size, split_model_name
 from app.utils import normalize_bool_setting
 
@@ -337,6 +338,7 @@ class OnnxYoloDetector:
                 )
                 return
             if use_cuda:
+                load_cuda_libraries(ort)
                 providers = self._build_providers(use_cuda=True)
             else:
                 providers = ["CPUExecutionProvider"]
@@ -422,9 +424,8 @@ class OnnxYoloDetector:
                     'initialize CUDA -- verify the NVIDIA driver is loaded '
                     '(nvidia-smi) and built for the running kernel, and that '
                     'the CUDA/cuDNN libraries it names above are installed '
-                    '(on a Pascal GPU such as the Tesla P4, re-running '
-                    'scripts/update.sh repairs them; see '
-                    'docs/tesla-p4-gpu-setup.md). Inference will fall back to '
+                    '(re-running scripts/update.sh installs or repairs them; '
+                    'see docs/gpu-setup.md). Inference will fall back to '
                     'CPU and run slowly until this is resolved.',
                     severity='warning',
                     details={'model_path': str(self.model_path), 'device': str(self._device)},

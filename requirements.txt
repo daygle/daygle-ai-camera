@@ -10,16 +10,12 @@ bcrypt>=5.1.0,<6.0  # 5.0+ raises ValueError for passwords > 72 bytes (guard in 
 numpy>=2.2.6,<2.3
 # install_python_deps.sh auto-selects onnxruntime-gpu when nvidia-smi can
 # enumerate an NVIDIA device. Override with DAYGLE_ONNXRUNTIME_VARIANT=cpu|gpu.
-# The GPU wheel's CUDA/cuDNN compatibility must match the installed driver;
-# see README.md for Tesla P4 guidance.
+# This line is the CPU release only: on a GPU server that script picks the
+# onnxruntime-gpu release and CUDA libraries for the card (docs/gpu-setup.md).
 #
-# Ceiling held at <1.21 to stay on the CUDA 11/12-era ONNX Runtime line that
-# still ships Pascal (compute capability 6.1, e.g. Tesla P4) sm_61 cubins.
-# Newer ORT releases move to a CUDA stack that drops Pascal support, which
-# silently breaks GPU inference on P4 deployments (session-create failure or a
-# quiet fall back to CPU). This mirrors the onnxruntime-gpu>=1.18,<1.21 default
-# in scripts/install_python_deps.sh -- bump both together, and only after
-# confirming the target GPUs are still supported by the newer release.
+# Ceiling held at <1.21, the same release as on Pascal cards (Tesla P4), where
+# newer ones silently break GPU inference. Bump the two together, and only
+# after confirming the target GPUs are still supported by the newer release.
 onnxruntime>=1.20.1,<1.21
 onnx>=1.24.0,<2.0
 # torch.onnx._internal.exporter (used by Ultralytics YOLO.export)

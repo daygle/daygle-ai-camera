@@ -40,8 +40,8 @@ def test_dependency_variants_keep_cpu_and_gpu_onnx_runtime_exclusive():
     assert "onnxruntime>=1.20.1,<1.21" in _read("requirements.txt")
 
 
-def test_pascal_cuda_dependencies_are_kept_out_of_generic_requirements():
-    """CUDA userspace pins remain an explicit Pascal-only installation step."""
+def test_cuda_dependencies_are_kept_out_of_generic_requirements():
+    """CUDA libraries are installed only on servers with an NVIDIA card."""
     requirements = _read("requirements.txt")
     pascal_requirements = _read("requirements-gpu-pascal.txt")
 
@@ -49,6 +49,10 @@ def test_pascal_cuda_dependencies_are_kept_out_of_generic_requirements():
     assert "nvidia-cudnn-cu12" not in requirements
     assert "nvidia-cuda-runtime-cu12==12.4.127" in pascal_requirements
     assert "nvidia-cudnn-cu12==9.1.0.70" in pascal_requirements
+    # The same libraries for newer cards, plus the one newer cuFFT links to.
+    names = {line.split("==")[0] for line in pascal_requirements.splitlines() if line.startswith("nvidia-")}
+    standard = {line.split("==")[0] for line in _read("requirements-gpu.txt").splitlines() if line.startswith("nvidia-")}
+    assert standard == names | {"nvidia-nvjitlink-cu12"}
 
 
 def test_cpu_lock_matches_requirements():

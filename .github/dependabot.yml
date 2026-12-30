@@ -75,13 +75,16 @@ updates:
         versions: [">=2.3"]
       # onnxruntime 1.21+ moves to a CUDA stack that drops Pascal (Tesla P4 /
       # compute capability 6.1) support. Hold below 1.21 to match the
-      # onnxruntime-gpu>=1.18,<1.21 default in scripts/install_python_deps.sh.
+      # onnxruntime-gpu>=1.18,<1.21 that scripts/install_python_deps.sh uses for
+      # those cards (newer cards get a newer release there).
       - dependency-name: "onnxruntime"
         versions: [">=1.21"]
       # The nvidia-*-cu12 pins in requirements-gpu-pascal.txt stay on the CUDA
       # 12.4 line because those exact versions still ship Pascal (sm_61) cubins;
       # CUDA 12.8+/12.9 wheels drop them, which silently breaks GPU inference on
-      # the Tesla P4. They move only via docs/tesla-p4-gpu-setup.md.
+      # the Tesla P4. They move only via docs/tesla-p4-gpu-setup.md. Those in
+      # requirements-gpu.txt (newer cards) move with the ONNX Runtime release
+      # they were built for, not one by one.
       - dependency-name: "nvidia-*-cu12"
     # Exact-pinned entries (e.g. ultralytics==8.4.233) still get Dependabot
     # PRs -- an exact pin does not stop Dependabot on its own; it simply

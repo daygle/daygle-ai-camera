@@ -547,8 +547,8 @@ before changing thresholds or rules.
 - **CPU-only host** - start with `yolo11n` or `yolo26n` at 640. If CPU load is
   high, try INT8 precision (biggest CPU win) or a smaller resolution. Raise
   Concurrent Cameras above 1 only if you have spare cores.
-- **NVIDIA GPU host** - install the NVIDIA driver and `onnxruntime-gpu` (see the
-  README), set Device to *Auto* or *CUDA*, and confirm *Device* reads
+- **NVIDIA GPU host** - install the NVIDIA driver, then run the installer or an
+  update, which adds what the card needs (see [gpu-setup.md](gpu-setup.md)). Set Device to *Auto* or *CUDA*, and confirm *Device* reads
   CUDA in the Object Models status card. FP16 precision and CUDA IO Binding can further reduce
   latency. Use **GPU Memory Limit** to leave headroom on shared GPUs. With 16:9
   cameras, a [widescreen model](#widescreen-models) does about 40% less work for

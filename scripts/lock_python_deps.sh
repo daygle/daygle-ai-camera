@@ -19,7 +19,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REQUIREMENTS_FILE="${APP_DIR}/requirements.txt"
-GPU_REQUIREMENT="${DAYGLE_ONNXRUNTIME_GPU_REQUIREMENT:-onnxruntime-gpu>=1.18,<1.21}"
+# The same releases as scripts/install_python_deps.sh; set DAYGLE_GPU_STACK=pascal
+# for a lock used on a Tesla P4 or another card older than the GTX 16 series.
+case "${DAYGLE_GPU_STACK:-standard}" in
+  pascal) DEFAULT_GPU_REQUIREMENT='onnxruntime-gpu>=1.18,<1.21' ;;
+  *) DEFAULT_GPU_REQUIREMENT='onnxruntime-gpu>=1.26,<1.27' ;;
+esac
+GPU_REQUIREMENT="${DAYGLE_ONNXRUNTIME_GPU_REQUIREMENT:-${DEFAULT_GPU_REQUIREMENT}}"
 REQUESTED_VARIANT="${DAYGLE_ONNXRUNTIME_VARIANT:-auto}"
 case "${REQUESTED_VARIANT}" in
   auto)

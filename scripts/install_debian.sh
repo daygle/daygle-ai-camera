@@ -104,8 +104,8 @@ mkdir -p "${DATA_DIR}" "${MODEL_DIR}"
 # Python virtual environment. The dependency helper picks the ONNX Runtime wheel
 # (DAYGLE_ONNXRUNTIME_VARIANT=cpu|gpu|auto), remembers an explicit choice, and
 # removes the opposite wheel first, so re-running the installer can safely
-# switch between CPU and GPU. Driver/CUDA installation is intentionally not done
-# here because it is kernel-, repository-, and Secure-Boot-dependent.
+# switch between CPU and GPU, and adds the CUDA libraries the card needs. The
+# driver is intentionally not installed here because it is kernel-, repository-, and Secure-Boot-dependent.
 if [[ "${DAYGLE_ONNXRUNTIME_VARIANT:-}" == 'gpu' ]] && ! command -v nvidia-smi >/dev/null 2>&1; then
   echo "WARNING: GPU dependency variant selected, but nvidia-smi is not installed or not on PATH." >&2
   echo "         Install and verify the NVIDIA driver before starting the service." >&2

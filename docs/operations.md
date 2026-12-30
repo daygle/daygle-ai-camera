@@ -262,7 +262,7 @@ EOF
 
 Validate with `unattended-upgrade --dry-run --debug`.
 
-Packages that must never be auto-upgraded (on GPU boxes, the NVIDIA driver and the kernel - see [tesla-p4-gpu-setup.md](tesla-p4-gpu-setup.md)) are protected with `apt-mark hold`, which `unattended-upgrades` respects. A hold is stronger than a `Package-Blacklist` entry because it also blocks a manual `apt upgrade`.
+Packages that must never be auto-upgraded (on GPU boxes, the NVIDIA driver and the kernel - see [gpu-setup.md](gpu-setup.md) and [tesla-p4-gpu-setup.md](tesla-p4-gpu-setup.md)) are protected with `apt-mark hold`, which `unattended-upgrades` respects. A hold is stronger than a `Package-Blacklist` entry because it also blocks a manual `apt upgrade`.
 
 ### Email upgrade reports via msmtp
 

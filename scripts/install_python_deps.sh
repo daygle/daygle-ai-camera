@@ -9,15 +9,17 @@
 # An explicit value is remembered in the virtual environment, so later runs
 # without the variable (every in-app update) keep it; ``auto`` forgets it.
 
-# This script deliberately does not install NVIDIA drivers or CUDA system
-# libraries. Install and verify those at the OS level first, then use the GPU
-# variant below. ONNX Runtime GPU includes the CPU execution provider as a
-# fallback, while the CPU and GPU pip wheels must not coexist in one venv.
+# The NVIDIA driver is deliberately not installed here: install and verify it at
+# the OS level first. The CUDA and cuDNN libraries are installed, as pip wheels
+# in the virtual environment, in the set that suits the server's cards
+# (``DAYGLE_GPU_STACK``, see "GPU stacks" below). ONNX Runtime GPU includes the
+# CPU execution provider as a fallback, while the CPU and GPU pip wheels must
+# not coexist in one venv.
 #
 # For reproducible CPU deployments, scripts/lock_python_deps.sh produces the
 # committed requirements.cpu.lock.txt. A GPU lock can also be generated on
 # demand, but this repository resolves GPU base dependencies from
-# requirements.txt and installs the separate CUDA userspace requirements file.
+# requirements.txt and the CUDA libraries from requirements-gpu*.txt.
 # The matching lock is preferred; an old generic requirements.lock.txt remains
 # accepted only for CPU installs for backwards compatibility.
 set -euo pipefail
@@ -25,9 +27,9 @@ set -euo pipefail
 VENV_BIN="${1:?usage: install_python_deps.sh VENV_BIN REQUIREMENTS_FILE}"
 REQUIREMENTS_FILE="${2:?usage: install_python_deps.sh VENV_BIN REQUIREMENTS_FILE}"
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Keep the default in the CUDA 11/12-era ORT line commonly used with Pascal;
-# operators may override this after validating their driver/runtime matrix.
-GPU_REQUIREMENT="${DAYGLE_ONNXRUNTIME_GPU_REQUIREMENT:-onnxruntime-gpu>=1.18,<1.21}"
+# Operators may override the ONNX Runtime release after validating their
+# driver/runtime matrix; the default follows the GPU stack chosen below.
+GPU_REQUIREMENT="${DAYGLE_ONNXRUNTIME_GPU_REQUIREMENT:-onnxruntime-gpu}"
 GPU_REQUIREMENT_SUFFIX="${GPU_REQUIREMENT#onnxruntime-gpu}"
 if [[ "${GPU_REQUIREMENT}" == "${GPU_REQUIREMENT_SUFFIX}" || "${GPU_REQUIREMENT_SUFFIX}" == *$'\n'* || "${GPU_REQUIREMENT_SUFFIX}" == *$'\r'* ]]; then
   echo "ERROR: DAYGLE_ONNXRUNTIME_GPU_REQUIREMENT must be one onnxruntime-gpu requirement with an optional version specifier." >&2
@@ -69,6 +71,90 @@ case "${VARIANT}" in
     ;;
 esac
 echo "Resolved ONNX Runtime dependency variant: ${VARIANT}"
+
+# GPU stacks: which ONNX Runtime GPU release and CUDA libraries suit the cards.
+#   standard  GTX 16 / RTX 20 series and newer (compute capability 7.5+).
+#             ONNX Runtime 1.26 is the last release built for CUDA 12, which
+#             also runs on the driver Debian ships; 1.27+ needs driver 580+.
+#   pascal    older cards such as the Tesla P4 or a GTX 10 series, on the
+#             CUDA 12.4 set validated for them (docs/tesla-p4-gpu-setup.md).
+# A server with both kinds gets the pascal set, which runs on every card up to
+# the RTX 40 series, unless a card is newer than that set knows (RTX 50).
+# DAYGLE_GPU_STACK=standard|pascal overrides the detection; ``none`` leaves the
+# CUDA libraries alone.
+STANDARD_REQUIREMENTS="${APP_DIR}/requirements-gpu.txt"
+PASCAL_REQUIREMENTS="${APP_DIR}/requirements-gpu-pascal.txt"
+
+_stack_for_installed_cards() {
+  # Prints nothing when nvidia-smi cannot tell.
+  { nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null || true; } | awk '
+    { gsub(/[[:space:]]/, "") }
+    /^[0-9]+\.[0-9]+$/ {
+      split($0, part, "."); cap = part[1] * 10 + part[2]
+      if (cap < 75) older = 1
+      if (cap >= 100) newest = 1
+      found = 1
+    }
+    END { if (found) print (older && !newest) ? "pascal" : "standard" }
+  '
+}
+
+_pins() {
+  awk 'tolower($0) ~ /^[[:space:]]*nvidia-[a-z0-9-]+-cu12==[^[:space:]]+/ { print $1 }' "$1" 2>/dev/null || true
+}
+
+GPU_STACK=''
+# 1 when this run should install or repair the CUDA libraries.
+MANAGE_CUDA=0
+if [[ "${VARIANT}" == 'gpu' ]]; then
+  requested_stack="${DAYGLE_GPU_STACK:-auto}"
+  # The older name for this setting, from when only Pascal cards were covered.
+  case "${DAYGLE_PASCAL_CUDA_REPAIR:-auto}" in
+    0|false|no|off) requested_stack='none' ;;
+    1|true|yes|on) requested_stack='pascal' ;;
+  esac
+  case "${requested_stack}" in
+    standard|pascal) GPU_STACK="${requested_stack}"; MANAGE_CUDA=1 ;;
+    auto|none)
+      GPU_STACK="$(_stack_for_installed_cards)"
+      if [[ -n "${GPU_STACK}" ]]; then
+        [[ "${requested_stack}" == 'none' ]] || MANAGE_CUDA=1
+      else
+        # No answer from the driver (often an upgrade waiting for its reboot):
+        # stay on the installed set, so a Pascal card does not lose its ONNX
+        # Runtime, and leave the libraries alone.
+        GPU_STACK='standard'
+        runtime_pin="$(_pins "${PASCAL_REQUIREMENTS}" | grep -i '^nvidia-cuda-runtime-cu12==' || true)"
+        installed_runtime="$("${VENV_BIN}" -c '
+from importlib import metadata
+try:
+    print("nvidia-cuda-runtime-cu12==" + metadata.version("nvidia-cuda-runtime-cu12"))
+except metadata.PackageNotFoundError:
+    pass
+' 2>/dev/null || true)"
+        if [[ -n "${runtime_pin}" && "${installed_runtime}" == "${runtime_pin}" ]]; then
+          GPU_STACK='pascal'
+        fi
+      fi
+      ;;
+    *)
+      echo "ERROR: DAYGLE_GPU_STACK must be 'auto', 'standard', 'pascal', or 'none' (got '${requested_stack}')." >&2
+      exit 1
+      ;;
+  esac
+  # A hand-picked ONNX Runtime may need another CUDA release than the pinned
+  # sets have, so its libraries stay the operator's choice too.
+  if [[ -n "${DAYGLE_ONNXRUNTIME_GPU_REQUIREMENT:-}" && "${requested_stack}" == 'auto' && "${GPU_STACK}" == 'standard' ]]; then
+    MANAGE_CUDA=0
+  fi
+  if [[ -z "${DAYGLE_ONNXRUNTIME_GPU_REQUIREMENT:-}" ]]; then
+    case "${GPU_STACK}" in
+      pascal) GPU_REQUIREMENT='onnxruntime-gpu>=1.18,<1.21' ;;
+      *) GPU_REQUIREMENT='onnxruntime-gpu>=1.26,<1.27' ;;
+    esac
+  fi
+  echo "GPU stack: ${GPU_STACK} (${GPU_REQUIREMENT})"
+fi
 
 # Large wheels (notably the ~300 MB onnxruntime-gpu build, plus the CUDA
 # runtime packages torch pulls in) are prone to mid-download connection
@@ -159,33 +245,24 @@ _remember_variant() {
   esac
 }
 
-# Pascal (e.g. Tesla P4) hosts run on the pinned CUDA 12.4 / cuDNN 9.1 wheels in
-# requirements-gpu-pascal.txt (see docs/tesla-p4-gpu-setup.md). A dependency
-# update can silently break them: torch (pulled in by ultralytics) brings CUDA 13
-# wheels, and nvidia-cudnn-cu13 installs libcudnn.so.9 into the SAME
-# nvidia/cudnn/lib directory as nvidia-cudnn-cu12, overwriting the Pascal build
-# while pip still reports 9.1.0.70 installed. Detection then fails on every
-# frame with CUDNN_STATUS_EXECUTION_FAILED_CUDART. After each install this:
-#   1. removes the CUDA 13 wheels the runbook lists as colliding;
-#   2. checks every pinned wheel's shared libraries against pip's own RECORD
-#      hashes and force-reinstalls (--no-deps) only the ones that changed;
-#   3. rewrites the ld.so.conf entry with the cu13 exclusion and runs ldconfig.
-# Runs only for GPU installs on a compute-capability < 7.0 card that already
-# has the pinned stack. DAYGLE_PASCAL_CUDA_REPAIR=1 forces it, =0 disables it.
-PASCAL_REQUIREMENTS="${APP_DIR}/requirements-gpu-pascal.txt"
-PASCAL_CUDA13_CONFLICTS=(nvidia-cudnn-cu13 nvidia-cusparselt-cu13 nvidia-nccl-cu13 nvidia-nvshmem-cu13)
+# The CUDA libraries ONNX Runtime loads come from the pinned wheels of the GPU
+# stack. Without them detection silently runs on the CPU, and a dependency
+# update can break them: torch (pulled in by ultralytics) brings CUDA 13 wheels,
+# and nvidia-cudnn-cu13 installs libcudnn.so.9 into the SAME nvidia/cudnn/lib
+# directory as nvidia-cudnn-cu12, overwriting it while pip still reports the
+# pinned version installed. On a Tesla P4 every detection then failed with
+# CUDNN_STATUS_EXECUTION_FAILED_CUDART. After each install this:
+#   1. removes the CUDA 13 wheels that collide;
+#   2. checks every pinned wheel's version and its shared libraries against
+#      pip's own RECORD hashes, and installs (--no-deps) only the ones that are
+#      missing, outdated or changed;
+#   3. keeps the ld.so.conf entry, where there is one, free of cu13 directories.
+CUDA13_CONFLICTS=(nvidia-cudnn-cu13 nvidia-cusparselt-cu13 nvidia-nccl-cu13 nvidia-nvshmem-cu13)
 CUDA_LDCONF="${DAYGLE_CUDA_LDCONF:-/etc/ld.so.conf.d/daygle-cuda.conf}"
 
-_is_pascal_gpu() {
-  local cap
-  cap="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '[:space:]')" || return 1
-  [[ "${cap}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
-  (( ${cap%%.*} < 7 ))
-}
-
-# torch is only used to export models (Ultralytics), never for detection, and
-# current CUDA torch wheels no longer run on Pascal at all. Their CUDA 13
-# dependencies are what overwrite the pinned cuDNN, so on Pascal hosts swap
+# torch is only used to export models (Ultralytics), never for detection. The
+# CUDA 13 dependencies of its CUDA wheels are what overwrite the pinned cuDNN
+# (and they no longer run on Pascal at all), so on GPU hosts swap
 # torch/torchvision for the CPU-only build of the same versions: no NVIDIA
 # wheels, ~200 MB instead of ~3 GB, and exports run on the CPU. A later
 # ``pip install -r requirements.txt`` keeps the +cpu build because it already
@@ -212,22 +289,17 @@ print(" ".join(v or "-" for v in out))
   if [[ -n "${vision_version}" && "${vision_version}" != '-' ]]; then
     specs+=("torchvision==${vision_version%%+*}+cpu")
   fi
-  echo "Switching PyTorch to its CPU-only build (${specs[*]}) so CUDA 13 wheels cannot replace the Pascal libraries."
+  echo "Switching PyTorch to its CPU-only build (${specs[*]}) so its CUDA 13 wheels cannot replace the detector's CUDA libraries."
   if ! "${VENV_BIN}" -m pip install "${PIP_NET_OPTS[@]}" --no-cache-dir --no-deps --index-url "${TORCH_CPU_INDEX}" "${specs[@]}"; then
     echo "WARNING: could not install the CPU-only PyTorch build; model export may need it (detection is unaffected)." >&2
   fi
 }
 
-_repair_pascal_cuda_stack() {
-  local mode="${DAYGLE_PASCAL_CUDA_REPAIR:-auto}"
-  [[ "${VARIANT}" == 'gpu' && -f "${PASCAL_REQUIREMENTS}" ]] || return 0
-  case "${mode}" in
-    0|false|no|off) return 0 ;;
-    1|true|yes|on) ;;
-    *) _is_pascal_gpu || return 0 ;;
-  esac
-  local pins
-  pins="$(awk 'tolower($0) ~ /^[[:space:]]*nvidia-[a-z0-9-]+-cu12==[^[:space:]]+/ { print $1 }' "${PASCAL_REQUIREMENTS}")"
+_install_cuda_stack() {
+  [[ "${VARIANT}" == 'gpu' && "${MANAGE_CUDA}" == 1 ]] || return 0
+  local pins requirements="${STANDARD_REQUIREMENTS}"
+  if [[ "${GPU_STACK}" == 'pascal' ]]; then requirements="${PASCAL_REQUIREMENTS}"; fi
+  pins="$(_pins "${requirements}")"
   [[ -n "${pins}" ]] || return 0
 
   _use_cpu_torch
@@ -251,19 +323,18 @@ _repair_pascal_cuda_stack() {
     fi
   fi
 
-  for conflict in "${PASCAL_CUDA13_CONFLICTS[@]}"; do
+  for conflict in "${CUDA13_CONFLICTS[@]}"; do
     if "${VENV_BIN}" -m pip show "${conflict}" >/dev/null 2>&1; then
-      echo "Removing ${conflict}: it overwrites the Pascal CUDA 12 libraries."
+      echo "Removing ${conflict}: it overwrites the CUDA 12 libraries."
       "${VENV_BIN}" -m pip uninstall -y "${conflict}" >/dev/null 2>&1 || true
     fi
   done
 
   # Prints the pins whose installed version or library files no longer match
-  # pip's RECORD. Prints nothing when none of the pins is installed (the
-  # Pascal runbook was never applied here), so nothing is downloaded.
-  local broken
+  # pip's RECORD, after a first line with how many of them are installed.
+  local report installed broken=''
   # shellcheck disable=SC2086
-  broken="$("${VENV_BIN}" -c '
+  report="$("${VENV_BIN}" -c '
 import base64, csv, hashlib, sys
 from importlib import metadata
 from pathlib import Path
@@ -295,18 +366,36 @@ for pin in sys.argv[1:]:
         if base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != row[1][len("sha256="):]:
             broken.append(pin)
             break
-if installed:
-    print("\n".join(broken))
-' ${pins})" || broken=''
+print(installed, *broken, sep="\n")
+' ${pins})" || report=''
+  installed="${report%%$'\n'*}"
+  if [[ "${report}" == *$'\n'* ]]; then broken="${report#*$'\n'}"; fi
   if [[ -n "${broken}" ]]; then
-    echo "Restoring Pascal CUDA 12 wheels overwritten by the update:" ${broken}
+    # shellcheck disable=SC2086
+    if [[ "${installed}" == 0 ]]; then
+      echo "Installing the CUDA libraries for this GPU (about 2 GB to download):" ${broken}
+    else
+      echo "Restoring CUDA 12 wheels that are missing, outdated or overwritten:" ${broken}
+    fi
     local find_links=()
     if [[ -n "${stage}" ]]; then find_links=(--find-links "${stage}"); fi
     # shellcheck disable=SC2086
-    "${VENV_BIN}" -m pip install "${PIP_NET_OPTS[@]}" "${find_links[@]}" --no-cache-dir --no-deps --force-reinstall ${broken}
+    if ! "${VENV_BIN}" -m pip install "${PIP_NET_OPTS[@]}" "${find_links[@]}" --no-cache-dir --no-deps --force-reinstall ${broken}; then
+      if [[ -n "${stage}" ]]; then rm -rf "${stage}"; fi
+      # A first install has nothing to lose: the app still works on the CPU.
+      # A stack asked for by name (a container build) must not end without it.
+      [[ "${installed}" == 0 && "${requested_stack}" == 'auto' ]] || return 1
+      echo "WARNING: could not install the CUDA libraries; detection will run on the CPU. Re-run scripts/update.sh to retry." >&2
+      return 0
+    fi
   fi
   if [[ -n "${stage}" ]]; then rm -rf "${stage}"; fi
 
+  # ONNX Runtime 1.21+ finds the wheels itself (app/gpu_libraries.py). The
+  # older release of the Pascal stack needs them registered with ld.so.
+  if [[ "${GPU_STACK}" == 'pascal' && ! -e "${CUDA_LDCONF}" ]] && ! touch "${CUDA_LDCONF}" 2>/dev/null; then
+    echo "WARNING: cannot write ${CUDA_LDCONF}; see docs/tesla-p4-gpu-setup.md to register the CUDA libraries." >&2
+  fi
   if [[ -f "${CUDA_LDCONF}" && -w "${CUDA_LDCONF}" ]]; then
     local site_packages dir name entries=''
     site_packages="$("${VENV_BIN}" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>/dev/null)" || site_packages=''
@@ -358,7 +447,7 @@ if [[ -f "${LOCK_FILE}" ]]; then
     "${VENV_BIN}" -m pip install "${PIP_NET_OPTS[@]}" "${PIP_PYTHON_COMPAT_OPTS[@]}" --no-cache-dir -r "${LOCK_FILE}"
   fi
   _migrate_opencv "${LOCK_FILE}"
-  _repair_pascal_cuda_stack
+  _install_cuda_stack
   _verify_runtime
   _remember_variant
   exit 0
@@ -401,6 +490,6 @@ fi
 
 "${VENV_BIN}" -m pip install "${PIP_NET_OPTS[@]}" "${PIP_PYTHON_COMPAT_OPTS[@]}" --no-cache-dir -r "${REQUIREMENTS_VARIANT}"
 _migrate_opencv "${REQUIREMENTS_VARIANT}"
-_repair_pascal_cuda_stack
+_install_cuda_stack
 _verify_runtime
 _remember_variant

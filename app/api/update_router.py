@@ -26,9 +26,9 @@ from app.utils import _current_version
 
 GITHUB_REPO = 'daygle/daygle-ai-camera'
 # update.sh reinstalls Python dependencies. On a GPU host that can mean
-# multi-hundred-MB wheels (the Pascal cuDNN alone is ~665 MB), and stopping the
-# script half-way can leave the CUDA libraries uninstalled, so allow plenty.
-UPDATE_TIMEOUT_SECONDS = 1800
+# about 2 GB of CUDA wheels, and stopping the script half-way can leave the CUDA
+# libraries uninstalled, so allow plenty.
+UPDATE_TIMEOUT_SECONDS = 3600
 
 router = APIRouter()
 logger = logging.getLogger('daygle.ai.updates')

@@ -26,10 +26,11 @@ Daygle AI Camera is a self-hosted AI camera platform for Linux servers and local
 - Database backup / restore (database-only or full with media and model assets), automatic backups to another drive, and over-the-air updates
 - Optional local vision model (alert verification, event descriptions, plain-English search), with one-click Ollama install and model downloads on the AI page
 - Debian install script with a systemd service bundle
-- Optional Docker / Docker Compose packaging (CPU image by default, Pascal/Tesla P4 GPU build supported)
+- Optional Docker / Docker Compose packaging (CPU image by default, NVIDIA GPU builds supported)
 
 ## Documentation
 
+- `docs/gpu-setup.md` - NVIDIA cards: which libraries they need, drivers, and changing the card
 - `docs/ai-detection.md` - ONNX object detection: models, precision, device, and advanced tuning
 - `docs/face-recognition.md` - face recognition: embedding models, enrolment, matching, and privacy
 - `docs/motion-detection.md` - motion detection, object rule tuning, and detection telemetry
@@ -141,8 +142,8 @@ Daygle AI Camera is a self-hosted AI camera platform for Linux servers and local
 ### Docker / Docker Compose
 
 A container image is provided for deployments that prefer Docker over the
-Debian service. The CPU variant is the default; a Pascal-compatible GPU build
-(Tesla P4) is available via a build argument.
+Debian service. The CPU variant is the default; NVIDIA GPU builds
+are available via build arguments.
 
 ```bash
 # CPU image
@@ -153,8 +154,10 @@ docker build -t daygle-ai-camera .
 docker run -d --name daygle-ai-camera -p 8080:8080 \
   -v daygle-data:/data -v daygle-models:/app/models daygle-ai-camera
 
-# GPU (Tesla P4 / Pascal) build
+# GPU build (GTX 16 / RTX 20 series and newer)
 docker compose build --build-arg ORT_VARIANT=gpu
+# ... or for a Tesla P4 / GTX 10 series card
+docker compose build --build-arg ORT_VARIANT=gpu --build-arg GPU_STACK=pascal
 docker compose up -d
 ```
 
@@ -166,10 +169,9 @@ Notes:
 - The image runs as a non-root user and uses the same `python -m app.server`
   entrypoint as the systemd service; `DAYGLE_CONFIG` points at
   `/data/config.yaml`.
-- GPU builds additionally require the NVIDIA container toolkit and a
-  host driver still supporting Pascal (sm_61); see
-  [docs/tesla-p4-gpu-setup.md](docs/tesla-p4-gpu-setup.md) and uncomment the
-  GPU reservation in `docker-compose.yml`.
+- GPU builds additionally require the NVIDIA container toolkit and a host
+  driver that supports the card; see [docs/gpu-setup.md](docs/gpu-setup.md) and
+  uncomment the GPU reservation in `docker-compose.yml`.
 - The image ships a HEALTHCHECK that probes the unauthenticated `/healthz`
   endpoint every 30 seconds.
 
@@ -185,7 +187,8 @@ The installer will:
 
 - install required system packages
 - detect a usable NVIDIA GPU with `nvidia-smi -L`
-- install `onnxruntime-gpu` on detected NVIDIA systems, otherwise the CPU wheel
+- install `onnxruntime-gpu` and the CUDA libraries for the card on detected
+  NVIDIA systems, otherwise the CPU wheel
 - create a `daygle` maintenance user
 - copy the app into `/opt/daygle-ai-camera`
 - create `/etc/daygle-ai-camera/config.yaml`
@@ -205,33 +208,20 @@ The choice is remembered in the virtual environment, so later updates keep it.
 Run the installer or `scripts/update.sh` with `DAYGLE_ONNXRUNTIME_VARIANT=auto`
 to go back to automatic detection.
 
-The installer does not install NVIDIA kernel drivers or CUDA system libraries;
+The installer does not install NVIDIA kernel drivers;
 those are distribution-, kernel-, and Secure-Boot-dependent. For GPU installs,
 install the Debian/NVIDIA driver first, verify `nvidia-smi`, then run the
 Daygle installer. `onnxruntime-gpu` and `onnxruntime` must not be installed
 together in one virtual environment.
 
-#### Tesla P4 / Pascal notes
+#### GPU notes
 
-A Tesla P4 is a Pascal (compute capability 6.1) GPU. Confirm that the selected
-ONNX Runtime GPU release and its CUDA/cuDNN requirements still support Pascal
-before upgrading the environment. Avoid CUDA 13-era packages that drop Pascal
-support; an older CUDA 11/12-compatible ONNX Runtime release may be required.
-The driver must also be new enough for that CUDA runtime. Verify the result
-from the installed environment:
-
-```bash
-/opt/daygle-ai-camera/.venv/bin/python -c \
-  "import onnxruntime as ort; print(ort.__version__); print(ort.get_available_providers())"
-```
-
-A healthy GPU installation should list `CUDAExecutionProvider`, but note that
-`get_available_providers()` reflects what ONNX Runtime was *built* with, not
-what can actually load - it can list the provider even when its CUDA/cuDNN
-dependencies are missing. For a definitive check, and for the full CUDA
-userspace install (the pinned CUDA 12.4 + cuDNN 9.x wheels and loader setup
-that `install_debian.sh` does not manage), see
-[docs/tesla-p4-gpu-setup.md](docs/tesla-p4-gpu-setup.md). The detector still
+The installer picks the ONNX Runtime release and CUDA libraries from the card:
+one set for the GTX 16 / RTX 20 series and newer, another for older cards such
+as the Tesla P4 and GTX 10 series. See [docs/gpu-setup.md](docs/gpu-setup.md)
+for drivers, checking that the GPU is used, and changing the card, and
+[docs/tesla-p4-gpu-setup.md](docs/tesla-p4-gpu-setup.md) for the older cards.
+The detector still
 uses CPU for runtime dynamic INT8 and falls back to FP32 if a selected model or
 provider cannot load.
 

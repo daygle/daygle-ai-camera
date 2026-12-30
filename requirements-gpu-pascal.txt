@@ -1,13 +1,13 @@
 # CUDA userspace libraries for Pascal GPUs (Tesla P4, compute capability 6.1).
+# Newer cards use requirements-gpu.txt.
 #
-# These are NOT installed by scripts/install_python_deps.sh or install_debian.sh
-# -- the installer deliberately stays out of the CUDA/driver layer (see
-# README.md). They are the CUDA 12.x runtime + cuDNN 9.x that onnxruntime-gpu's
+# scripts/install_python_deps.sh installs, registers and repairs these on a
+# server with such a card; the commands below do it by hand. They are the CUDA 12.x runtime + cuDNN 9.x that onnxruntime-gpu's
 # CUDAExecutionProvider dynamically loads at session-create time. Debian does
 # not package cuDNN at all, so these ship as pip wheels installed into the same
 # virtualenv as onnxruntime-gpu.
 #
-# Install into the service venv, then register the wheel lib dirs with the
+# By hand: install into the service venv, then register the wheel lib dirs with the
 # dynamic loader (they land inside the venv where ld.so won't look by default):
 #
 #   V=/opt/daygle-ai-camera/.venv/bin/python
@@ -37,7 +37,7 @@
 #     error (kernel-launch failure or a silent fall back to CPU), and CUDA 13
 #     removes Pascal outright. Do not bump these without re-verifying sm_61
 #     support and CUDAExecutionProvider load (see the runbook).
-#   * onnxruntime-gpu 1.20.x (the <1.21 ceiling in requirements.txt) needs
+#   * onnxruntime-gpu 1.20.x (the <1.21 ceiling for these cards) needs
 #     CUDA 12.x + cuDNN 9.x, which this set provides.
 #
 # nvidia-cudnn-cu12 declares a dependency on nvidia-cublas-cu12; after install,
