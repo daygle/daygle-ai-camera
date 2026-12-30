@@ -21,6 +21,6 @@
     "node": ">=22"
   },
   "overrides": {
-    "minimatch": "^11.0.19"
+    "minimatch": "^11.0.25"
   }
 }
