@@ -180,7 +180,9 @@ is a **derived** artifact - the output of
    `--upgrade-package <vulnerable package>` instead and close the PR. CI
    installs `requirements.txt`, not the lock, so it will not catch a lock that
    cannot resolve; check with
-   `uv pip compile requirements.cpu.lock.txt --python-version 3.11 --python-platform linux -o /dev/null`.
+   `uv pip compile requirements.cpu.lock.txt --python-version 3.11 --python-platform linux > /dev/null`
+   (redirect with `>`, not `-o /dev/null`: run as root, uv replaces the
+   `/dev/null` device itself with an ordinary file).
 3. **`ultralytics` bump**: it is exact-pinned
    (`ultralytics==8.4.x`) deliberately. A Dependabot PR for it is the review
    trigger, not an auto-merge: read the upstream release notes, then
