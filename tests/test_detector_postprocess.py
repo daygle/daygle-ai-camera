@@ -742,6 +742,49 @@ def test_requested_gpu_running_on_cpu_warns(monkeypatch, tmp_path, caplog):
                 if 'Detector startup diagnostics' in r.getMessage() or 'GPU acceleration was requested' in r.getMessage()]
 
 
+@pytest.mark.parametrize(('filename', 'output_shape', 'expected'), [
+    ('yolo26m-768x448.onnx', ['batch', 'Concatoutput0_dim_1', 'anchors'],
+     'model_type=nms_free (expected, flexible-size model) '),
+    ('yolo11m-768x448.onnx', ['batch', 84, None],
+     'model_type=grid_nms (expected, flexible-size model) '),
+    ('yolo26m.onnx', [1, 300, 6], 'model_type=nms_free '),
+    # A fixed shape that matches neither head is still a real unknown.
+    ('yolo26m.onnx', [1, 3, 80, 80], 'model_type=unknown '),
+])
+def test_startup_log_names_the_expected_head_of_a_flexible_size_model(
+        tmp_path, monkeypatch, filename, output_shape, expected):
+    """Flexible-size exports name their output dimensions, so the shape alone
+    logged ``model_type=unknown`` beside the GPU providers and read as a fault."""
+    model_path = tmp_path / filename
+    model_path.write_bytes(b'fake')
+    model_input = types.SimpleNamespace(name='images', shape=['batch', 3, 'height', 'width'], type='tensor(float)')
+    session = types.SimpleNamespace(
+        get_inputs=lambda: [model_input],
+        get_outputs=lambda: [types.SimpleNamespace(name='output0', shape=output_shape)],
+        get_providers=lambda: ['CUDAExecutionProvider', 'CPUExecutionProvider'],
+        get_modelmeta=lambda: types.SimpleNamespace(custom_metadata_map={}),
+        run=lambda output_names, feeds: [np.zeros((1, 300, 6), dtype=np.float32)],
+    )
+    fake_ort = types.ModuleType('onnxruntime')
+    fake_ort.get_available_providers = lambda: ['CUDAExecutionProvider', 'CPUExecutionProvider']
+    fake_ort.SessionOptions = types.SimpleNamespace
+    fake_ort.GraphOptimizationLevel = types.SimpleNamespace(ORT_ENABLE_ALL=1)
+    fake_ort.ExecutionMode = types.SimpleNamespace(ORT_PARALLEL=1, ORT_SEQUENTIAL=2)
+    fake_ort.InferenceSession = lambda *args, **kwargs: session
+    monkeypatch.setitem(sys.modules, 'onnxruntime', fake_ort)
+
+    import app.detector as detector
+
+    recorder = _ai_diagnostic_recorder(monkeypatch, detector)
+    det = detector.OnnxYoloDetector(model_path=str(model_path), categories=LABELS, device='cuda')
+
+    assert det.available is True, det.unavailable_reason
+    messages = [e['message'] for e in recorder if 'Detector startup diagnostics:' in e['message']]
+    assert len(messages) == 1
+    assert expected in messages[0]
+    assert "active_providers=['CUDAExecutionProvider', 'CPUExecutionProvider']" in messages[0]
+
+
 def _ai_diagnostic_recorder(monkeypatch, detector):
     """Capture detector.log_ai_diagnostic calls (startup lines land in the AI log now)."""
     entries = []

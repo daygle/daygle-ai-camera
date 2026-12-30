@@ -472,13 +472,20 @@ class OnnxYoloDetector:
             input_type = getattr(model_input, 'type', None)
             self._input_dtype = np.float16 if input_type == 'tensor(float16)' else np.float32
             self._fp16_weights = _export_quantize_scheme(self.session) == '16'
+            # A model exported for more than one input size names its output
+            # dimensions instead of numbering them, so the shape cannot say which
+            # head it has until the first result. Log the expected head rather
+            # than "unknown", which reads like a fault next to the providers.
+            model_type_label = self.model_type
+            if self.model_type == 'unknown' and any(not isinstance(dim, int) for dim in self.output_shape or ()):
+                model_type_label = f"{'nms_free' if self._nms_free else 'grid_nms'} (expected, flexible-size model)"
             log_ai_diagnostic(
                 'ai_detector_startup',
                 "Detector startup diagnostics: model_path={} model_type={} "
                 "active_providers={} precision={} nms_free={} "
                 "output_shape={}".format(
                     self.model_path,
-                    self.model_type,
+                    model_type_label,
                     self.active_providers,
                     self.active_precision,
                     self.model_type == "nms_free" if self.model_type != "unknown" else self._nms_free,
