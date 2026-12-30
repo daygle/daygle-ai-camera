@@ -93,7 +93,8 @@ when it last checked and what it found.
 - **GPU:** Ollama uses an NVIDIA GPU when the NVIDIA driver is installed; it
   bundles its own CUDA libraries. Daygle does not install drivers. Pascal
   cards such as the Tesla P4 need driver 570 or newer (see
-  [docs/tesla-p4-gpu-setup.md](tesla-p4-gpu-setup.md)). Without a GPU the
+  [docs/tesla-p4-gpu-setup.md](tesla-p4-gpu-setup.md)); for newer cards see
+  [docs/gpu-setup.md](gpu-setup.md). Without a GPU the
   model runs on the CPU, which is much slower.
 - **Your own Ollama is left alone.** If Ollama was installed another way, the
   card manages its models but does not install over it, update it or replace

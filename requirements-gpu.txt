@@ -1,0 +1,18 @@
+# CUDA libraries for GTX 16 / RTX 20 series cards and newer (compute capability
+# 7.5+). scripts/install_python_deps.sh installs these, and keeps them intact,
+# on servers with such a card. Older cards (Tesla P4, GTX 10 series) use
+# requirements-gpu-pascal.txt instead. See docs/gpu-setup.md.
+#
+# onnxruntime-gpu 1.26 is built for CUDA 12.8 and cuDNN 9; these are the
+# versions PyTorch pins for its CUDA 12.8 builds. CUDA 12 rather than 13 because
+# CUDA 13 needs NVIDIA driver 580 or newer, which Debian does not ship. Change
+# them together with the ONNX Runtime release in install_python_deps.sh.
+#
+# Every wheel needed is listed: they are installed with --no-deps.
+nvidia-cuda-runtime-cu12==12.8.90
+nvidia-cuda-nvrtc-cu12==12.8.93
+nvidia-nvjitlink-cu12==12.8.93
+nvidia-cublas-cu12==12.8.4.1
+nvidia-cufft-cu12==11.3.3.83
+nvidia-curand-cu12==10.3.9.90
+nvidia-cudnn-cu12==9.10.2.21

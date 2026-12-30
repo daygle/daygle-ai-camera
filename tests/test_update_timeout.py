@@ -39,8 +39,8 @@ def test_update_script_gets_a_long_timeout(monkeypatch):
     monkeypatch.setattr(state, '_update_in_progress', False)
     with pytest.raises(HTTPException) as exc:
         router.apply_update(object(), logger=router.logger)
-    assert calls[0]['timeout'] == router.UPDATE_TIMEOUT_SECONDS >= 1800
-    assert exc.value.status_code == 504 and '30 minutes' in exc.value.detail
+    assert calls[0]['timeout'] == router.UPDATE_TIMEOUT_SECONDS >= 3600
+    assert exc.value.status_code == 504 and '60 minutes' in exc.value.detail
     assert state._update_in_progress is False
     assert not router.DATABASE_RESTORE_LOCK.locked()
 

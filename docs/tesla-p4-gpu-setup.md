@@ -1,14 +1,13 @@
 # Tesla P4 / Pascal GPU setup runbook
 
 This runbook captures the full working GPU inference setup for a **Tesla P4**
-(Pascal, compute capability 6.1) so it can be rebuilt from scratch. The CUDA
-userspace libraries it installs are **not** managed by `install_debian.sh` or
-`install_python_deps.sh` - those deliberately stay out of the driver/CUDA
-layer - so without this document the working configuration exists only on the
-running box.
+(Pascal, compute capability 6.1). For the GTX 16 / RTX 20 series and newer, see
+[gpu-setup.md](gpu-setup.md) instead.
 
-Follow it end to end after a rebuild, a fresh `install_debian.sh` run, or any
-time GPU inference falls back to CPU.
+`install_debian.sh` and every update now install and register the CUDA libraries
+below by themselves (sections 1 and 2) when `nvidia-smi` lists the card. Follow
+this by hand when that did not work, or GPU inference falls back to CPU. The
+driver, and holding it at 580, stay manual.
 
 ## Baseline (what this was validated against)
 
@@ -202,9 +201,7 @@ changes nothing. `pip show -f nvidia-cudnn-cu13 | grep libcudnn.so` listing
 `nvidia/cudnn/lib/libcudnn.so.9` confirms it.
 
 `scripts/install_python_deps.sh`, which every in-app update and
-`scripts/update.sh` run, now repairs this automatically on Pascal GPUs
-(compute capability below 7.0) that already have the pinned stack. It does
-three things:
+`scripts/update.sh` run, repairs this automatically. It:
 
 - downloads the pinned `nvidia-cudnn-cu12` wheel first when `nvidia-cudnn-cu13`
   is installed (if that download fails, it leaves cu13 in place and the next
@@ -231,7 +228,8 @@ If the model **Update** button fails after removing the cu13 wheels by hand,
 "$V" -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision
 ```
 
-Set `DAYGLE_PASCAL_CUDA_REPAIR=0` to disable the repair, or `=1` to force it.
+Set `DAYGLE_GPU_STACK=none` to disable the repair, or `=pascal` to force this set
+of libraries.
 To repair by hand:
 
 ```bash
@@ -253,7 +251,7 @@ Two bugs in older versions caused this. The in-app updater stopped
 `update.sh` after 5 minutes, which could land between those two steps. And on
 Python 3.12 and later, the RECORD check could not see *missing* library files
 (`importlib.metadata` leaves them out of `dist.files`), so later updates never
-noticed. Now the updater allows 30 minutes, the check reads RECORD directly,
+noticed. Now the updater allows an hour, the check reads RECORD directly,
 and the cu12 wheel is downloaded before cu13 is removed. Re-run the update, or
 restore it by hand:
 
@@ -295,7 +293,7 @@ These are enforced in `requirements.txt` (and documented in
 `.github/dependabot.yml`) so Dependabot cannot silently propose a
 Pascal-breaking or Python-incompatible bump:
 
-- `onnxruntime` / `onnxruntime-gpu` **< 1.21** - stays on the CUDA 11/12-era
+- `onnxruntime-gpu` **< 1.21** on Pascal cards (and `onnxruntime` on the CPU) - stays on the CUDA 11/12-era
   line that supports Pascal. Newer ORT moves to a CUDA stack that drops it.
 - `numpy` **< 2.3** - held as a no-runtime-change freeze on the detection
   stack; 2.3+ is compatible with the Python 3.11 floor but must be re-validated

@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 
 from app.diagnostics import log_ai_diagnostic
+from app.gpu_libraries import load_cuda_libraries
 
 logger = logging.getLogger('daygle.ai.faces')
 
@@ -424,6 +425,7 @@ class FaceEmbedder:
     def _resolve_providers(self, ort: Any) -> list[str]:
         available = set(ort.get_available_providers())
         if self._device in ('auto', 'cuda') and 'CUDAExecutionProvider' in available:
+            load_cuda_libraries(ort)
             return ['CUDAExecutionProvider', 'CPUExecutionProvider']
         return ['CPUExecutionProvider']
 

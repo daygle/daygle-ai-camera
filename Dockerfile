@@ -1,11 +1,14 @@
-# Daygle AI Camera - container image (CPU default, optional Pascal/Tesla-P4 GPU).
+# Daygle AI Camera - container image (CPU default, optional NVIDIA GPU).
 #
 # Build (CPU):
 #     docker build -t daygle-ai-camera .
 #
-# Build (GPU, CUDA 12.4-era wheels pinned for Pascal sm_61 -- see
-# docs/tesla-p4-gpu-setup.md):
+# Build (GPU, GTX 16 / RTX 20 series and newer -- see docs/gpu-setup.md):
 #     docker build --build-arg ORT_VARIANT=gpu -t daygle-ai-camera:gpu .
+#
+# Build (GPU, Tesla P4 / GTX 10 series -- see docs/tesla-p4-gpu-setup.md):
+#     docker build --build-arg ORT_VARIANT=gpu --build-arg GPU_STACK=pascal \
+#         -t daygle-ai-camera:gpu .
 #
 # Dependency handling mirrors the Debian installer exactly:
 #   * scripts/install_python_deps.sh is invoked FROM /app/scripts so its
@@ -16,9 +19,8 @@
 #     the patch here and re-compile the lock in the same change.
 #   * The variant is selected explicitly via the ORT_VARIANT build arg (never
 #     "auto") so the build host's GPU cannot flip the outcome. GPU builds
-#     additionally install the pinned CUDA 12.4 / cuDNN 9.x userspace wheels
-#     from requirements-gpu-pascal.txt and register their lib dirs with
-#     ldconfig, mirroring docs/tesla-p4-gpu-setup.md.
+#     name the CUDA libraries the same way (GPU_STACK), and the installer adds
+#     them.
 #
 # Runtime layout: /app holds the (root-owned) application, /data (a volume)
 # holds all mutable state. On first boot /app/scripts/docker-entrypoint.sh
@@ -29,11 +31,14 @@
 FROM python:3.11.18-slim
 
 ARG ORT_VARIANT=cpu
+ARG GPU_STACK=standard
 # Fail the build on an unknown variant rather than silently falling back.
 # "auto" is deliberately forbidden here: resolution must not depend on the
 # build host's GPU.
 RUN case "${ORT_VARIANT}" in cpu|gpu) ;; *) \
-      echo "ERROR: ORT_VARIANT must be 'cpu' or 'gpu' (got '${ORT_VARIANT}')" >&2; exit 1 ;; esac
+      echo "ERROR: ORT_VARIANT must be 'cpu' or 'gpu' (got '${ORT_VARIANT}')" >&2; exit 1 ;; esac \
+    && case "${GPU_STACK}" in standard|pascal) ;; *) \
+      echo "ERROR: GPU_STACK must be 'standard' or 'pascal' (got '${GPU_STACK}')" >&2; exit 1 ;; esac
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -56,33 +61,17 @@ WORKDIR /app
 
 # Dependency layer (cached across source-only rebuilds). The installer script
 # is copied to /app/scripts (not /tmp) so its APP_DIR == /app and it finds the
-# committed lock. GPU builds then layer the pinned Pascal CUDA userspace wheels
-# and register their lib dirs with the dynamic loader.
+# committed lock. On GPU builds it also installs the pinned CUDA wheels, and
+# registers the Pascal ones with the dynamic loader.
 # requirements files go to /app (so APP_DIR == /app finds the lock next to
 # them); the installer script itself must live at /app/scripts/ for that same
 # APP_DIR derivation (dirname of the script + ..).
-#
-# The GPU registration below deliberately skips any "cu13" lib dir. A plain
-# nvidia/*/lib glob also matches the CUDA 13 wheel layout (nvidia/cu13/lib),
-# and CUDA 13 drops Pascal (sm_61) outright -- registering it makes the GPU
-# invisible to the CUDA runtime, so the detector silently falls back to CPU
-# while nvidia-smi and cuInit() still report a perfectly healthy card. See
-# docs/tesla-p4-gpu-setup.md for the full failure signature.
-COPY requirements.txt requirements-gpu-pascal.txt requirements.cpu.lock.txt /app/
+COPY requirements.txt requirements-gpu.txt requirements-gpu-pascal.txt requirements.cpu.lock.txt /app/
 COPY scripts/install_python_deps.sh /app/scripts/
 RUN python -m venv /opt/venv \
-    && DAYGLE_ONNXRUNTIME_VARIANT="${ORT_VARIANT}" \
+    && DAYGLE_ONNXRUNTIME_VARIANT="${ORT_VARIANT}" DAYGLE_GPU_STACK="${GPU_STACK}" \
         /app/scripts/install_python_deps.sh /opt/venv/bin/python /app/requirements.txt \
-    && if [ "${ORT_VARIANT}" = "gpu" ]; then \
-        /opt/venv/bin/pip install --no-cache-dir -r /app/requirements-gpu-pascal.txt \
-        && SP="$(/opt/venv/bin/python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")" \
-        && for d in "${SP}"/nvidia/*/lib; do \
-               case "$d" in *cu13*) continue ;; esac; \
-               printf '%s\n' "$d"; \
-           done > /etc/ld.so.conf.d/daygle-cuda.conf \
-        && ldconfig; \
-    fi \
-    && rm -f /app/requirements.txt /app/requirements-gpu-pascal.txt /app/requirements.cpu.lock.txt /app/scripts/install_python_deps.sh
+    && rm -f /app/requirements.txt /app/requirements-gpu.txt /app/requirements-gpu-pascal.txt /app/requirements.cpu.lock.txt /app/scripts/install_python_deps.sh
 
 ENV PATH="/opt/venv/bin:${PATH}"
 # The variant env var was only for the build-time install; do not leak it into

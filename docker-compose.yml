@@ -4,8 +4,8 @@
 #     docker compose up -d --build
 #     docker compose logs -f
 #
-# GPU build (Tesla P4 / Pascal -- the image pins CUDA 12.4-era ONNX Runtime
-# wheels; see docs/tesla-p4-gpu-setup.md for the driver-side requirements):
+# GPU build (GTX 16 / RTX 20 series and newer; add --build-arg GPU_STACK=pascal
+# for a Tesla P4 / GTX 10 series card; see docs/gpu-setup.md):
 #     docker compose build --build-arg ORT_VARIANT=gpu
 #     docker compose up -d
 # and uncomment the "gpus" block below.
@@ -47,8 +47,8 @@ services:
       # model on Intelligence -> AI and use http://ollama:11434/v1 as its
       # Server URL.
       # DAYGLE_OLLAMA_URL: http://ollama:11434
-    # Uncomment on GPU hosts (requires the NVIDIA container toolkit and the
-    # Pascal-compatible driver on the host):
+    # Uncomment on GPU hosts (requires the NVIDIA container toolkit and a
+    # driver on the host that supports the card):
     # deploy:
     #   resources:
     #     reservations:
