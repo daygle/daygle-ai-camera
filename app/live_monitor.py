@@ -234,8 +234,21 @@ def _parse_motion_override(raw_value: Any, fallback: Any, flat_key: str) -> Any:
         from app.payload_validators import _coerce_camera_motion_override
 
         return _coerce_camera_motion_override(flat_key, raw_value)
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, OverflowError, KeyError):
         return fallback
+
+
+def _bounded_live_number(live_settings: dict[str, Any], key: str, default: float, low: float, high: float) -> float:
+    """A numeric live setting within ``low``..``high``, or ``default`` on junk.
+
+    ``effective_live_config`` merges config.yaml and restored rows that never
+    passed the settings validator; a bad value must not stop detection.
+    """
+    try:
+        number = float(live_settings.get(key, default))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(low, min(high, number)) if math.isfinite(number) else default
 
 
 def _camera_has_direct_frame_source(camera_id: str) -> bool:
@@ -491,6 +504,8 @@ def run_live_alert_monitor_once(live_settings: dict[str, Any] | None=None) -> in
         camera_live_settings = effective_camera_live_settings(selected_config, live_settings)
         camera_id = str(selected_config.get('id') or 'camera')
         if selected_config.get('enabled') is False:
+            from app.camera_lifecycle import rest_disabled_camera
+            rest_disabled_camera(camera_id)
             continue
         has_ingest_stream = _camera_has_live_alert_stream(selected_config)
         has_direct_source = _camera_has_direct_frame_source(camera_id)
@@ -725,6 +740,8 @@ def queue_live_stream_alerts(
     lock ensure the two sources do not run duplicate inference cycles.
     """
     camera_id = str(settings.get('id') or 'camera')
+    if settings.get('enabled') is False:
+        return
     live_cfg = effective_live_config()
     camera_live_cfg = effective_camera_live_settings(settings, live_cfg)
     # Per camera, like the background loop: a camera whose profile turns
@@ -1063,10 +1080,15 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             _state._motion_confirm_streaks.pop(camera_id, None)
         forget_motion_follow(camera_id)
         _state.motion_object_arbiter.clear_camera(camera_id)
-    _pixel_threshold = float(live_settings.get('motion_pixel_threshold', _state._MOTION_PIXEL_THRESHOLD))
-    _gate_fraction = float(live_settings.get('motion_gate_fraction', _state._MOTION_GATE_FRACTION))
-    _scale_fraction = float(live_settings.get('motion_scale_fraction', _state._MOTION_SCALE_FRACTION))
-    _background_alpha = float(live_settings.get('motion_background_alpha', _state._MOTION_BACKGROUND_ALPHA))
+    _pixel_threshold, _gate_fraction, _scale_fraction, _background_alpha = (
+        float(_parse_motion_override(live_settings.get(_key), _default, _key))
+        for _key, _default in (
+            ('motion_pixel_threshold', _state._MOTION_PIXEL_THRESHOLD),
+            ('motion_gate_fraction', _state._MOTION_GATE_FRACTION),
+            ('motion_scale_fraction', _state._MOTION_SCALE_FRACTION),
+            ('motion_background_alpha', _state._MOTION_BACKGROUND_ALPHA),
+        )
+    )
     # Background engine + post-processing toggles (global defaults; per-camera
     # override resolved below alongside the numeric thresholds).
     _algorithm = str(live_settings.get('motion_algorithm', getattr(_state, '_MOTION_ALGORITHM', 'mog2')) or 'mog2').strip().lower()
@@ -1079,8 +1101,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # merges a raw ``live`` block from config.yaml that never passes through the
     # validator -- without the upper bound an oversized value would allocate a
     # huge per-frame motion thumbnail on the hot path and waste CPU/memory.
-    _frame_w = max(40, min(640, int(live_settings.get('motion_frame_width', _state._MOTION_FRAME_W))))
-    _frame_h = max(30, min(480, int(live_settings.get('motion_frame_height', _state._MOTION_FRAME_H))))
+    _frame_w = int(_bounded_live_number(live_settings, 'motion_frame_width', _state._MOTION_FRAME_W, 40, 640))
+    _frame_h = int(_bounded_live_number(live_settings, 'motion_frame_height', _state._MOTION_FRAME_H, 30, 480))
     # Keep the motion thumbnail geometry local to this camera.  The previous
     # implementation wrote these values into app.state globals and cleared every
     # camera's models, so cameras with different Day/Night profiles continuously
@@ -1119,7 +1141,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # feeds motion-only zones/alerts. Default on; disable it to restore the
     # CPU-saving motion gate (inference only when motion fires).
     always_run_object_detection = normalize_bool_setting(live_settings.get('always_run_object_detection'), True)
-    periodic_scan_interval = float(live_settings.get('periodic_scan_interval_seconds', 0))
+    periodic_scan_interval = _bounded_live_number(live_settings, 'periodic_scan_interval_seconds', 0, 0, math.inf)
     # The scan gets a quiet frame past the motion gate; without a gate there is
     # nothing to get past.
     force_scan = False

@@ -439,6 +439,7 @@ def _validate_full_backup_archive(path: Path) -> tuple[dict[str, Any], str]:
         file_members: set[str] = set()
         allowed_roots = {'database', 'recordings', 'snapshots', 'events', 'models'}
         database_members: list[str] = []
+        manifest_info: zipfile.ZipInfo | None = None
         for info in infos:
             name = _normalise_archive_member(info.filename)
             if name in names:
@@ -451,7 +452,10 @@ def _validate_full_backup_archive(path: Path) -> tuple[dict[str, Any], str]:
             mode = (info.external_attr >> 16) & 0o170000
             if mode == 0o120000:
                 raise HTTPException(status_code=400, detail='Full backup contains a symbolic link.')
-            if name != 'manifest.json':
+            if name == 'manifest.json':
+                if not info.is_dir():
+                    manifest_info = info
+            else:
                 root = name.split('/', 1)[0]
                 if root not in allowed_roots:
                     raise HTTPException(status_code=400, detail='Full backup contains an unexpected archive section.')
@@ -474,12 +478,12 @@ def _validate_full_backup_archive(path: Path) -> tuple[dict[str, Any], str]:
             for parent in PurePosixPath(name).parents:
                 if parent.as_posix() in file_members:
                     raise HTTPException(status_code=400, detail='Full backup contains conflicting archive paths.')
-        if 'manifest.json' not in names:
+        if manifest_info is None:
             raise HTTPException(status_code=400, detail='Full backup is missing manifest.json.')
-        if archive.getinfo('manifest.json').file_size > FULL_BACKUP_MAX_MANIFEST_BYTES:
+        if manifest_info.file_size > FULL_BACKUP_MAX_MANIFEST_BYTES:
             raise HTTPException(status_code=400, detail='Full backup manifest is too large.')
         try:
-            manifest = json.loads(archive.read('manifest.json'))
+            manifest = json.loads(archive.read(manifest_info))
         except (OSError, ValueError, UnicodeDecodeError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
             raise HTTPException(status_code=400, detail='Full backup manifest is invalid.') from exc
         if not isinstance(manifest, dict) or manifest.get('format') != FULL_BACKUP_FORMAT:
@@ -554,7 +558,20 @@ def _portable_relative_path(raw_path: Any, source_root: Any) -> Path | None:
     if raw_cmp.startswith(prefix):
         relative = raw[len(source) + 1:]
     elif not raw.startswith('/') and not (len(raw) > 1 and raw[1] == ':'):
-        relative = raw
+        # A relative storage folder ("data/recordings") is stored in front of
+        # the file name as it was configured, while the manifest records the
+        # resolved folder: drop the parts the two share.
+        parts = [part for part in PurePosixPath(raw).parts if part != '..']
+        folded = [part.casefold() for part in parts]
+        root_parts = [part.casefold() for part in PurePosixPath(source).parts]
+        shared = next(
+            (count for count in range(min(len(parts) - 1, len(root_parts)), 0, -1)
+             if folded[:count] == root_parts[-count:]),
+            0,
+        )
+        if not shared and len(parts) > 1:
+            return None  # belongs to another storage folder
+        relative = '/'.join(parts[shared:])
     else:
         return None
     relative_path = PurePosixPath(relative)

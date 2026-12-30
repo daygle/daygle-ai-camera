@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import importlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -176,3 +176,14 @@ def test_cross_origin_logout_does_not_revoke_session(tmp_path, monkeypatch):
     finally:
         server.should_exit = True
         thread.join(5)
+
+
+def test_session_at_its_absolute_cap_does_not_write_on_every_request(auth):
+    token = _sign_in(auth)
+    cap = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    with auth.connect() as db:
+        db.execute('UPDATE user_sessions SET expires_at = ?, absolute_expires_at = ?', (cap, cap))
+        before = db.execute('SELECT last_seen_at FROM user_sessions').fetchone()[0]
+    assert auth.get_session(token)['expires_at'] == cap
+    with auth.connect() as db:
+        assert db.execute('SELECT last_seen_at FROM user_sessions').fetchone()[0] == before

@@ -705,3 +705,16 @@ def test_saved_false_positive_recording_and_its_event_survive_cleanup(db):
     recordings, events = db.purge_false_positives(older_than=_iso(24))
     assert [recording['id'] for recording in recordings] == [saved]
     assert [event['id'] for event in events] == [saved_event]
+
+
+def test_purge_keeps_an_event_that_a_newer_clip_also_shows(db):
+    old = _recording(db)
+    new = _recording(db, hours_ago=1, path='/tmp/new.mp4')
+    event_id = _event(db, [PERSON], recording_id=new)
+    with db.connect() as connection:
+        connection.execute('UPDATE recordings SET event_id = ? WHERE id = ?', (event_id, old))
+    db.set_event_false_positive(event_id, True, by='user', at=_iso())
+    recordings, events = db.purge_false_positives(older_than=_iso(24))
+    assert [row['id'] for row in recordings] == [old]
+    assert events == []
+    assert db.get_event(event_id)['recording_id'] == new

@@ -187,3 +187,44 @@ def test_searches_past_the_limit_do_not_wait_for_the_model(monkeypatch):
         ai_search.search_events('cat')
         assert len(calls) == 2
     assert set(nested) == {'keywords'}
+
+
+def test_only_an_admin_sees_ai_error_details(clients):
+    admin, _admin_headers, viewer, _headers = clients
+    assert viewer.request('/api/status/ai')[0] == 403
+    assert admin.request('/api/status/ai')[0] == 200
+    # The test server has no model, so the admin is told which file is missing.
+    assert 'yolo' in admin.request('/api/status')[2]['ai_error']
+    for path in ('/api/status', '/api/live/detection-status'):
+        status, _response_headers, payload = viewer.request(path)
+        assert status == 200
+        assert payload['ai_error'] == 'Detector unavailable.'
+        assert '.onnx' not in json.dumps(payload)
+
+
+def test_a_viewer_is_told_detection_failed_but_not_why():
+    from app.detection_status import viewer_detection_status
+
+    failed = {'state': 'error', 'reason': "No such file: '/srv/daygle/model.onnx'", 'ai_error': None}
+    assert viewer_detection_status(failed)['reason'] == 'Detection failed.'
+    skipped = {'state': 'skipped', 'reason': '/srv/x', 'ai_error': None, 'ai': {'last_detector_error': '/srv/x'}}
+    assert '/srv' not in json.dumps(viewer_detection_status(skipped))
+    normal = {'state': 'checked', 'reason': 'No matching rule.', 'ai_error': None}
+    assert viewer_detection_status(normal) == normal
+
+
+def test_switching_a_camera_off_and_on_is_saved(clients):
+    admin, headers, _viewer, _viewer_headers = clients
+
+    def save(camera):
+        status, _response_headers, payload = admin.request(
+            '/api/cameras', method='PUT', json_body=[camera], headers=headers)
+        assert status == 200, payload
+        return payload['cameras'][0]
+
+    assert save({'id': 'gate', 'name': 'Gate', 'backend': 'onvif', 'host': '127.0.0.1'})['enabled'] is True
+    assert save({'id': 'gate', 'enabled': False})['enabled'] is False
+    # Saving something else about it does not switch it back on.
+    assert save({'id': 'gate', 'name': 'Front Gate'})['enabled'] is False
+    assert admin.request('/api/config')[2]['cameras'][0]['enabled'] is False
+    assert save({'id': 'gate', 'enabled': True})['enabled'] is True

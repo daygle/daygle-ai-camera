@@ -257,6 +257,10 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
             clear_behavioural_state(cam_id)
         except Exception:  # pragma: no cover - defensive; cache cleanup must not block the apply
             logger.debug('Behavioural state cleanup failed for removed camera %s', cam_id, exc_info=True)
+        from app.ai_near_miss import forget_camera as forget_near_misses
+        from app.second_look import forget_camera as forget_second_look
+        forget_near_misses(cam_id)
+        forget_second_look(cam_id)
         try:
             # Per-stage timings. Held next to the telemetry they complete: a
             # re-added camera would otherwise report a p95 assembled from the
@@ -285,6 +289,32 @@ def _cleanup_camera_runtime_state(removed_ids: set[str]) -> None:
             reset_auto_tracking(cam_id)
         except Exception:  # pragma: no cover - defensive; cache cleanup must not block the apply
             logger.debug('PTZ tracking cleanup failed for removed camera %s', cam_id, exc_info=True)
+
+
+DISABLED_CAMERA_REASON = 'Camera is disabled.'
+
+
+def rest_disabled_camera(camera_id: str) -> None:
+    """Stop capturing from a camera that is switched off, and say so in its status.
+
+    Called when camera settings are applied and again on every monitor pass: a
+    pass that was already running when the camera was switched off can start its
+    ingest again. Cheap when there is nothing left to stop.
+    """
+    from app.detection_status import update_live_detection_status
+
+    service = _state.recording_service
+    try:
+        if service is not None and service.has_camera_workers(camera_id):
+            service.stop_camera_workers(camera_id)
+    except Exception as unexpected_exc:  # noqa: BLE001 - one camera must not block the others
+        logger.warning('Could not stop the workers of disabled camera %s: %s', camera_id, unexpected_exc)
+    with _state.live_detection_status_lock:
+        current = _state.live_detection_status.get(camera_id, {})
+    if current.get('state') != 'skipped' or current.get('reason') != DISABLED_CAMERA_REASON:
+        update_live_detection_status(
+            camera_id, state='skipped', reason=DISABLED_CAMERA_REASON, detections=[], detected_labels=[],
+        )
 
 
 def apply_cameras_settings(settings_list: list[dict[str, Any]]) -> None:
@@ -345,6 +375,9 @@ def apply_cameras_settings(settings_list: list[dict[str, Any]]) -> None:
             # motion models, debounce state, dwell streaks, face caches, ...)
             # so deleted cameras cannot accumulate entries over time.
             _cleanup_camera_runtime_state(removed_ids)
+        for cfg in settings_list:
+            if cfg.get('enabled') is False and cfg.get('id'):
+                rest_disabled_camera(str(cfg['id']))
         apply_sound_settings()
 
 

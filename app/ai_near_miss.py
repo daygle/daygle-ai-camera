@@ -211,6 +211,13 @@ def _check(camera: str, camera_name: str, image: bytes, label: str, entry: dict[
         )
 
 
+def forget_camera(camera_id: Any) -> None:
+    """Drop everything remembered about a removed camera."""
+    with _lock:
+        _entries.pop(str(camera_id), None)
+        _last_submit.pop(str(camera_id), None)
+
+
 def reset() -> None:
     """Forget every remembered answer (test helper)."""
     with _lock:

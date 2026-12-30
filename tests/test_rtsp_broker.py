@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
+from contextlib import suppress
 
 import pytest
 
@@ -23,16 +25,18 @@ _DESCRIBE = b'DESCRIBE rtsp://127.0.0.1/stream RTSP/1.0\r\nCSeq: 1\r\n\r\n'
 
 
 class FakeRtspServer:
-    """One-shot upstream: reads one request, sends the canned reply."""
+    """One-shot upstream: reads one request, sends the canned reply (a tuple
+    of parts arrives in separate reads)."""
 
-    def __init__(self, reply: bytes) -> None:
+    def __init__(self, reply: bytes | tuple[bytes, ...]) -> None:
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.bind(('127.0.0.1', 0))
         self._listener.listen(5)
         self._listener.settimeout(0.5)
         self.port = int(self._listener.getsockname()[1])
         # Replies may embed b'{port}' for same-authority redirect targets.
-        self._reply = reply.replace(b'{port}', str(self.port).encode())
+        parts = (reply,) if isinstance(reply, bytes) else reply
+        self._parts = [part.replace(b'{port}', str(self.port).encode()) for part in parts]
         self._closed = False
         self.requests: list[bytes] = []
         self._thread = threading.Thread(target=self._serve, daemon=True)
@@ -55,8 +59,11 @@ class FakeRtspServer:
                         break
                     data += chunk
                 self.requests.append(data)
-                if self._reply:
-                    conn.sendall(self._reply)
+                for index, part in enumerate(self._parts):
+                    if index:
+                        time.sleep(0.1)
+                    with suppress(OSError):  # the broker hung up
+                        conn.sendall(part)
 
     def close(self) -> None:
         self._closed = True
@@ -92,7 +99,7 @@ def _exchange(broker_url: str, request: bytes = _DESCRIBE) -> bytes:
 def upstream_factory():
     servers: list[FakeRtspServer] = []
 
-    def make(reply: bytes) -> FakeRtspServer:
+    def make(reply: bytes | tuple[bytes, ...]) -> FakeRtspServer:
         server = FakeRtspServer(reply)
         servers.append(server)
         return server
@@ -297,3 +304,43 @@ def test_upstream_connect_failure_is_recorded():
     finally:
         broker.close()
         listener.close()
+
+
+_EVIL = b'RTSP/1.0 302 Found\r\nCSeq: 2\r\nLocation: rtsp://169.254.9.9/evil\r\n\r\n'
+
+
+@pytest.mark.parametrize('parts', [
+    (_EVIL[:3], _EVIL[3:]),
+    (b'RTSP/1.0 200 OK\nCSeq: 1\n\n' + _EVIL.replace(b'\r', b'') + b'\r\n\r\n',),
+    (b'X\r\n\r\n' + _EVIL,),
+    (b'RTSP/1.0 302 Found\r\n$\0\0\x04\r\n\r\nCSeq: 2\r\nLocation: rtsp://169.254.9.9/evil\r\n\r\n',),
+    (b'RTSP/1.0 401 No\r\nContent-Length: %d\r\nContent-Length: 0\r\n\r\n' % len(_EVIL) + _EVIL,),
+], ids=['split-status-line', 'behind-lf-only-reply', 'behind-stray-text', 'packet-in-header', 'two-lengths'])
+def test_broker_blocks_a_redirect_however_it_is_framed(upstream_factory, parts):
+    upstream = upstream_factory(parts)
+    with RtspBroker(f'rtsp://127.0.0.1:{upstream.port}/stream') as broker:
+        assert b'169.254.9.9' not in _exchange(broker.url)
+
+
+def test_broker_accepts_a_camera_that_ends_lines_without_carriage_returns(upstream_factory):
+    reply = b'RTSP/1.0 200 OK\nCSeq: 1\nContent-Length: 4\n\nv=0\n'
+    upstream = upstream_factory(reply)
+    with RtspBroker(f'rtsp://127.0.0.1:{upstream.port}/stream') as broker:
+        assert _exchange(broker.url) == reply
+
+
+@pytest.mark.parametrize('reply', [
+    b'RTSP/1.0 200 OK\r\n' + b'X-Pad: aaaaaaaaaaaaaaaa\r\n' * 5000,
+    b'RTSP/1.0 200 OK\r\nContent-Length: 999999999999\r\n\r\n',
+], ids=['endless-header', 'huge-body'])
+def test_broker_drops_oversized_replies(upstream_factory, reply):
+    upstream = upstream_factory(reply)
+    with RtspBroker(f'rtsp://127.0.0.1:{upstream.port}/stream') as broker:
+        assert _exchange(broker.url) == b''
+        assert 'oversized' in broker.last_error
+
+
+def test_broker_forwards_stray_bytes_once_the_stream_plays(upstream_factory):
+    upstream = upstream_factory(b'\x01\x02\x03')
+    with RtspBroker(f'rtsp://127.0.0.1:{upstream.port}/stream') as broker:
+        assert _exchange(broker.url, b'PLAY rtsp://127.0.0.1/stream RTSP/1.0\r\nCSeq: 1\r\n\r\n') == b'\x01\x02\x03'

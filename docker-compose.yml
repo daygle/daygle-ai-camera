@@ -8,7 +8,7 @@
 # for a Tesla P4 / GTX 10 series card; see docs/gpu-setup.md):
 #     docker compose build --build-arg ORT_VARIANT=gpu
 #     docker compose up -d
-# and uncomment the "gpus" block below.
+# and uncomment the "deploy" block below.
 #
 # The service exposes only the dashboard port; all runtime state (config.yaml,
 # SQLite database, recordings, snapshots) lives in the "daygle-data" volume
@@ -65,8 +65,8 @@ services:
 
   # Optional local vision model for AI verification, descriptions and search
   # (docs/ai-verification.md). Not published on the host; only the app
-  # reaches it. Uncomment, plus DAYGLE_OLLAMA_URL above (and the "gpus"
-  # block for a GPU host).
+  # reaches it. Uncomment, plus DAYGLE_OLLAMA_URL above (and drop the
+  # "deploy" block on a host without a GPU).
   # ollama:
   #   image: ollama/ollama:0.40.16
   #   container_name: daygle-ollama

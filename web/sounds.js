@@ -166,8 +166,14 @@ function renderDetectorStatuses(rows) {
     + '<tbody>' + rowsHtml + '</tbody></table></div>';
 }
 
+// Bumped per request; an answer for an earlier camera or refresh is dropped.
+let statusRequest = 0;
+let detectorStatusRequest = 0;
+
 async function refreshDetectorStatuses() {
   if (!soundCameraStatusList) return;
+  detectorStatusRequest += 1;
+  const request = detectorStatusRequest;
   const rows = await Promise.all(cameras.map(async (camera) => ({
     camera,
     status: await api(`/api/sound/status?camera_id=${encodeURIComponent(camera.id || '')}`).catch(() => ({
@@ -178,7 +184,7 @@ async function refreshDetectorStatuses() {
       last_confidences: {},
     })),
   })));
-  renderDetectorStatuses(rows);
+  if (request === detectorStatusRequest) renderDetectorStatuses(rows);
 }
 
 function currentCamera() {
@@ -340,19 +346,24 @@ function renderEditor() {
 }
 
 async function refreshStatus() {
+  statusRequest += 1;
+  const request = statusRequest;
   const camera = currentCamera();
-  if (!camera) {
-    selectedStatus = null;
-    renderEditor();
-    return;
-  }
+  // Show this camera's own settings at once: until its status arrived, the form
+  // still held the previous camera's, and Save would have stored them here.
+  selectedStatus = null;
+  renderEditor();
+  if (!camera) return;
+  let status;
   try {
-    selectedStatus = await api(`/api/sound/status?camera_id=${encodeURIComponent(camera.id || '')}`);
+    status = await api(`/api/sound/status?camera_id=${encodeURIComponent(camera.id || '')}`);
   } catch (err) {
     if (window.daygleAuth?.redirecting) return;
-    selectedStatus = { backend_reason: err.message, running: false, backend: 'None' };
+    status = { backend_reason: err.message, running: false, backend: 'None' };
   }
-  renderEditor();
+  if (request !== statusRequest) return;
+  selectedStatus = status;
+  renderStatus();
 }
 
 function selectCamera(cameraId) {

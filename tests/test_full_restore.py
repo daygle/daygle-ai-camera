@@ -524,3 +524,31 @@ def test_refresh_after_restore_survives_a_standalone_host(monkeypatch):
     backup_module.refresh_runtime_after_database_restore()
 
     assert calls == ['db']
+
+
+@pytest.mark.parametrize(('stored', 'root', 'expected'), [
+    ('data/recordings/clip.mp4', '/opt/daygle/data/recordings', 'clip.mp4'),
+    ('data/recordings/cam/clip.mp4', '/opt/daygle/data/recordings', 'cam/clip.mp4'),
+    ('../media/clip.mp4', '/opt/media', 'clip.mp4'),
+    ('data/snapshots/shot.jpg', '/opt/daygle/data/recordings', None),
+    ('clip.mp4', '/opt/daygle/data/recordings', 'clip.mp4'),
+    ('../../etc/passwd', '/opt/daygle/data/recordings', None),
+])
+def test_restore_maps_paths_stored_under_a_relative_folder(stored, root, expected):
+    relative = backup_module._portable_relative_path(stored, root)
+    assert (relative.as_posix() if relative else None) == expected
+
+
+@pytest.mark.parametrize(('name', 'accepted'), [('./manifest.json', True), ('manifest.json/', False)])
+def test_odd_manifest_entries_are_read_or_refused_not_a_server_error(tmp_path, name, accepted):
+    archive = tmp_path / 'backup.zip'
+    manifest = {'format': backup_module.FULL_BACKUP_FORMAT, 'version': backup_module.FULL_BACKUP_VERSION}
+    with zipfile.ZipFile(archive, 'w') as target:
+        target.writestr(name, json.dumps(manifest) if accepted else '')
+        target.writestr('database/app.sqlite3', b'x')
+    if accepted:
+        assert backup_module.validate_full_backup(archive) == manifest
+        return
+    with pytest.raises(HTTPException) as error:
+        backup_module.validate_full_backup(archive)
+    assert error.value.status_code == 400

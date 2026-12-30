@@ -73,9 +73,15 @@ Rules:
 
 ## 3. Run a quality benchmark
 
+The examples below use the checked-in `front-door` scene. Draw its frames first:
+
+```bash
+python fixtures/render_fixture.py --out /tmp/frames
+```
+
 ```bash
 python scripts/evaluate_detection.py \
-  --input fixtures/front-door-frames \
+  --input /tmp/frames/front-door \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --labels models/coco.names \
@@ -103,7 +109,7 @@ Run the same footage and annotations at several object confidence floors:
 
 ```bash
 python scripts/evaluate_detection.py \
-  --input fixtures/front-door-frames \
+  --input /tmp/frames/front-door \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --confidence-sweep 0.25,0.35,0.45,0.55 \
@@ -126,7 +132,7 @@ can be evaluated without camera-zone configuration:
 
 ```bash
 python scripts/evaluate_detection.py \
-  --input fixtures/front-door-frames \
+  --input /tmp/frames/front-door \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --post-pipeline \
@@ -183,7 +189,7 @@ persisted `detection` block, so you can export what the app already stores:
 
 ```bash
 python scripts/evaluate_detection.py \
-  --input fixtures/front-door-frames \
+  --input /tmp/frames/front-door \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --post-pipeline \
@@ -208,7 +214,7 @@ separately:
 
 ```bash
 python scripts/evaluate_detection.py \
-  --input fixtures/front-door-frames \
+  --input /tmp/frames/front-door \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --post-pipeline --scenarios --output reports/front-door-modes.json
@@ -246,7 +252,7 @@ recommends one, given floors you state:
 
 ```bash
 python scripts/evaluate_detection.py \
-  --input fixtures/front-door-frames \
+  --input /tmp/frames/front-door \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --sweep-input-sizes 320,416,512,640 \
@@ -323,7 +329,7 @@ not the raw detector view:
 
 ```bash
 python scripts/evaluate_detection.py \
-  --input fixtures/front-door-frames \
+  --input /tmp/frames/front-door \
   --ground-truth fixtures/front-door.json \
   --model models/yolo11n.onnx \
   --fail-below-precision 0.90 \

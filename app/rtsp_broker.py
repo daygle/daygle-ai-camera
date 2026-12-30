@@ -18,6 +18,9 @@ served by :class:`RtspBroker`, which:
   connects to those resolved addresses,
 - proxies the RTSP control connection (TCP interleaving, the transport
   the app forces for every capture path),
+- splits the camera's replies exactly where FFmpeg does (a header ends at
+  the first empty line, with or without carriage returns), so a redirect
+  cannot hide inside or behind a reply the broker reads differently,
 - inspects upstream RTSP responses and refuses to forward a 3xx redirect
   whose ``Location`` points at a different scheme, host, or port than the
   configured camera -- the connection is dropped instead, so ffmpeg
@@ -52,9 +55,13 @@ _RTSP_SCHEMES = frozenset({'rtsp', 'rtsps'})
 _DEFAULT_PORTS = {'rtsp': 554, 'rtsps': 322}
 _CONNECT_TIMEOUT_SECONDS = 10.0
 _RECV_BYTES = 16384
-_CONTENT_LENGTH_RE = re.compile(rb'(?im)^Content-Length:[ \t]*(\d+)')
-_LOCATION_RE = re.compile(rb'(?im)^Location:[ \t]*(.+?)[ \t]*\r?$')
-_STATUS_RE = re.compile(rb'^RTSP/\d(?:\.\d)?[ \t]+(\d{3})')
+# Far above any real reply; a camera that sends more is not speaking RTSP, and
+# buffering it without a limit would let it use up the server's memory.
+_MAX_HEADER_BYTES = 64 * 1024
+_MAX_HEADER_LINE_BYTES = 4000  # FFmpeg silently cuts lines at 4096
+_MAX_BODY_BYTES = 1024 * 1024
+_HEADER_END_RE = re.compile(rb'(?:^|\n)\r*\n')
+_NON_REDIRECT_RE = re.compile(rb'RTSP/\S+[ \t]+[12456789]\d\d(?:[ \t]|$)')
 
 
 class RtspBrokerError(RuntimeError):
@@ -63,6 +70,35 @@ class RtspBrokerError(RuntimeError):
 
 class _ClientDisconnected(Exception):
     """The local FFmpeg/OpenCV client closed its side of the broker."""
+
+
+def _header_value(line: bytes, name: bytes) -> bytes | None:
+    """The value when ``line`` is header ``name`` (lower case, with its colon)."""
+    text = line.replace(b'\r', b'')
+    return text[len(name):].strip() if text[:len(name)].lower() == name else None
+
+
+def _body_length(header: bytes) -> int:
+    """The body size a reply announces.
+
+    Raises :class:`RtspBrokerError` for a header that FFmpeg and the broker
+    could read differently: what one takes for a body or a header, the other
+    could take for a new reply.
+    """
+    lines = header.split(b'\n')
+    if b'\0' in header or any(len(line) > _MAX_HEADER_LINE_BYTES for line in lines):
+        raise RtspBrokerError('The camera sent a malformed RTSP reply.')
+    # FFmpeg takes "$" at the start of any line for an interleaved packet.
+    if any(line.lstrip(b'\r').startswith(b'$') for line in lines):
+        raise RtspBrokerError('The camera sent a malformed RTSP reply.')
+    lengths = {value for line in lines if (value := _header_value(line, b'content-length:')) is not None}
+    if not lengths:
+        return 0
+    if len(lengths) > 1 or not (value := lengths.pop()).isdigit():
+        raise RtspBrokerError('The camera sent an RTSP reply with an unclear length.')
+    if len(value) > 9 or int(value) > _MAX_BODY_BYTES:
+        raise RtspBrokerError('The camera sent an oversized RTSP reply.')
+    return int(value)
 
 
 def _send_to_client(client: socket.socket, data: bytes) -> None:
@@ -313,12 +349,13 @@ class RtspBroker:
         try:
             upstream = self._connect_upstream()
             self._track(upstream)
+            playing = threading.Event()
             forward_thread = threading.Thread(
-                target=self._forward_client_to_upstream, args=(client, upstream),
+                target=self._forward_client_to_upstream, args=(client, upstream, playing),
                 name='rtsp-broker-forward', daemon=True,
             )
             forward_thread.start()
-            self._forward_upstream_to_client(upstream, client)
+            self._forward_upstream_to_client(upstream, client, playing)
         except _ClientDisconnected:
             # FFmpeg closed its side (normal exit, segment rollover, probe
             # finished, restart) while the camera was still sending. That
@@ -344,12 +381,14 @@ class RtspBroker:
                     forward_thread.join(timeout=2)
 
     @staticmethod
-    def _forward_client_to_upstream(client: socket.socket, upstream: socket.socket) -> None:
+    def _forward_client_to_upstream(client: socket.socket, upstream: socket.socket, playing: threading.Event) -> None:
         try:
             while True:
                 data = client.recv(_RECV_BYTES)
                 if not data:
                     break
+                if data.startswith(b'PLAY '):
+                    playing.set()
                 upstream.sendall(data)
         except OSError:
             pass
@@ -359,14 +398,16 @@ class RtspBroker:
             except OSError:
                 pass
 
-    def _forward_upstream_to_client(self, upstream: socket.socket, client: socket.socket) -> None:
+    def _forward_upstream_to_client(
+        self, upstream: socket.socket, client: socket.socket, playing: threading.Event,
+    ) -> None:
         """Forward upstream bytes, enforcing the redirect policy.
 
-        RTSP responses are framed explicitly; TCP-interleaved RTP packets
-        (``$`` + channel + length) are forwarded verbatim. A 3xx response
-        with a cross-authority ``Location`` is dropped (connection
-        closed) so the client cannot be redirected off the configured
-        camera; a same-authority one is rewritten to the broker address.
+        TCP-interleaved RTP packets (``$`` + channel + length) are forwarded
+        verbatim; everything else is framed as an RTSP message. A 3xx response
+        with a cross-authority ``Location`` is dropped (connection closed) so
+        the client cannot be redirected off the configured camera; a
+        same-authority one is rewritten to the broker address.
         """
         buffer = bytearray()
         while not self._closed:
@@ -385,47 +426,46 @@ class RtspBroker:
                     _send_to_client(client, bytes(buffer[:total]))
                     del buffer[:total]
                     continue
-                if buffer[:5].upper() == b'RTSP/':
-                    header_end = buffer.find(b'\r\n\r\n')
-                    if header_end == -1:
-                        break
-                    header = bytes(buffer[:header_end + 4])
-                    length_match = _CONTENT_LENGTH_RE.search(header)
-                    body_length = int(length_match.group(1)) if length_match else 0
-                    total = header_end + 4 + body_length
-                    if len(buffer) < total:
-                        break
-                    message = bytes(buffer[:total])
-                    del buffer[:total]
-                    if b'\nm=' in message[header_end:]:
-                        self.offers_audio = b'\nm=audio' in message
-                    message = self._apply_redirect_policy(message)
-                    if message is None:
-                        return
-                    _send_to_client(client, message)
-                    continue
-                # Unexpected framing: forward as-is rather than stall the
-                # stream. Redirect enforcement covers every parseable RTSP
-                # response above; non-RTSP bytes cannot drive a redirect.
-                _send_to_client(client, bytes(buffer))
-                buffer.clear()
-                break
+                if playing.is_set() and not b'RTSP/'.startswith(buffer[:5].upper()):
+                    # Stray bytes in a running stream (some cameras lose their
+                    # place): forward as-is rather than stall it. FFmpeg follows
+                    # redirects only while it connects, before it asks to play.
+                    _send_to_client(client, bytes(buffer))
+                    buffer.clear()
+                    break
+                header_match = _HEADER_END_RE.search(buffer)
+                if header_match is None:
+                    if len(buffer) > _MAX_HEADER_BYTES:
+                        raise RtspBrokerError('The camera sent an oversized RTSP reply.')
+                    break
+                header_end = header_match.end()
+                total = header_end + _body_length(bytes(buffer[:header_end]))
+                if len(buffer) < total:
+                    break
+                message = bytes(buffer[:total])
+                del buffer[:total]
+                if b'\nm=' in message[header_end:]:
+                    self.offers_audio = b'\nm=audio' in message
+                forwarded = self._apply_redirect_policy(message)
+                if forwarded is None:
+                    return
+                _send_to_client(client, forwarded)
 
     def _apply_redirect_policy(self, message: bytes) -> bytes | None:
         """Return the response to forward, or ``None`` to drop the connection."""
-        status_match = _STATUS_RE.match(message)
-        if status_match is None:
+        header_match = _HEADER_END_RE.search(message)
+        header_end = header_match.end() if header_match else len(message)
+        lines = message[:header_end].split(b'\n')
+        # Only a status that is plainly not 3xx skips the check.
+        if _NON_REDIRECT_RE.match(lines[0].replace(b'\r', b'')):
             return message
-        status = int(status_match.group(1))
-        if not 300 <= status < 400:
-            return message
-        header_end = message.find(b'\r\n\r\n')
-        header = message[:header_end] if header_end != -1 else message
         # Check EVERY Location header: a response with two of them must not
         # smuggle a cross-authority redirect past the first one.
-        rewritten_headers: list[tuple[re.Match[bytes], bytes]] = []
-        for location_match in _LOCATION_RE.finditer(header):
-            location = location_match.group(1).decode('utf-8', errors='replace')
+        for index, line in enumerate(lines):
+            value = _header_value(line, b'location:')
+            if value is None:
+                continue
+            location = value.decode('utf-8', errors='replace')
             try:
                 matches = _location_authority_matches(self._scheme, self._hostname, self._port, location)
             except ValueError:
@@ -444,22 +484,8 @@ class RtspBroker:
                 return None
             rewritten = _rewrite_location(location, self._authority, self._userinfo)
             if rewritten != location:
-                # Preserve the matched line's CR (the regex consumes it before
-                # the LF) and use a bytes replacement built by slicing, not a
-                # regex replacement string (a Location containing ``\1`` or
-                # ``\g<...>`` must not be interpreted as a backreference).
-                ending = b'\r' if location_match.group(0).endswith(b'\r') else b''
-                rewritten_headers.append((location_match, b'Location: ' + rewritten.encode('utf-8') + ending))
-        if not rewritten_headers:
-            return message
-        result = bytearray()
-        cursor = 0
-        for location_match, replacement in rewritten_headers:
-            result.extend(message[cursor:location_match.start()])
-            result.extend(replacement)
-            cursor = location_match.end()
-        result.extend(message[cursor:])
-        return bytes(result)
+                lines[index] = b'Location: ' + rewritten.encode('utf-8') + (b'\r' if line.endswith(b'\r') else b'')
+        return b'\n'.join(lines) + message[header_end:]
 
 
 def start_camera_broker(stream_url: str) -> RtspBroker | None:

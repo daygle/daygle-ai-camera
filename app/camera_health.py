@@ -217,6 +217,11 @@ def _check_cameras_health() -> None:
         cam_name = str(cfg.get('name') or cam_id or 'Unknown')
         if not cam_id:
             continue
+        if cfg.get('enabled') is False:
+            # Switched off on purpose: neither online nor offline, no alerts.
+            with _state._camera_health_lock:
+                _state._camera_health_state.pop(cam_id, None)
+            continue
         retry_after = _state.live_detection_retry_after.get(cam_id, 0)
         now = time.time()
         # A due retry has not succeeded yet: a picture clears ``retry_after``.

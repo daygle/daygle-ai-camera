@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from app.auth_gates import require_user
 from app.config_facades import get_camera_config
 from app.deps import get_recording_service
-from app.detection_status import live_detection_status_payload
+from app.detection_status import live_detection_status_payload, viewer_detection_status
 from app.detection_telemetry import detection_telemetry_payload
 from app.live_frame_source import direct_frames
 from app.pipeline_timing import pipeline_timing_payload
@@ -61,8 +61,9 @@ def live_detection_status_api(request: Request, camera_id: str | None = None):
     # session for any non-public /api/* path; this handler-level gate
     # is the second line if a future refactor reorders middleware or
     # accidentally moves this path into PUBLIC_PATHS.
-    require_user(request)
-    return live_detection_status_payload(camera_id)
+    user = require_user(request)
+    payload = live_detection_status_payload(camera_id)
+    return payload if user.get('role') == 'admin' else viewer_detection_status(payload)
 
 
 @router.get('/api/live/detection-telemetry')

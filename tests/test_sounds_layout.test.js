@@ -136,3 +136,22 @@ test('a detector that stopped on an error is not shown as listening', async () =
     page.close();
   }
 });
+
+
+test('a late status answer for the previous camera does not replace the selected one\'s', async () => {
+  const page = await soundsPage([listening('yard'), listening('gate')]);
+  try {
+    page.window.eval(`api = async (url) => {
+      const yard = url.includes('yard');
+      await new Promise((done) => setTimeout(done, yard ? 60 : 1));
+      return { running: true, backend: 'x', backend_reason: yard ? 'yard answer' : 'gate answer', last_confidences: {} };
+    }`);
+    const late = page.window.eval('selectedCameraId = "yard"; refreshStatus()');
+    const current = page.window.eval('selectedCameraId = "gate"; refreshStatus()');
+    assert.equal(page.window.eval('selectedStatus'), null, 'the old status is cleared at once');
+    await Promise.all([late, current]);
+    assert.equal(page.window.eval('selectedStatus.backend_reason'), 'gate answer');
+  } finally {
+    page.close();
+  }
+});

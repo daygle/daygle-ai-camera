@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import sys
 from datetime import datetime, UTC
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -207,3 +208,23 @@ def test_a_clock_set_back_does_not_silence_loiter_alerts():
     presence, cooldowns = {}, {'cam|z|person': 5000.0}  # fired before the clock went back an hour
     loiter_step(presence, {}, cooldowns, [observation], 1400.0)
     assert loiter_step(presence, {}, cooldowns, [observation], 1406.0)['fires']
+
+
+def test_removing_a_camera_forgets_what_it_learned_and_keeps_the_others(monkeypatch):
+    stored = {}
+    learned = {'gate|z|person': {'count': 9.0, 'mean': 5.0, 'm2': 1.0}, 'gate2|z|person': {'count': 3.0, 'mean': 2.0, 'm2': 0.5}}
+    # Nothing is loaded yet, as right after a restart.
+    bm._loiter_baselines.clear()
+    bm._loiter_state.update(loaded=False, dirty=False, last_flush=0.0)
+    monkeypatch.setattr(state, 'database', SimpleNamespace(
+        get_setting=lambda _key: dict(learned), set_setting=lambda key, value, _now: stored.update({key: value})))
+    for cooldowns in (bm._loiter_cooldowns, bm._time_cooldowns, bm._activity_cooldowns):
+        cooldowns.update({'gate|z|1': 1.0, 'gate2|z|1': 1.0})
+    bm._co_presence_state['gate|z|0'] = {'labels': {}, 'active': False, 'last_fired': 1.0}
+    bm.clear_behavioural_state('gate')
+    for baselines in (bm._loiter_baselines, bm._time_baselines, bm._activity_baselines):
+        assert set(baselines) == {'gate2|z|person'}
+    for cooldowns in (bm._loiter_cooldowns, bm._time_cooldowns, bm._activity_cooldowns):
+        assert set(cooldowns) == {'gate2|z|1'}
+    assert not bm._co_presence_state
+    assert len(stored) == 3 and all(set(value) == {'gate2|z|person'} for value in stored.values())

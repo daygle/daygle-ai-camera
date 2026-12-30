@@ -507,9 +507,10 @@ class FalsePositivesMixin:
 
         A false-positive recording goes with every event linked to it (they
         are false positives or motion blips inside it, see
-        recording_false_positive_condition). A false-positive event with no
-        recording (a snapshot only) goes on its own. Uploaded clips are
-        never purged. Returns the deleted ``(recordings, events)`` rows so
+        recording_false_positive_condition), except an event that another clip
+        also shows and that clip stays (saved, or not old enough yet). A
+        false-positive event with no recording (a snapshot only) goes on its
+        own. Uploaded clips are never purged. Returns the deleted ``(recordings, events)`` rows so
         the caller can remove their files; at most ``limit`` of each per call.
         """
         older_than = _normalize_iso_to_utc(older_than) or older_than
@@ -527,11 +528,18 @@ class FalsePositivesMixin:
                 ).fetchall())
                 event_ids.extend(int(row['id']) for row in db.execute(
                     f'SELECT e.id FROM events e WHERE (e.recording_id IN ({placeholders}) '
-                    f'OR e.id IN (SELECT event_id FROM recordings WHERE id IN ({placeholders}))) '
-                    f'AND NOT EXISTS (SELECT 1 FROM recordings r WHERE r.is_saved = 1 AND {_LINK.format(r="r")})',
+                    f'OR e.id IN (SELECT event_id FROM recordings WHERE id IN ({placeholders})))',
                     [*batch, *batch],
                 ).fetchall())
-            event_ids = sorted(set(event_ids))
+            shared: set[int] = set()
+            purged = set(recording_ids)
+            for batch in _batched(sorted(set(event_ids))):
+                placeholders = ','.join('?' * len(batch))
+                shared.update(int(row['event_id']) for row in db.execute(
+                    f'SELECT e.id AS event_id, r.id AS recording_id FROM events e JOIN recordings r '
+                    f'ON {_LINK.format(r="r")} WHERE e.id IN ({placeholders})', batch,
+                ).fetchall() if int(row['recording_id']) not in purged)
+            event_ids = sorted(set(event_ids) - shared)
             events: list[dict[str, Any]] = []
             for batch in _batched(event_ids):
                 placeholders = ','.join('?' * len(batch))
