@@ -184,6 +184,21 @@ def live_detection_status_payload(camera_id: str | None = None) -> dict[str, Any
     }
 
 
+def viewer_detection_status(payload: dict[str, Any]) -> dict[str, Any]:
+    """The live status without error text a viewer account should not read.
+
+    Detector errors name folders on the server; the admin sees them in full.
+    """
+    result = dict(payload)
+    checked = result.pop('ai', None) or {}
+    errors = {payload.get('ai_error'), checked.get('error'), checked.get('last_detector_error')} - {None, ''}
+    if result.get('ai_error'):
+        result['ai_error'] = 'Detector unavailable.'
+    if result.get('state') == 'error' or result.get('reason') in errors:
+        result['reason'] = 'Detection failed.'
+    return result
+
+
 def _watched_status_labels(settings: dict[str, Any], status: dict[str, Any]) -> list[str]:
     """The labels in ``status`` this camera watches, for the live page.
 

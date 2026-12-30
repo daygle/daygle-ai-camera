@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import math
 import os
 import re
 from pathlib import Path
@@ -98,7 +99,11 @@ def _coerce_camera_motion_override(flat_key: str, value: Any) -> int | float:
     if flat_key == 'motion_pixel_threshold':
         return max(1, min(255, int(value)))
     low, high = _CAMERA_MOTION_FRACTION_BOUNDS[flat_key]
-    return round(max(low, min(high, float(value))), 6)
+    number = float(value)
+    if not math.isfinite(number):
+        # Clamping would turn NaN into the upper bound.
+        raise ValueError(f'{flat_key} must be a finite number.')
+    return round(max(low, min(high, number)), 6)
 
 
 def validate_alert_email_settings(payload: dict[str, Any]) -> dict[str, Any]:
@@ -239,6 +244,9 @@ def validate_camera_settings(payload: dict[str, Any], current: dict[str, Any] | 
     if backend not in {'onvif', 'rtsp'}:
         raise HTTPException(status_code=400, detail='Camera backend must be onvif or rtsp.')
     updated['backend'] = backend
+    updated['enabled'] = normalize_bool_setting(
+        payload['enabled'] if 'enabled' in payload else current.get('enabled'), True,
+    )
     updated['id'] = normalize_camera_id(updated.get('id'), f'camera-{index}')
     updated['name'] = camera_default_name(updated, f'Camera {index}')
     updated['device'] = payload.get('device', current.get('device', 0))

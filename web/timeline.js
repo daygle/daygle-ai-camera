@@ -1103,25 +1103,41 @@ function openVideoModal() {
   }
 }
 
-function closeVideoModal() {
-  if (els.clipPlayerCard) els.clipPlayerCard.hidden = true;
-  if (els.clipPlayer) {
-    els.clipPlayer.pause();
-    stopOverlayRaf();
-    els.clipPlayer.removeAttribute('src');
-    els.clipPlayer.load();
-  }
+// Bumped per clip opened and on close; an answer that arrives after either is
+// dropped instead of replacing the newer clip or reopening the player.
+let playRequest = 0;
+
+function unloadClip() {
+  els.clipPlayer.pause();
+  stopOverlayRaf();
+  els.clipPlayer.removeAttribute('src');
+  els.clipPlayer.load();
   if (els.videoModalDownload) {
     els.videoModalDownload.hidden = true;
     els.videoModalDownload.removeAttribute('href');
   }
+}
+
+function closeVideoModal() {
+  playRequest += 1;
+  if (els.clipPlayerCard) els.clipPlayerCard.hidden = true;
+  if (els.clipPlayer) unloadClip();
   clearClipOverlay();
   resetClipTimeline();
   activeRecording = null;
 }
 
 async function playRecording(recordingId, updateHistory = true) {
-  const recording = await api(`/api/recordings/${recordingId}`);
+  playRequest += 1;
+  const request = playRequest;
+  let recording;
+  try {
+    recording = await api(`/api/recordings/${recordingId}`);
+  } catch (error) {
+    if (request !== playRequest) return;
+    throw error;
+  }
+  if (request !== playRequest) return;
   activeRecording = recording;
   state.activeRecordingId = Number(recording.id);
   renderRecordingDetails(recording);
@@ -1138,9 +1154,7 @@ async function playRecording(recordingId, updateHistory = true) {
   openVideoModal();
 
   if (recording.media_ready === false) {
-    els.clipPlayer.pause();
-    els.clipPlayer.removeAttribute('src');
-    els.clipPlayer.load();
+    unloadClip();
     clearClipOverlay();
     window.showToast?.(`Recording #${recording.id} is still being prepared.`);
     return;
@@ -1157,6 +1171,7 @@ async function playRecording(recordingId, updateHistory = true) {
     await els.clipPlayer.play();
   } catch (error) {
     // <video>.play() media error (never an api() throw) - redirect guard skipped by design.
+    if (request !== playRequest) return;
     if (['AbortError', 'NotAllowedError'].includes(error?.name)) {
       window.showToast?.(`Recording #${recording.id} loaded.`);
       return;

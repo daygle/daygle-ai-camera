@@ -1126,9 +1126,8 @@ class SoundDetector:
 
         chunk_samples = max(1, int(SAMPLE_RATE * self.sample_duration_seconds))
         advance_samples = self._hop_samples(chunk_samples)
-        # Cap the buffer so a detection stall / segment gap can't grow it without
-        # bound; keep at most a few windows of recent audio.
-        max_buffer_samples = chunk_samples * 4
+        # Never holds more than one window between segments: the loop below
+        # drains it.
         buffer = np.zeros(0, dtype=np.float32)
 
         enabled_classes = [r['class'] for r in self.rules]
@@ -1211,7 +1210,5 @@ class SoundDetector:
                 while buffer.size >= chunk_samples:
                     self._handle_chunk(buffer[:chunk_samples])
                     buffer = buffer[advance_samples:]
-                if buffer.size > max_buffer_samples:
-                    buffer = buffer[-chunk_samples:]
             # Segments arrive ~1/s; poll a little faster so detection stays prompt.
             self._stop_event.wait(0.5)

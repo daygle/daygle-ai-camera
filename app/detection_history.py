@@ -93,7 +93,10 @@ def record_live_detection_history(
     ]
     if sample_ts is None:
         sample_ts = time.time()
-    history_minutes = max(1, int((live_config or effective_live_config()).get('detection_history_minutes', 10)))
+    try:
+        history_minutes = max(1, int((live_config or effective_live_config()).get('detection_history_minutes', 10)))
+    except (TypeError, ValueError, OverflowError):
+        history_minutes = 10  # hand-edited or restored settings
     history_maxlen = max(120, history_minutes * 120)
     with _state.live_detection_history_lock:
         history = _state.live_detection_history.get(camera_id)

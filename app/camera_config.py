@@ -65,6 +65,7 @@ def normalize_camera_settings(
         camera_settings,
         f'Camera {index}',
     )
+    camera_settings['enabled'] = normalize_bool_setting(camera_settings.get('enabled'), True)
     camera_settings['backend'] = str(
         camera_settings.get('backend') or 'onvif'
     ).lower()

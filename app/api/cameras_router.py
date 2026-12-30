@@ -106,7 +106,7 @@ def update_cameras(
     payload: Any = Depends(admin_json_body),
 ):
     require_admin(request)
-    settings = _persist_and_apply_cameras(validate_cameras_settings(payload), db, apply_cameras_settings)
+    settings = _persist_and_apply_cameras(payload, db, apply_cameras_settings)
     write_audit_log(request, db, 'update', 'settings.cameras', details={'count': len(settings)})
     return {
         'cameras': [
@@ -116,13 +116,16 @@ def update_cameras(
     }
 
 
-def _persist_and_apply_cameras(settings, db, apply_cameras_settings) -> list:
-    # Serialize the whole read-rename-persist-apply section against the other
+def _persist_and_apply_cameras(payload, db, apply_cameras_settings) -> list:
+    # Serialize the whole validate-read-rename-persist-apply section against the other
     # camera-config writers (single-camera PUT, profile monitor, model/label
     # routers): a concurrent writer must not read the same old list and then
     # overwrite this edit with a stale snapshot, and two bulk saves must not
     # migrate the same camera id twice.
     with _state._cameras_config_write_lock:
+        # Validation fills fields the payload leaves out from the current
+        # config, so it must read that inside the lock too.
+        settings = validate_cameras_settings(payload)
         old_configs = list(effective_cameras_config())
         # Only migrate state/dirs for unambiguous single renames. See
         # ``camera_id_renames``: pairing the two lists positionally would migrate a

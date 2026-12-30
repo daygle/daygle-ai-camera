@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -200,13 +201,14 @@ def test_status_reports_the_size_of_the_stream_not_the_configured_default(tmp_pa
     state = _m().state
     monkeypatch.setattr(state, 'recording_service', main.recording_service)
     camera = {'id': 'cam1', 'name': 'Drive', 'backend': 'onvif', 'width': 1280, 'height': 720}
+    request = SimpleNamespace(state=SimpleNamespace(user={'role': 'admin'}))
     monkeypatch.setattr(state, 'cameras_config', [camera])
     instance = _m().camera_instance.create_camera(camera)
     monkeypatch.setattr(instance, '_schedule_fps_probe', lambda: None)
     monkeypatch.setattr(state, 'camera_instances', {'cam1': instance})
 
     def shown():
-        payload = status('cam1', [camera], main.recording_service)
+        payload = status(request, 'cam1', [camera], main.recording_service)
         return payload['resolution'], payload['resolution_source']
 
     default = ({'width': 1280, 'height': 720}, 'configured')

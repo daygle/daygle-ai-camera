@@ -174,6 +174,12 @@ def _safe_metadata(alias: str) -> str:
     return f"(CASE WHEN json_valid({alias}.metadata) THEN {alias}.metadata ELSE '{{}}' END)"
 
 
+# One row of a ``json_each`` over the recognised people, aliased ``fp``. An entry
+# that is no object (hand-edited or restored data) counts as empty: json_extract
+# on it would fail the whole request.
+_FACE_ENTRY = "(CASE WHEN fp.type = 'object' THEN fp.value ELSE '{}' END)"
+
+
 def event_face_condition(alias: str, face: str | None) -> tuple[str, list[Any]] | None:
     """Match the Face filter values the UI sends (see matchesFaceFilter in
     web/utils.js): ``any``, ``unknown``, ``id:<person_id>`` or ``name:<lower>``."""
@@ -189,13 +195,13 @@ def event_face_condition(alias: str, face: str | None) -> tuple[str, list[Any]] 
         return unknown, []
     if value.startswith('id:'):
         return (
-            f"EXISTS (SELECT 1 FROM {people} fp WHERE CAST(json_extract(fp.value, '$.person_id') AS TEXT) = ?)",
+            f"EXISTS (SELECT 1 FROM {people} fp WHERE CAST(json_extract({_FACE_ENTRY}, '$.person_id') AS TEXT) = ?)",
             [value[3:]],
         )
     if value.startswith('name:'):
         return (
-            f"EXISTS (SELECT 1 FROM {people} fp WHERE json_extract(fp.value, '$.person_id') IS NULL"
-            " AND lower(trim(COALESCE(json_extract(fp.value, '$.name'), ''))) = ?)",
+            f"EXISTS (SELECT 1 FROM {people} fp WHERE json_extract({_FACE_ENTRY}, '$.person_id') IS NULL"
+            f" AND lower(trim(COALESCE(json_extract({_FACE_ENTRY}, '$.name'), ''))) = ?)",
             [value[5:].strip().lower()],
         )
     # Unknown token: match nothing rather than silently ignoring the filter.
@@ -311,8 +317,8 @@ def face_facet_rows(db, event_scope_sql: str, params: list[Any]) -> dict[str, An
     """Count recognised people, unknown faces and any-face rows across the
     events selected by ``event_scope_sql`` (a SELECT of event ids)."""
     people_rows = db.execute(
-        f'''SELECT json_extract(fp.value, '$.person_id') AS person_id,
-                   trim(COALESCE(json_extract(fp.value, '$.name'), '')) AS name,
+        f'''SELECT json_extract({_FACE_ENTRY}, '$.person_id') AS person_id,
+                   trim(COALESCE(json_extract({_FACE_ENTRY}, '$.name'), '')) AS name,
                    COUNT(DISTINCT fe.id) AS count
             FROM events fe, json_each({_safe_metadata('fe')}, '$.face_identities.people') fp
             WHERE fe.id IN ({event_scope_sql})

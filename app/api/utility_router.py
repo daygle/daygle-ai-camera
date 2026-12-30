@@ -47,7 +47,7 @@ def _int_setting(value: Any, fallback: int) -> int:
     """
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: infinity
         return fallback
 
 

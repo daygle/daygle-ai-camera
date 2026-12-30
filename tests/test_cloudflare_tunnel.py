@@ -3,8 +3,12 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+import threading
 import time
 
+import pytest
+
+from app import cloudflare_tunnel
 from app.cloudflare_tunnel import (
     NO_AUTOUPDATE_FLAG,
     TUNNEL_HEALTHY_UPTIME_SECONDS,
@@ -536,3 +540,25 @@ def test_stop_failure_while_clearing_the_token_is_reported_not_raised() -> None:
         assert 'Unable to stop' in status['error']
     finally:
         manager.stop()
+
+
+def test_connector_is_stopped_when_its_output_thread_cannot_start(monkeypatch) -> None:
+    children = []
+    popen = subprocess.Popen
+
+    def spawn(_command, **kwargs):
+        children.append(popen([sys.executable, '-c', 'import time; time.sleep(60)'], **kwargs))
+        return children[-1]
+
+    class NoMoreThreads(threading.Thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(cloudflare_tunnel.subprocess, 'Popen', spawn)
+    monkeypatch.setattr(cloudflare_tunnel.threading, 'Thread', NoMoreThreads)
+    connector = cloudflare_tunnel.SubprocessCloudflared('cloudflared')
+    with pytest.raises(RuntimeError):
+        connector.start('token')
+    assert children[0].poll() is not None
+    assert children[0].stdout.closed
+    assert not connector.is_running()

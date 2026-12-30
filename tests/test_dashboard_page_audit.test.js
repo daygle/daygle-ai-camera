@@ -240,3 +240,60 @@ test('the zone delete question shows the name as typed', async () => {
     page.close();
   }
 });
+
+
+// Answers for recording 1 arrive after everything asked for later.
+async function playerPage(name) {
+  const clip = (id, ready = true) => ({
+    id, camera_id: 'yard', started_at: '2026-03-05T23:30:00+00:00', media_ready: ready, events: [], detections: [],
+  });
+  const page = await loadPage(`${name}.html`, {
+    api: {
+      'GET /api/recordings/1': clip(1), 'GET /api/recordings/2': clip(2), 'GET /api/recordings/3': clip(3, false),
+    },
+  });
+  const media = page.window.HTMLMediaElement.prototype;
+  media.pause = () => {};
+  media.load = () => {};
+  media.play = async () => {};
+  page.window.eval(`{ const direct = api; api = async (url, options) => {
+    const answer = await direct(url, options);
+    if (url === '/api/recordings/1') await new Promise((done) => setTimeout(done, 60));
+    return answer;
+  }; }`);
+  const player = () => page.window.eval(`({
+    src: els.clipPlayer.getAttribute('src') || '',
+    download: els.videoModalDownload.hidden ? '' : els.videoModalDownload.getAttribute('href'),
+    hidden: els.clipPlayerCard.hidden,
+  })`);
+  return { page, player, run: (code) => page.window.eval(code) };
+}
+
+for (const [name, close] of [['recordings', 'hideInlinePlayer()'], ['timeline', 'closeVideoModal()']]) {
+  test(`${name}: the player shows the clip clicked last, and stays closed once closed`, async () => {
+    const { page, player, run } = await playerPage(name);
+    try {
+      await Promise.all([run('playRecording(1)'), run('playRecording(2)')]);
+      assert.match(player().src, /\/api\/recordings\/2\//);
+      assert.match(player().download, /\/api\/recordings\/2\//);
+
+      const late = run('playRecording(1)');
+      run(close);
+      await late;
+      assert.deepEqual({ ...player() }, { src: '', download: '', hidden: true });
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`${name}: a clip that is still being prepared does not keep the previous one`, async () => {
+    const { page, player, run } = await playerPage(name);
+    try {
+      await run('playRecording(2)');
+      await run('playRecording(3)');
+      assert.deepEqual({ ...player() }, { src: '', download: '', hidden: false });
+    } finally {
+      page.close();
+    }
+  });
+}

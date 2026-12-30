@@ -803,13 +803,9 @@ function showInlinePlayer() {
 }
 
 function hideInlinePlayer() {
+  playRequest += 1;
   if (els.clipPlayerCard) els.clipPlayerCard.hidden = true;
-  if (els.clipPlayer) {
-    els.clipPlayer.pause();
-    stopOverlayRaf();
-    els.clipPlayer.removeAttribute('src');
-    els.clipPlayer.load();
-  }
+  if (els.clipPlayer) unloadClip();
   clearClipOverlay();
   resetClipTimeline();
   activeRecording = null;
@@ -821,8 +817,32 @@ function hideInlinePlayer() {
   }
 }
 
+// Bumped per clip opened and on close; an answer that arrives after either is
+// dropped instead of replacing the newer clip or reopening the player.
+let playRequest = 0;
+
+function unloadClip() {
+  els.clipPlayer.pause();
+  stopOverlayRaf();
+  els.clipPlayer.removeAttribute('src');
+  els.clipPlayer.load();
+  if (els.videoModalDownload) {
+    els.videoModalDownload.hidden = true;
+    els.videoModalDownload.removeAttribute('href');
+  }
+}
+
 async function playRecording(id) {
-  const recording = await api(`/api/recordings/${id}`);
+  playRequest += 1;
+  const request = playRequest;
+  let recording;
+  try {
+    recording = await api(`/api/recordings/${id}`);
+  } catch (error) {
+    if (request !== playRequest) return;
+    throw error;
+  }
+  if (request !== playRequest) return;
   activeRecording = recording;
   syncPlayerSaveButton();
   renderRecordingDetails(recording);
@@ -837,6 +857,7 @@ async function playRecording(id) {
   resetClipTimeline();
   showInlinePlayer();
   if (recording.media_ready === false) {
+    unloadClip();
     clearClipOverlay();
     window.showToast?.(`Recording #${id} is still being prepared.`);
     return;
@@ -856,6 +877,7 @@ async function playRecording(id) {
     await els.clipPlayer.play();
   } catch (error) {
     // <video>.play() media error (never an api() throw) - redirect guard skipped by design.
+    if (request !== playRequest) return;
     if (['AbortError', 'NotAllowedError'].includes(error?.name)) {
       window.showToast?.(`Recording #${id} loaded.`);
       return;

@@ -213,7 +213,7 @@ def apply_sound_settings(*, prime: bool = False) -> None:
                 _state._sound_statuses.pop(cam_id, None)
             continue
         sound_cfg = cam.get('detection', {}).get('sound', {})
-        if not normalize_bool_setting(sound_cfg.get('enabled'), False):
+        if cam.get('enabled') is False or not normalize_bool_setting(sound_cfg.get('enabled'), False):
             with _state._sound_statuses_lock:
                 _state._sound_statuses[cam_id] = {'state': 'disabled', 'last_detected_at': None, 'last_confidence': 0.0, 'backend': None}
             continue

@@ -404,3 +404,20 @@ def test_detected_objects_and_ai_tags_filter_apart(tmp_path, monkeypatch):
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_face_entries_that_are_no_objects_do_not_break_filters_or_facets(tmp_path):
+    from app.database import EventDatabase
+    from app.db.library_filters import event_face_condition, face_facet_rows
+
+    db = EventDatabase(str(tmp_path / 'db.sqlite3'))
+    event_id = add_event(db, created_at='2026-01-01T00:00:00+00:00', source='rtsp', snapshot_path=None, detections=[],
+                         metadata={'face_identities': {'people': ['bob', 7, {'person_id': 1, 'name': 'Ann'}]}})
+    with db.connect() as connection:
+        for face, expected in (('id:1', [event_id]), ('name:bob', []), ('any', [event_id])):
+            sql, params = event_face_condition('e', face)
+            rows = connection.execute(f'SELECT e.id FROM events e WHERE {sql}', params).fetchall()
+            assert [row['id'] for row in rows] == expected
+        assert face_facet_rows(connection, 'SELECT id FROM events', [])['people'] == [
+            {'value': 'id:1', 'name': 'Ann', 'count': 1},
+        ]

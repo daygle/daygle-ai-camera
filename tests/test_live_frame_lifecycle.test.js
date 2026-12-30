@@ -147,3 +147,26 @@ test('a timeline load superseded by a newer one is discarded', async () => {
     page.close();
   }
 });
+
+test('a camera that is switched off is shown as off and never asked for a picture', async () => {
+  const cameras = [CAMERAS[0], { ...CAMERAS[1], enabled: false }];
+  const page = await livePage({ 'GET /api/cameras': { cameras } });
+  try {
+    const asked = () => page.requestsTo('GET', '/api/live/snapshot').filter((req) => /camera_id=c2/.test(req.url)).length;
+    page.window.eval("viewMode = 'all'; syncViewMode()");
+    await page.tick();
+    const tiles = page.$$('.live-camera-tile');
+    assert.equal(tiles[1].querySelector('img').getAttribute('src'), null);
+    assert.equal(tiles[1].querySelector('img').hidden, true);
+    assert.match(tiles[0].querySelector('img').getAttribute('src'), /camera_id=c1/);
+    assert.equal(tiles[1].querySelector('.live-status').textContent, 'OFF');
+    assert.equal(tiles[1].querySelector('.live-camera-tile-meta').textContent, 'Switched off');
+
+    page.window.eval("viewMode = 'single'; setSelectedCamera('c2')");
+    await page.tick();
+    assert.equal(asked(), 0);
+    assert.equal(page.window.eval('liveEls.status.textContent'), 'Camera is switched off');
+  } finally {
+    page.close();
+  }
+});

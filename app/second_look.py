@@ -179,6 +179,12 @@ def _remember_result(camera_id: Any, label: str, box: dict[str, float], *, faile
         _failed[str(camera_id)] = [*others, (label, box, time.monotonic())] if failed else others
 
 
+def forget_camera(camera_id: Any) -> None:
+    """Drop the failed re-checks of a removed camera."""
+    with _failed_lock:
+        _failed.pop(str(camera_id), None)
+
+
 def reset() -> None:
     """Forget every failed re-check (test helper)."""
     with _failed_lock:

@@ -437,3 +437,54 @@ def test_extend_recording_tolerates_malformed_numeric_config():
         recording_config={'extension_step_seconds': 'bad', 'post_event_seconds': 'bad'},
     )
     assert result is None
+
+
+# ── Settings that never passed the validator ───────────────────────────────
+
+
+@pytest.mark.parametrize('bad', ['junk', None, [], float('nan'), float('inf')])
+def test_malformed_live_numbers_fall_back_instead_of_stopping_detection(bad):
+    from app import detection_history, live_monitor
+
+    for key, default in (('motion_pixel_threshold', 30), ('motion_gate_fraction', 0.005),
+                         ('motion_scale_fraction', 0.03), ('motion_background_alpha', 0.05)):
+        assert live_monitor._parse_motion_override(bad, default, key) == default
+    assert live_monitor._bounded_live_number({'motion_frame_width': bad}, 'motion_frame_width', 160, 40, 640) == 160
+    detection_history.record_live_detection_history('cam', [], live_config={'detection_history_minutes': bad})
+
+
+def test_int_setting_survives_infinity():
+    from app.api.utility_router import _int_setting
+
+    assert _int_setting(float('inf'), 7) == 7
+
+
+# ── Camera removal and bulk save ───────────────────────────────────────────
+
+
+def test_removed_camera_leaves_no_near_miss_or_second_look_state(monkeypatch):
+    from app import ai_near_miss, second_look
+
+    monkeypatch.setattr(ai_near_miss, '_entries', {'gone': [{}], 'kept': [{}]})
+    monkeypatch.setattr(ai_near_miss, '_last_submit', {'gone': 1.0, 'kept': 1.0})
+    monkeypatch.setattr(second_look, '_failed', {'gone': [], 'kept': []})
+    importlib.import_module('app.camera_lifecycle')._cleanup_camera_runtime_state({'gone'})
+    assert set(ai_near_miss._entries) == set(ai_near_miss._last_submit) == set(second_look._failed) == {'kept'}
+
+
+def test_bulk_camera_save_reads_the_current_settings_inside_the_write_lock(monkeypatch):
+    from app.api import cameras_router
+
+    state = importlib.import_module('app.state')
+
+    class Checked(Exception):
+        pass
+
+    def validate(_payload):
+        assert state._cameras_config_write_lock.locked()
+        raise Checked
+
+    monkeypatch.setattr(cameras_router, 'validate_cameras_settings', validate)
+    with pytest.raises(Checked):
+        cameras_router._persist_and_apply_cameras([], None, None)
+    assert not state._cameras_config_write_lock.locked()

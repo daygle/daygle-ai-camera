@@ -246,7 +246,17 @@ class SubprocessCloudflared:
             name="cloudflared-output",
             daemon=True,
         )
-        self._output_thread.start()
+        try:
+            self._output_thread.start()
+        except RuntimeError:
+            # No more threads. The manager drops this object on a failed start,
+            # so a connector left running could never be stopped again.
+            self._output_thread = None
+            self.stop()
+            process, self._process = self._process, None
+            if process.stdout is not None:
+                process.stdout.close()
+            raise
 
     def _drain_output(self, token: str) -> None:
         """Forward connector output to the application log until it exits."""

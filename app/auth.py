@@ -1021,6 +1021,10 @@ class AuthService:
         new_exp_dt = now_dt + self.session_timeout
         if absolute_dt is not None:
             new_exp_dt = min(new_exp_dt, absolute_dt)
+            if new_exp_dt <= current_exp_dt:
+                # Already at the absolute cap: nothing to extend, so do not
+                # write on every request until the session ends.
+                return effective_dt.isoformat()
         new_expires_at = new_exp_dt.isoformat()
         db.execute(
             "UPDATE user_sessions SET expires_at = ?, last_seen_at = ? WHERE session_token = ?",

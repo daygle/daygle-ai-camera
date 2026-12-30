@@ -170,8 +170,9 @@ def clear_behavioural_state(camera_id: str) -> None:
     """Forget a camera entirely (deletion / config prune).
 
     Same transitional-state reset as a pause transition, but the camera's pause
-    flag is dropped too, so a camera that is later re-added with the same id
-    starts unsuppressed instead of inheriting a stale "paused" verdict.
+    flag, cooldowns and learned baselines (in memory and stored) are dropped
+    too, so a camera that is later re-added with the same id starts unsuppressed
+    and learns its own scene instead of being judged by the previous one's.
     """
     key = str(camera_id)
     try:
@@ -180,6 +181,35 @@ def clear_behavioural_state(camera_id: str) -> None:
     except Exception as exc:  # noqa: BLE001
         logger.debug('Behavioural pause flag reset failed for %s: %s', key, exc)
     reset_behavioural_state(key)
+    prefix = f'{key}|'
+    with _co_presence_lock:
+        _drop_prefixed(_co_presence_state, prefix)
+    now = time.time()
+    now_iso = datetime.now(UTC).isoformat()
+    for lock, load, flush, state, baselines, cooldowns in (
+        (_loiter_lock, _ensure_loiter_loaded_locked, _flush_loiter_baselines_locked,
+         _loiter_state, _loiter_baselines, _loiter_cooldowns),
+        (_time_lock, _ensure_time_loaded_locked, _flush_time_baselines_locked,
+         _time_state, _time_baselines, _time_cooldowns),
+        (_activity_lock, _ensure_activity_loaded_locked, _flush_activity_baselines_locked,
+         _activity_state, _activity_baselines, _activity_cooldowns),
+    ):
+        with lock:
+            # Load first: baselines not read yet this run would otherwise come
+            # back from the database.
+            load()
+            _drop_prefixed(cooldowns, prefix)
+            if _drop_prefixed(baselines, prefix):
+                state['dirty'] = True
+                state['last_flush'] = 0.0
+                flush(now, now_iso)
+
+
+def _drop_prefixed(mapping: dict[str, Any], prefix: str) -> int:
+    stale = [key for key in mapping if key.startswith(prefix)]
+    for key in stale:
+        del mapping[key]
+    return len(stale)
 
 
 def _enabled_zones_with_tripwire(settings: Any) -> list[dict[str, Any]]:

@@ -711,6 +711,15 @@ class RecordingService(RecordingTimelineMixin, RecordingAudioMixin):
             for worker in workers:
                 self._stop_worker(worker, join_timeout=self.CONTINUOUS_WORKER_JOIN_TIMEOUT_SECONDS)
 
+    def has_camera_workers(self, camera_id: str) -> bool:
+        """Whether an ingest or continuous recording belongs to this camera."""
+        camera_key = self._camera_key(camera_id)
+        return (
+            camera_key in self._prebuffer_workers
+            or camera_key in self._continuous_workers
+            or camera_key in self._shared_continuous
+        )
+
     def stop_camera_workers(self, camera_id: str) -> None:
         """Stop the prebuffer and continuous workers for a single camera.
 

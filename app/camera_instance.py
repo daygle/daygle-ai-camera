@@ -67,7 +67,10 @@ def create_camera(settings: dict[str, Any]) -> Any:
     except (TypeError, ValueError):
         fps = None
     stale = settings.get('stale_frame_grabs')
-    return OpenCvStreamCamera(build_stream_url(settings), width=width, height=height, fps=fps, stale_frame_grabs=stale)
+    return OpenCvStreamCamera(
+        build_stream_url(settings), width=width, height=height, fps=fps, stale_frame_grabs=stale,
+        enabled=settings.get('enabled') is not False,
+    )
 
 
 def create_camera_instances(settings_list: list[dict[str, Any]]) -> dict[str, Any]:

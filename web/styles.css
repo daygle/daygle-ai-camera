@@ -4363,6 +4363,10 @@ button.activity-item-action.activity-item-action-false-positive:hover {
   background: var(--success);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 22%, transparent);
 }
+.live-camera-tile-image .live-status-offline::before {
+  background: var(--danger);
+  box-shadow: none;
+}
 .live-camera-tile-info {
   display: flex;
   align-items: center;
