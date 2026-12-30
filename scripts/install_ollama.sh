@@ -28,8 +28,8 @@
 # exits 0 without doing anything.
 set -euo pipefail
 
-VERSION="${DAYGLE_OLLAMA_VERSION:-0.40.16}"
-PINNED_VERSION="0.40.16"
+VERSION="${DAYGLE_OLLAMA_VERSION:-0.40.26}"
+PINNED_VERSION="0.40.26"
 PREFIX="${DAYGLE_OLLAMA_PREFIX:-/usr/local}"
 UNIT_PATH="${DAYGLE_OLLAMA_UNIT_PATH:-/etc/systemd/system/ollama.service}"
 DOWNLOAD_DIR="${DAYGLE_OLLAMA_TMPDIR:-/var/tmp}"
@@ -60,7 +60,7 @@ managed_by_daygle() {
 
 installed_version() {
   if [[ -x "${BINARY}" ]]; then
-    # "ollama version is 0.40.16" (plus a client/server warning when the
+    # "ollama version is 0.40.26" (plus a client/server warning when the
     # server is down); keep just the first version number.
     "${BINARY}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true
   fi
@@ -189,11 +189,11 @@ fi
 case "$(uname -m)" in
   x86_64|amd64)
     ASSET="ollama-linux-amd64.tar.zst"
-    DEFAULT_SHA256="87bfafb2acbc89b2e6a1be0a9043de6aa75fb450696f86bc426e65fc448f788d"
+    DEFAULT_SHA256="af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d"
     ;;
   aarch64|arm64)
     ASSET="ollama-linux-arm64.tar.zst"
-    DEFAULT_SHA256="e45b8e6dcb86cb9f3057396351655079c9a4879b4ced2678c9350d375dcbc224"
+    DEFAULT_SHA256="9be76f2e6c315b9d60b4a4bdcf6620e91bb742ab238f0daffb71a4c8e110aaaa"
     ;;
   *)
     fail "unsupported architecture for Ollama: $(uname -m)"

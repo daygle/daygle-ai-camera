@@ -68,7 +68,7 @@ services:
   # reaches it. Uncomment, plus DAYGLE_OLLAMA_URL above (and drop the
   # "deploy" block on a host without a GPU).
   # ollama:
-  #   image: ollama/ollama:0.40.16
+  #   image: ollama/ollama:0.40.26
   #   container_name: daygle-ollama
   #   restart: unless-stopped
   #   environment:

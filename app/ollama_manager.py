@@ -51,7 +51,7 @@ UNIT_PATH = Path('/etc/systemd/system/ollama.service')
 # Must match DAYGLE_MARKER in scripts/install_ollama.sh.
 DAYGLE_UNIT_MARKER = '# Managed by Daygle AI Camera (scripts/install_ollama.sh)'
 # Must match PINNED_VERSION in scripts/install_ollama.sh.
-PINNED_VERSION = '0.40.16'
+PINNED_VERSION = '0.40.26'
 
 # The download alone is ~1.5 GB; allow for a slow link.
 INSTALL_TIMEOUT_SECONDS = 3600
