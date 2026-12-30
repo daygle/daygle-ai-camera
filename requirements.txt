@@ -142,8 +142,16 @@ onnxscript>=0.7.2,<1.0
 # one change on the ONNX path is the operand order of YOLO12's area attention,
 # a family this app does not offer: yolo12n keeps its weights and its raw output
 # moves by at most 0.0005. fp16 (quantize=16) again not checked.
+# Bumped to 8.4.262 on 2026-12-30 after reading the 8.4.255 -> 8.4.262 wheel
+# diff (new ONNX simplifier and FP16 converter, TensorRT 11, training, .pt2
+# export; needs ultralytics-platform>=0.2.22, so the lock moves that too). Same
+# versions as above, simplify=False, 8.4.255 vs 8.4.262: yolo11n, yolo26n and
+# yolo26l across fp32 and fp16 (quantize=16 on the CPU) and square and
+# widescreen dynamic inputs. NOT byte-identical this time: the detection head
+# orders its nodes differently and dynamic exports gain three shape nodes.
+# Weights are equal and ORT 1.20.1 CPU output is bit-identical on real photos.
 # Re-run that check, and regenerate the lock, whenever this exact pin moves.
-ultralytics==8.4.255
+ultralytics==8.4.262
 # Bumped to the 5.x line on 2026-07-27. Audited every cv2 symbol this repo
 # uses (imdecode/imencode, cvtColor, resize INTER_NEAREST/LINEAR, rectangle,
 # putText/getTextSize, VideoWriter[_fourcc], VideoCapture + CAP_PROP_BUFFERSIZE,
