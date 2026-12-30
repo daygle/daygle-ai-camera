@@ -119,3 +119,29 @@ def test_recording_service_reports_running_workers():
     assert not service.has_camera_workers('gate')
     service._prebuffer_workers[service._camera_key('gate')] = threading.current_thread()
     assert service.has_camera_workers('gate')
+
+
+def test_a_disabled_camera_never_opens_its_stream():
+    camera = app.camera_instance.create_camera(_camera(enabled=False))
+    # /api/status asks for this on every Live page poll.
+    assert camera.get_frame()['stream_url']
+    assert camera._fps_probe_thread is None
+    with pytest.raises(RuntimeError, match='disabled'):
+        camera._open_capture()
+    assert app.camera_instance.create_camera(_camera()).enabled
+
+
+def test_live_snapshot_of_a_disabled_camera_reads_nothing(service, monkeypatch):
+    from fastapi import HTTPException
+
+    router = importlib.import_module('app.api.live_router')
+    monkeypatch.setattr(router, 'require_user', lambda _request: None)
+
+    def read(*_args, **_kwargs):
+        raise AssertionError('read a picture from a disabled camera')
+
+    monkeypatch.setattr(router.direct_frames, 'read', read)
+    with pytest.raises(HTTPException) as error:
+        router.live_snapshot(None, camera_id='gate', width=None, recording_service=service)
+    assert (error.value.status_code, error.value.detail) == (503, 'Camera is disabled.')
+    assert service.calls == []

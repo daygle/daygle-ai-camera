@@ -162,7 +162,9 @@ class OpenCvStreamCamera:
     to pull snapshots for the live view.
     """
 
-    def __init__(self, stream_url: str, width: int = 1280, height: int = 720, fps: int | None = None, stale_frame_grabs: int | None = None) -> None:
+    def __init__(self, stream_url: str, width: int = 1280, height: int = 720, fps: int | None = None, stale_frame_grabs: int | None = None, enabled: bool = True) -> None:
+        # Switched off on the Cameras page: this instance never opens the stream.
+        self.enabled = enabled
         self.stream_url = stream_url
         self.width = width
         self.height = height
@@ -259,7 +261,7 @@ class OpenCvStreamCamera:
 
     def _schedule_fps_probe(self) -> None:
         """Start the cached source-rate probe without blocking status calls."""
-        if self.configured_fps is not None or self.detected_fps is not None:
+        if not self.enabled or self.configured_fps is not None or self.detected_fps is not None:
             return
         now = time.monotonic()
         with self._fps_probe_lock:
@@ -307,6 +309,8 @@ class OpenCvStreamCamera:
         }
 
     def _open_capture(self):
+        if not self.enabled:
+            raise RuntimeError('Camera is disabled.')
         if not self.stream_url:
             raise RuntimeError("ONVIF/RTSP stream URL is not configured.")
         if self._closed:

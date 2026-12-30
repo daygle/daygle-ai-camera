@@ -175,6 +175,9 @@ def live_snapshot(
     require_user(request)
     selected_config = get_camera_config(camera_id)
     resolved_id = str(selected_config.get('id') or camera_id or '')
+    if selected_config.get('enabled') is False:
+        # Neither the last picture from before it was switched off nor a new one.
+        raise HTTPException(status_code=503, detail='Camera is disabled.')
 
     has_stream = bool(resolved_id and build_stream_url(selected_config))
     if has_stream:

@@ -297,6 +297,12 @@ async function refreshFrame() {
     renderCameraGridFrames();
     return;
   }
+  if (selectedCamera.enabled === false) {
+    liveEls.frame.removeAttribute('src');
+    liveEls.status.textContent = 'Camera is switched off';
+    markLiveOffline();
+    return;
+  }
   if (liveEls.frame.dataset.loading === 'true') return;
   liveEls.frame.dataset.loading = 'true';
   const requestedCamera = selectedCamera;
@@ -350,8 +356,9 @@ function renderCameraGridFrames() {
     // One stalled for GRID_FRAME_STALL_MS is given up on.
     const since = Number(image.dataset.loadingSince) || 0;
     if (since && Date.now() - since < GRID_FRAME_STALL_MS) return;
-    image.dataset.loadingSince = String(Date.now());
     const camera = cameras.find((item) => item.id === image.dataset.cameraId);
+    if (camera?.enabled === false) return;
+    image.dataset.loadingSince = String(Date.now());
     image.src = snapshotUrl(camera, gridFrameWidth(image));
   });
 }
@@ -415,6 +422,11 @@ function formatCameraFps(camera) {
   return `${Math.round(fps)} fps`;
 }
 
+function cameraTileMeta(camera) {
+  if (camera.enabled === false) return 'Switched off';
+  return `${formatCameraResolution(camera)} · ${formatCameraFps(camera)}`;
+}
+
 function renderCameraGrid() {
   if (!liveEls.cameraGrid) return;
   const existingIds = Array.from(liveEls.cameraGrid.querySelectorAll('img[data-camera-id]'))
@@ -428,26 +440,22 @@ function renderCameraGrid() {
       const nameEl = tile.querySelector('.live-camera-tile-name');
       if (nameEl) nameEl.textContent = camera.name || camera.id;
       const metaEl = tile.querySelector('.live-camera-tile-meta');
-      if (metaEl) {
-        const res = formatCameraResolution(camera);
-        metaEl.textContent = `${res} · ${formatCameraFps(camera)}`;
-      }
+      if (metaEl) metaEl.textContent = cameraTileMeta(camera);
     });
     renderCameraGridFrames();
     return;
   }
   liveEls.cameraGrid.innerHTML = cameras.map((camera) => {
-    const res = formatCameraResolution(camera);
-    const fps = formatCameraFps(camera);
+    const off = camera.enabled === false;
     return `
       <article class="live-camera-tile">
         <div class="live-camera-tile-image">
-          <img data-camera-id="${escapeHtml(camera.id)}" alt="${escapeHtml(camera.name || camera.id)} live footage" />
-          <div class="live-status live-status-online">LIVE</div>
+          <img data-camera-id="${escapeHtml(camera.id)}" alt="${escapeHtml(camera.name || camera.id)} live footage"${off ? ' hidden' : ''} />
+          <div class="live-status ${off ? 'live-status-offline' : 'live-status-online'}">${off ? 'OFF' : 'LIVE'}</div>
         </div>
         <div class="live-camera-tile-info">
           <div class="live-camera-tile-name">${escapeHtml(camera.name || camera.id)}</div>
-          <div class="live-camera-tile-meta">${escapeHtml(res)} · ${escapeHtml(fps)}</div>
+          <div class="live-camera-tile-meta">${escapeHtml(cameraTileMeta(camera))}</div>
         </div>
       </article>
     `;
