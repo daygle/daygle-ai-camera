@@ -21,6 +21,7 @@ const AI_FORM_DEFAULTS = {
   timeout_seconds: 20,
   describe_alerts: 'off',
   describe_other_events: 'off',
+  describe_sounds: 'off',
 };
 // Alert verification's focus_crop is no longer on this form; the PUT merges
 // onto the stored settings, so its saved value (default on) is kept.

@@ -1057,6 +1057,9 @@ def start_rtsp_recording_capture(
             # An H.265/H.265+ clip gets its browser-playback copy now, in the
             # background, so opening it later does not wait for a conversion.
             schedule_playback_conversion(file_path)
+            from app.ai_verification import submit_sound_descriptions
+
+            submit_sound_descriptions(recording_id)
         except Exception as exc:  # noqa: BLE001 - any capture failure falls back to a generated clip
             if captured_window is not None:
                 # The footage is safe; only its bookkeeping (stored timing,
@@ -1081,6 +1084,10 @@ def start_rtsp_recording_capture(
                 severity='error', details={'event_id': event_id, 'recording_id': recording_id},
             )
             write_generated_fallback()
+            # A sound is described from its clip, and this one shows nothing.
+            for event in _state.database.recording_events(recording_id):
+                if event['metadata'].get('source') == 'sound-detection':
+                    _state.database.merge_event_metadata(int(event['id']), {'clip_placeholder': True})
             write_live_history_detection_track(
                 recording_id, file_path, camera_id,
                 start_capture_ts, start_capture_ts + duration_seconds,

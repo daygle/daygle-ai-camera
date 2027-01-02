@@ -371,6 +371,21 @@ def ffmpeg_decoder_available(codec: str | None) -> bool | None:
     return False
 
 
+def clip_frame_jpeg(file_path: Path, seconds: float) -> bytes | None:
+    """One frame of a recording as a JPEG, ``seconds`` in; None when it can't be read."""
+    ffmpeg = _FFMPEG or shutil.which('ffmpeg')
+    if not ffmpeg:
+        return None
+    command = [ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin', *_recording_input_options(file_path),
+               '-ss', f'{max(0.0, seconds):.2f}', '-i', str(file_path), '-map', '0:v:0', '-frames:v', '1',
+               '-q:v', '3', '-f', 'mjpeg', 'pipe:1']
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 and result.stdout else None
+
+
 def probe_stream_codec(file_path: Path, stream_selector: str) -> str | None:
     if not file_path.exists() or file_path.stat().st_size <= 0:
         return None

@@ -138,13 +138,14 @@ class EventDescriptionsMixin:
     def events_without_description(
         self, *, since: str | None = None, limit: int = 100, before_id: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Newest object events with a snapshot and no description yet (for backfill).
+        """Newest events with a picture and no description yet (for backfill): object
+        events with a snapshot, and sounds in a recording.
 
         ``before_id`` pages further back: only events older than that id.
         """
-        clauses = ["e.snapshot_path IS NOT NULL", "e.snapshot_path != ''",
-                   f"{_DESCRIPTION_JSON} IS NULL",
-                   f"COALESCE(json_extract({_SAFE_METADATA}, '$.source'), '') != 'sound-detection'"]
+        clauses = [f"CASE WHEN COALESCE(json_extract({_SAFE_METADATA}, '$.source'), '') = 'sound-detection' "
+                   "THEN e.recording_id IS NOT NULL ELSE COALESCE(e.snapshot_path, '') != '' END",
+                   f"{_DESCRIPTION_JSON} IS NULL"]
         params: list[Any] = []
         if since:
             clauses.append("e.created_at >= ?")

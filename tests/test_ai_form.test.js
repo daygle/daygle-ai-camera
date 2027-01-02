@@ -59,14 +59,16 @@ test('AI settings submits an empty API key to clear stored credentials', async (
   }
 });
 
-test('AI settings sends alert and other event description choices separately', async () => {
+test('AI settings sends alert, other and sound event description choices separately', async () => {
   const page = await aiPage();
   try {
     page.input('#aiSettingsForm [name="describe_alerts"]', 'both', 'change');
     page.input('#aiSettingsForm [name="describe_other_events"]', 'tags', 'change');
+    page.input('#aiSettingsForm [name="describe_sounds"]', 'description', 'change');
     const payload = await save(page);
     assert.equal(payload.describe_alerts, 'both');
     assert.equal(payload.describe_other_events, 'tags');
+    assert.equal(payload.describe_sounds, 'description');
     assert.equal('describe_events' in payload, false);
   } finally {
     page.close();

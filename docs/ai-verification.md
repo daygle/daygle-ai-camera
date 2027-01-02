@@ -236,17 +236,23 @@ The same model can write one factual sentence about each event's snapshot,
 for example *"A courier in a hi-vis vest leaves a parcel at the front door."*,
 and tag the notable objects in it (*courier*, *hi-vis vest*, *parcel*).
 
-Two settings choose what is written, so alerts and everything else can
-differ (say, a description for alerts and tags only for the rest):
+Three settings choose what is written, so alerts, sounds and everything else
+can differ (say, a description for alerts and tags only for the rest):
 
 - **Alert Events**: events that send a notification. A description is the
   first line of the email and the push notification, replacing "Alert
   triggered: person detected (87%)"; the confidence and other details stay
   below it. An event whose every alert the model rejected counts as an other
   event.
-- **Other Events**: every event that does not alert, described in the
+- **Other Events**: every object or motion event that does not alert, described in the
   background behind alert work. This makes all footage searchable, but uses
   more GPU time: one model call per event.
+- **Sound Events**: sounds such as a dog bark, alerting or not. The model
+  can't hear, and a sound has no snapshot, so it is shown one picture from the
+  recording, a second after the sound, once the clip is saved. That finds what
+  was there even when the detector missed it. One model call per sound; a sound
+  that isn't recorded gets none. Its notification has already gone out by then,
+  and it never fires an AI tag alert.
 
 Each is **Off**, **Tags only**, **Description only** or **Description and
 tags**. Tags only asks for the shortest reply, so it is the quickest and
