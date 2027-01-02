@@ -239,7 +239,7 @@ function renderClipTimeline() {
     appendClipLegendItem(
       'clip-legend-swatch-original-end',
       `${titleCase('Original end')} ${fmtClipSeconds(extensions.originalEnd)}`,
-      'Where the clip would have ended (trigger + Post-event) without the extensions.',
+      'Where the clip would have ended without the extensions.',
     );
   }
   els.clipTimeline.hidden = false;

@@ -150,7 +150,15 @@ from app.event_debounce import (
     clear_live_camera_backoff,
     schedule_live_camera_backoff,
 )
-from app.event_presence import absence_seconds, bind_presence_recording, motion_presence_key, observe_presence, presence_keys
+from app.event_presence import (
+    absence_seconds,
+    bind_presence_recording,
+    claim_first_alerts,
+    motion_presence_key,
+    observe_presence,
+    presence_keys,
+    presence_unrecorded,
+)
 from app.overlap_suppression import (
     DEFAULT_FRAME_ASPECT,
     drop_animals_on_heads,
@@ -2118,10 +2126,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # does not send two alerts. Only the AlertEngine's copy is filtered: the
     # same detections still count for presence (no delayed re-alert while the
     # object stays in view) and for recording.
-    triggered = _state.alerts.process(
-        suppress_co_presence_object_detections(camera_id, alert_detections),
-        rules=zone_rules,
-    )
+    _engine_detections = suppress_co_presence_object_detections(camera_id, alert_detections)
+    triggered = _state.alerts.process(_engine_detections, rules=zone_rules)
     # Zone-rule alerts lead ``triggered``; only those of NEW objects survive
     # the presence gate below (dwell and face alerts carry their own gating).
     _zone_alert_count = len(triggered)
@@ -2209,6 +2215,11 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     matched_labels = [str(detection.get('label')) for detection in alert_detections if detection.get('label')]
     camera_recording_config = _state.camera_event_recording_config(settings)
     frame_capture_time = datetime.fromtimestamp(frame_capture_ts, tz=UTC).isoformat()
+    # A clip stays open as long as what it shows stays on record below, or a
+    # second sighting after the clip ended but before the first is forgotten is
+    # neither a new event nor recorded. Released motion is on record from now,
+    # while its clip is timed from when the motion began.
+    _clip_hold_seconds = _presence_absence + max(0.0, _checked_frame_ts - frame_capture_ts)
     # Presence gate (app.event_presence) - no cooldowns. An object raises one
     # event when it appears and none while it stays in view; another object of
     # the same type raises one when more of that type are in view together than
@@ -2240,10 +2251,23 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         camera_id, _presence_counts, absence=_presence_absence,
         recording_id=active_recording_id(camera_id), boxes=_presence_boxes,
     )
-    # Zone-rule alerts only for the objects that are new this cycle: a person
-    # walking into the cat's footage alerts for the person, not the cat again.
-    # A dwell's own zone-rule alert stays: it carries the dwell's email/push.
-    _alertable_labels = _presence_new | {
+    # An object can go on record where nothing alerts (a zone that only
+    # records) and reach an alert rule later in the same visit: that first match
+    # alerts, or the cat crossing from one zone to the next never would. What a
+    # co-presence alert covered this cycle counts as alerted.
+    _engine_ids = {id(_det) for _det in _engine_detections}
+    claim_first_alerts(camera_id, {
+        _presence_key_of.get(str(_det.get('label') or '').strip().lower(), '')
+        for _det in alert_detections if id(_det) not in _engine_ids
+    })
+    _first_alerts = claim_first_alerts(camera_id, {
+        _presence_key_of.get(str(_alert.get('label') or '').strip().lower(), '')
+        for _alert in triggered[:_zone_alert_count]
+    })
+    # Otherwise zone-rule alerts only for the objects that are new this cycle: a
+    # person walking into the cat's footage alerts for the person, not the cat
+    # again. A dwell's own zone-rule alert stays: it carries the dwell's email/push.
+    _alertable_labels = _presence_new | _first_alerts | {
         str(_dwell.get('label') or '').strip().lower() for _dwell in dwell_detections
     }
     # The alert engine reports one alert per matching detection, so two people
@@ -2270,22 +2294,28 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # per still streak; faces went through the presence gate above), and face
     # recognition usually lands a cycle or two AFTER the event for the person
     # who walked in, so each gets its own event.
-    if not (_presence_new or dwell_detections or _unknown_face_alerts or _known_face_rule_alerts):
+    if not (_presence_new or _first_alerts or dwell_detections or _unknown_face_alerts or _known_face_rule_alerts):
         # Snapshot before extending: the extension retires a stale session itself.
         with _state.active_rtsp_recordings_lock:
             capture_blocked = (
                 camera_id in _state.active_rtsp_recordings
                 or bool(_state.last_rtsp_capture_capped.get(camera_id))
             )
-        extended_recording_id = extend_active_rtsp_recording(camera_id=camera_id, event_time=frame_capture_time, recording_config=camera_recording_config, detections=recording_detections)
+        extended_recording_id = extend_active_rtsp_recording(camera_id=camera_id, event_time=frame_capture_time, recording_config=camera_recording_config, detections=recording_detections, step_seconds=_clip_hold_seconds)
         # Nothing new suppresses duplicate EVENTS, not continuing footage. A
         # capped/frozen capture cannot extend; let a recording-enabled stream
         # create one follow-on event/clip through the normal path below (with
         # no alert: nothing in it is new). With no capture at all, that applies
-        # only when the last clip was cut at its Max Clip ceiling.
+        # only when the last clip was cut at its Max Clip ceiling, or when what
+        # records now was never in a clip: a cat first seen in a zone that only
+        # alerts, then in one that records.
         needs_follow_on = (
             extended_recording_id is None
-            and capture_blocked
+            and (capture_blocked or presence_unrecorded(camera_id, {
+                motion_presence_key(_det) if _det.get('motion_event')
+                else _presence_key_of.get(str(_det.get('label') or '').strip().lower(), '')
+                for _det in recording_detections if _det.get('alert_triggered')
+            }))
             and _camera_has_live_alert_stream(settings)
             and _state.recording_service.should_record(recording_detections, camera_recording_config)[0]
         )
@@ -2351,7 +2381,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             if _orphan:
                 Path(_orphan).unlink(missing_ok=True)
         raise
-    recording_id = attach_event_recording(event_id, event_time, 'rtsp', recording_detections, camera_id=camera_id, recording_config=camera_recording_config)
+    recording_id = attach_event_recording(event_id, event_time, 'rtsp', recording_detections, camera_id=camera_id, recording_config=camera_recording_config, hold_seconds=_clip_hold_seconds)
     if recording_id is not None:
         bind_presence_recording(camera_id, recording_id, seen_since=_presence_cycle_start)
     _cycle_timer.add(STAGE_EVENT, (time.perf_counter() - _event_started) * 1000.0)

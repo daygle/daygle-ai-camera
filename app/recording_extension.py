@@ -203,7 +203,8 @@ def extend_active_rtsp_recording(
     ``reason``/``label`` name what extended it for the playback markers
     (derived from ``detections`` when omitted). ``step_seconds`` overrides the
     configured extension step: the continuation rules in
-    :func:`continue_active_recording` use the shorter post-event time.
+    :func:`continue_active_recording` use the shorter post-event time, and the
+    live pipeline passes how long a sighting stays on record.
     """
     if reason is None:
         reason, derived_label = _extension_reason(detections)
@@ -780,7 +781,15 @@ def attach_event_recording(
     detections: list[dict[str, Any]],
     camera_id: str | None = None,
     recording_config: dict[str, Any] | None = None,
+    hold_seconds: float | None = None,
 ) -> int | None:
+    """Put an event on the camera's active clip, or start a clip for it.
+
+    ``hold_seconds`` keeps the clip open at least that long after
+    ``event_time``. The live pipeline passes how long the event's subject
+    stays on record (app.event_presence): a sighting in that time is not a new
+    event, so it needs this clip still open to be recorded at all.
+    """
     from app.backup import schedule_recordings_retention
     from app.utils import build_stream_url
     from app.config_facades import get_camera_config
@@ -791,6 +800,7 @@ def attach_event_recording(
         extended_recording_id = extend_active_rtsp_recording(
             camera_id=camera_id, event_time=event_time,
             recording_config=recording_config, detections=detections,
+            step_seconds=hold_seconds,
         )
         if extended_recording_id is not None:
             # A recording spans many events: link this event to the active clip
@@ -819,6 +829,7 @@ def attach_event_recording(
             stream_url, metadata, event_id, detections,
             recording_id=recording_id, camera_id=camera_id,
             event_time=event_time, recording_config=recording_config,
+            hold_seconds=hold_seconds,
         )
     else:
         window = _recording_capture_window(metadata)
@@ -841,6 +852,7 @@ def start_rtsp_recording_capture(
     camera_id: str | None = None,
     event_time: str | None = None,
     recording_config: dict[str, Any] | None = None,
+    hold_seconds: float | None = None,
 ) -> None:
     from app.diagnostics import log_camera_diagnostic
     file_path = Path(str(metadata.get('file_path') or ''))
@@ -882,7 +894,9 @@ def start_rtsp_recording_capture(
             if available_pre_seconds < pre_seconds:
                 pre_seconds = max(0, int(available_pre_seconds))
     start_capture_ts = triggered_at.timestamp() - pre_seconds
-    initial_deadline_ts = triggered_at.timestamp() + post_seconds
+    # Minimum Post-Event, or longer when the caller holds the clip open (see
+    # attach_event_recording).
+    initial_deadline_ts = triggered_at.timestamp() + max(float(post_seconds), float(hold_seconds or 0.0))
     try:
         max_clip_seconds = max(1, int(active_config.get('max_clip_seconds', 60)))
     except (TypeError, ValueError, OverflowError):
