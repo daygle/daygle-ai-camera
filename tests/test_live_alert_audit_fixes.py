@@ -356,7 +356,7 @@ def test_motion_alert_does_not_record_when_record_off(tmp_path, monkeypatch):
 
     attached: list[list] = []
 
-    def fake_attach(event_id, event_time, source, detections, camera_id=None, recording_config=None):
+    def fake_attach(event_id, event_time, source, detections, camera_id=None, recording_config=None, hold_seconds=None):
         attached.append(list(detections))
         return 'rec-fake'
     monkeypatch.setattr(_lm, 'attach_event_recording', fake_attach)
