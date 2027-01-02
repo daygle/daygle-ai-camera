@@ -16,7 +16,8 @@ id, but there is still only one cat in view, so it does not alert again.
 
 A key is forgotten once it has been unseen for the absence window (the
 recording's extension step, i.e. how long a clip keeps going after its last
-sighting). That holds even while the clip that first saw the object is still
+sighting; the live pipeline holds a new clip open at least that long too, so a
+sighting that is not a new event always lands in a clip). That holds even while the clip that first saw the object is still
 capturing: an animal that leaves and comes back to the same footage is a new
 sighting, so it raises a new event (linked to the ongoing clip) and its alert
 rule -- including AI verification -- runs again. A subject that stays in view
@@ -218,6 +219,13 @@ def motion_presence_key(detection: dict[str, Any]) -> str:
     """Use a separate presence entry for each motion zone."""
     zone = str(detection.get('zone_id') or detection.get('zone_name') or '').strip()
     return f'motion:{zone}' if zone else 'motion'
+
+
+def presence_unrecorded(camera_id: str, keys: set[str]) -> bool:
+    """Whether any of ``keys`` is on record but has never been in a clip."""
+    with _state.live_event_presence_lock:
+        scope = _state.live_event_presence.get(camera_id) or {}
+        return any(key in scope and scope[key].get('recording_id') is None for key in keys)
 
 
 def bind_presence_recording(camera_id: str, recording_id: int, *, seen_since: float) -> None:

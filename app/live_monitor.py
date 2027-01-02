@@ -150,7 +150,14 @@ from app.event_debounce import (
     clear_live_camera_backoff,
     schedule_live_camera_backoff,
 )
-from app.event_presence import absence_seconds, bind_presence_recording, motion_presence_key, observe_presence, presence_keys
+from app.event_presence import (
+    absence_seconds,
+    bind_presence_recording,
+    motion_presence_key,
+    observe_presence,
+    presence_keys,
+    presence_unrecorded,
+)
 from app.overlap_suppression import (
     DEFAULT_FRAME_ASPECT,
     drop_animals_on_heads,
@@ -2209,6 +2216,11 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     matched_labels = [str(detection.get('label')) for detection in alert_detections if detection.get('label')]
     camera_recording_config = _state.camera_event_recording_config(settings)
     frame_capture_time = datetime.fromtimestamp(frame_capture_ts, tz=UTC).isoformat()
+    # A clip stays open as long as what it shows stays on record below, or a
+    # second sighting after the clip ended but before the first is forgotten is
+    # neither a new event nor recorded. Released motion is on record from now,
+    # while its clip is timed from when the motion began.
+    _clip_hold_seconds = _presence_absence + max(0.0, _checked_frame_ts - frame_capture_ts)
     # Presence gate (app.event_presence) - no cooldowns. An object raises one
     # event when it appears and none while it stays in view; another object of
     # the same type raises one when more of that type are in view together than
@@ -2277,15 +2289,21 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
                 camera_id in _state.active_rtsp_recordings
                 or bool(_state.last_rtsp_capture_capped.get(camera_id))
             )
-        extended_recording_id = extend_active_rtsp_recording(camera_id=camera_id, event_time=frame_capture_time, recording_config=camera_recording_config, detections=recording_detections)
+        extended_recording_id = extend_active_rtsp_recording(camera_id=camera_id, event_time=frame_capture_time, recording_config=camera_recording_config, detections=recording_detections, step_seconds=_clip_hold_seconds)
         # Nothing new suppresses duplicate EVENTS, not continuing footage. A
         # capped/frozen capture cannot extend; let a recording-enabled stream
         # create one follow-on event/clip through the normal path below (with
         # no alert: nothing in it is new). With no capture at all, that applies
-        # only when the last clip was cut at its Max Clip ceiling.
+        # only when the last clip was cut at its Max Clip ceiling, or when what
+        # records now was never in a clip: a cat first seen in a zone that only
+        # alerts, then in one that records.
         needs_follow_on = (
             extended_recording_id is None
-            and capture_blocked
+            and (capture_blocked or presence_unrecorded(camera_id, {
+                motion_presence_key(_det) if _det.get('motion_event')
+                else _presence_key_of.get(str(_det.get('label') or '').strip().lower(), '')
+                for _det in recording_detections if _det.get('alert_triggered')
+            }))
             and _camera_has_live_alert_stream(settings)
             and _state.recording_service.should_record(recording_detections, camera_recording_config)[0]
         )
@@ -2351,7 +2369,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
             if _orphan:
                 Path(_orphan).unlink(missing_ok=True)
         raise
-    recording_id = attach_event_recording(event_id, event_time, 'rtsp', recording_detections, camera_id=camera_id, recording_config=camera_recording_config)
+    recording_id = attach_event_recording(event_id, event_time, 'rtsp', recording_detections, camera_id=camera_id, recording_config=camera_recording_config, hold_seconds=_clip_hold_seconds)
     if recording_id is not None:
         bind_presence_recording(camera_id, recording_id, seen_since=_presence_cycle_start)
     _cycle_timer.add(STAGE_EVENT, (time.perf_counter() - _event_started) * 1000.0)
