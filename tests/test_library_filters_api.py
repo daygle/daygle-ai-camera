@@ -421,3 +421,34 @@ def test_face_entries_that_are_no_objects_do_not_break_filters_or_facets(tmp_pat
         assert face_facet_rows(connection, 'SELECT id FROM events', [])['people'] == [
             {'value': 'id:1', 'name': 'Ann', 'count': 1},
         ]
+
+
+def test_object_recordings_include_a_sound_clip_an_object_walked_into(tmp_path):
+    """A dog barks, then a cat walks in: one clip, started by the sound, that
+    the Object type must still find."""
+    from app.database import EventDatabase
+
+    db = EventDatabase(str(tmp_path / 'sound.sqlite3'))
+
+    def clip(name, source, labels):
+        event_id = add_event(
+            db, created_at='2026-06-01T08:00:00+00:00', source=source, snapshot_path=None, detections=[], metadata={})
+        return db.add_recording(
+            event_id=event_id, camera_id='front', started_at='2026-06-01T08:00:00+00:00',
+            ended_at='2026-06-01T08:01:00+00:00', duration_seconds=60, file_path=str(tmp_path / f'{name}.mp4'),
+            thumbnail_path=None, source='rtsp', created_at='2026-06-01T08:00:00+00:00', labels=labels)
+
+    bark = clip('bark', 'sound', ['dog_bark'])
+    bark_then_cat = clip('bark-cat', 'sound', ['dog_bark'])
+    db.add_recording_labels(bark_then_cat, ['cat'], source='extension')
+    bark_tagged = clip('bark-ai', 'sound', ['dog_bark'])
+    db.add_recording_labels(bark_tagged, ['cat'], source='ai')
+    cat = clip('cat', 'rtsp', ['cat'])
+    cat_then_bark = clip('cat-bark', 'rtsp', ['cat', 'dog_bark'])
+
+    def ids(**kwargs):
+        return {item['id'] for item in db.list_recordings_page(limit=50, **kwargs)[0]}
+
+    assert ids(source_type='object') == {bark_then_cat, cat, cat_then_bark}, 'an AI tag is not a detection'
+    assert ids(source_type='sound') == {bark, bark_then_cat, bark_tagged}
+    assert ids(source_type='object', label='cat') == {bark_then_cat, cat, cat_then_bark}

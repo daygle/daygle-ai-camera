@@ -119,6 +119,7 @@ const WEB_SHARED_GLOBALS = {
   normalizeEmailList: 'readonly',
   recordingDetectionSummary: 'readonly',
   recordingHasMotion: 'readonly',
+  recordingObjectLabels: 'readonly',
   recordingTriggerLabel: 'readonly',
   recordingTriggerType: 'readonly',
   recordingZoneNames: 'readonly',

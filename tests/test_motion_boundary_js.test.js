@@ -159,6 +159,10 @@ test('recordingDetectionSummary: generic trigger labels are filtered out', () =>
 
 test('recordingZoneNames: empty for sounds, deduped for objects', () => {
   assert.deepEqual(plain(recordingZoneNames({ event: { metadata: { source: 'sound-detection' } } })), []);
+  assert.deepEqual(plain(recordingZoneNames({
+    event: { metadata: { source: 'sound-detection' } },
+    events: [{ detections: [] }, { detections: [{ label: 'cat', zone_name: 'Drive' }] }],
+  })), ['Drive'], 'an object that joined a sound clip brings its zone');
   assert.deepEqual(
     plain(recordingZoneNames({ detections: [{ zone_name: 'Drive' }, { zone_name: 'Drive' }, { zone_name: 'Porch' }, {}] })),
     ['Drive', 'Porch'],

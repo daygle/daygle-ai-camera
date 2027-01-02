@@ -484,8 +484,8 @@ function recordingRowHtml(recording) {
     badges = `${continuousPill()}${motionBadge}`;
   } else {
     const summaryBadges = recordingDetectionSummary(recording)
-      .map((d) => detectionPill(d.label, d.confidence, isSound, d.count)
-        + (isSound ? '' : aiDetectionMark(recordingLabelVerdict(recording, d.label)))).join('');
+      .map((d) => detectionPill(d.label, d.confidence, isSound && !d.object, d.count)
+        + (isSound && !d.object ? '' : aiDetectionMark(recordingLabelVerdict(recording, d.label)))).join('');
     // A clip can contain both frame motion and a recognised object. Keep it
     // as an Object Recording, but show the motion intensity separately so
     // the list does not lose one of the event types.
@@ -566,11 +566,8 @@ function renderRecordingDetails(recording) {
       : '';
     detectionBadges = `${continuousPill()}${motionBadge}`;
   } else if (isSound) {
-    detectionLabel = 'Sound';
-    const soundDetections = recordingDetectionSummary(recording);
-    detectionBadges = soundDetections.length
-      ? soundDetections.map((d) => detectionPill(d.label, d.confidence, true, d.count)).join(' ')
-      : 'none';
+    detectionLabel = detections.some((d) => d.object) ? 'Sound & Detections' : 'Sound';
+    detectionBadges = detections.map((d) => detectionPill(d.label, d.confidence, !d.object, d.count)).join(' ') || 'none';
   } else {
     detectionLabel = 'Detections';
     const motionBadge = hasRecordingMotion(recording)
@@ -587,7 +584,7 @@ function renderRecordingDetails(recording) {
   const zoneRow = zones.length
     ? safeHtml`<div><span>Zone</span><strong>${zones.join(', ')}</strong></div>`
     : '';
-  const clipObjects = isSoundRecording(recording) ? [] : recordingDetectionLabels(recording);
+  const clipObjects = isSound ? recordingObjectLabels(recording) : recordingDetectionLabels(recording);
   const detailRows = [
     safeHtml`<div><span>Recording</span><strong>#${recording.id}</strong></div>`,
     safeHtml`<div><span>Event</span><strong>${recording.event_id || 'none'}</strong></div>`,

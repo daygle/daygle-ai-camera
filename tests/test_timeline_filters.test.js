@@ -211,6 +211,22 @@ test('type, label, AI tag, face, alerted-only and keyword filters narrow the day
   assert.deepEqual(matching(sandbox, { q: 'driveway dog' }), []);
 });
 
+test('the Object type also finds an object in a clip a sound started', () => {
+  const sandbox = createSandbox();
+  const found = (recording, type) => {
+    sandbox.__query = { ...vm.runInContext('libraryDefaultQuery()', sandbox), type };
+    sandbox.__recording = recording;
+    return vm.runInContext('matchesTimelineFilters(__recording, __query)', sandbox);
+  };
+  const barkThenCat = { ...sound, labels: ['cat', 'dog_bark'] };
+  assert.equal(found(barkThenCat, 'object'), true);
+  assert.equal(found(barkThenCat, 'sound'), true);
+  assert.equal(found(barkThenCat, 'motion'), false);
+  assert.equal(found({ ...sound, labels: ['dog_bark'], ai_labels: ['cat'] }, 'object'), false, 'an AI tag is not a detection');
+  sandbox.__recording = barkThenCat;
+  assert.equal(vm.runInContext('recordingTriggerSummary(__recording)', sandbox), '🔊 dog_bark', 'the cat did not trigger it');
+});
+
 test('Detected, AI Tag and Face options come from the loaded day', () => {
   const sandbox = createSandbox();
   sandbox.__recordings = [person, motion, sound];

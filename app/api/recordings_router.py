@@ -152,7 +152,7 @@ def recordings(
     started_after: str | None = Query(None, description='ISO timestamp; include recordings started at or after this time.'),
     started_before: str | None = Query(None, description='ISO timestamp; include recordings started at or before this time.'),
     sort: str = Query('newest', pattern='^(newest|oldest)$', description='Sort order by started_at. Default: newest.'),
-    source_type: str | None = Query(None, pattern='^(sound|object)$', description='Filter by recording type: sound or object.'),
+    source_type: str | None = Query(None, pattern='^(sound|object)$', description='Filter by recording type: sound (started by a sound) or object (every other clip, and a sound one with an object in it).'),
     face: str | None = Query(None, max_length=200, description='Recognised face: any, unknown, id:<person_id> or name:<name>.'),
     q: str | None = Query(None, max_length=300, description='Keywords; every word must be the recording or event id or appear in the camera, a label, or a linked event (zone, AI tag/description, face name).'),
     false_positive: str | None = Query(None, pattern='^(only|hide)$', description='False positives: only to list just them, hide to leave them out.'),
