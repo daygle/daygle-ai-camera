@@ -413,7 +413,7 @@ function recordingTriggerSummary(recording) {
   // percentages are intentionally omitted on the timeline page; users
   // review exact confidence in the detail pills below the player instead.
   const labelSummary = recordingDetectionSummary(recording)
-    .filter((d) => d.confidence > 0)
+    .filter((d) => d.confidence > 0 && !d.object)
     .map((d) => titleCase(d.label))
     .join(' / ');
   if (labelSummary) return labelSummary;
@@ -512,7 +512,9 @@ function recordingAiTags(recording) {
 }
 
 function matchesTimelineFilters(recording, query) {
-  if (query.type && query.type !== 'all' && recordingKind(recording) !== query.type) return false;
+  if (query.type && query.type !== 'all' && recordingKind(recording) !== query.type
+    // A clip a sound started can hold an object too, as on the Recordings page.
+    && !(query.type === 'object' && isSoundRecording(recording) && recordingObjectLabels(recording).length)) return false;
   if (query.label && !recordingHasLabel(recording, query.label)) return false;
   if (query.ai_tag && !recordingAiTags(recording).has(query.ai_tag)) return false;
   if (query.face && !matchesFaceFilter(collectRecordingFaceIdentities(recording), query.face)) return false;
@@ -790,13 +792,13 @@ function partitionRecordingsForKeys(recordings) {
     }
     const isSound = isSoundRecording(recording);
     // recordingDetectionSummary returns one entry per unique label already
-    // (the sound class for sounds; every detected object for object clips),
+    // (every sound and detected object in the clip),
     // with generic trigger words filtered out. Fall back to the type label
     // for the rare label-less clip (e.g. a continuous recording).
     const summary = recordingDetectionSummary(recording);
-    const labels = summary.length ? summary.map((entry) => entry.label) : [recordingTypeLabel(recording)];
-    labels.forEach((rawLabel) => {
-      const label = String(rawLabel || '').toLowerCase();
+    const entries = summary.length ? summary : [{ label: recordingTypeLabel(recording) }];
+    entries.forEach((entry) => {
+      const label = String(entry.label || '').toLowerCase();
       if (!label) return;
       // Classify each label independently: a sound-class label (e.g. Dog
       // Bark, Car Alarm) is always a sound chip even when it rides on an
@@ -804,7 +806,7 @@ function partitionRecordingsForKeys(recordings) {
       // Keying the whole chip off isSoundRecording() alone let a sound
       // label leak in as a second "object" chip - the recurring Dog Bark
       // legend duplicate.
-      if (isSound || isSoundLabel(label)) {
+      if ((isSound && !entry.object) || isSoundLabel(label)) {
         // Per-class colour key: Dog Bark, Car Alarm, Siren each get
         // their own hash-derived swatch colour instead of all sharing a
         // single reserved purple, so a user scanning the sounds day track
@@ -1062,10 +1064,8 @@ function renderRecordingDetails(recording) {
       : '';
     detectionBadges = `${continuousPill()}${motionBadge}`;
   } else if (isSound) {
-    detectionLabel = 'Sound';
-    detectionBadges = detections.length
-      ? detections.map((d) => detectionPill(d.label, d.confidence, true, d.count)).join(' ')
-      : 'none';
+    detectionLabel = detections.some((d) => d.object) ? 'Sound & Detections' : 'Sound';
+    detectionBadges = detections.map((d) => detectionPill(d.label, d.confidence, !d.object, d.count)).join(' ') || 'none';
   } else {
     detectionLabel = 'Detections';
     const motionBadge = recordingHasMotion(recording)

@@ -1485,6 +1485,19 @@ function isSoundRecording(recording) {
   return recording?.event?.metadata?.source === 'sound-detection';
 }
 
+// The detected objects a clip holds, whatever started it: its stored labels
+// (or its events' detections on a clip without any), less trigger words and
+// sounds. AI tags are reported apart and never count.
+function recordingObjectLabels(recording) {
+  const stored = Array.isArray(recording?.labels) && recording.labels.length
+    ? recording.labels
+    : (Array.isArray(recording?.events) ? recording.events : [])
+      .flatMap((event) => (Array.isArray(event?.detections) ? event.detections : []).map((d) => d?.label));
+  return [...new Set(stored
+    .map((label) => String(label || '').trim().toLowerCase())
+    .filter((label) => label && !GENERIC_TRIGGER_LABELS.has(label) && !isSoundLabel(label)))];
+}
+
 function recordingTriggerType(recording) {
   return String(recording.trigger_type || 'motion').trim().toLowerCase() || 'motion';
 }
@@ -1494,13 +1507,17 @@ function recordingTriggerLabel(recording) {
 }
 
 function recordingZoneNames(recording) {
-  if (isSoundRecording(recording)) return [];
   const names = new Set();
   const remember = (detection) => {
+    if (isSoundLabel(detection?.label)) return;
     const zoneName = String(detection?.zone_name || '').trim();
     if (zoneName) names.add(zoneName);
   };
   for (const d of (recording.detections || [])) remember(d);
+  // A sound has no zone, but an object that joined its clip may.
+  if (isSoundRecording(recording)) {
+    for (const event of (recording.events || [])) (event?.detections || []).forEach(remember);
+  }
   // The live detection track (recording.track, loaded for the playback modal
   // and timeline) can carry zone names for objects detected after the trigger
   // event. Fold those in so the playback-card Zone row is complete even when
@@ -1512,13 +1529,22 @@ function recordingZoneNames(recording) {
 }
 
 // Returns an array of { label, confidence } sorted by confidence descending.
-// Sound recordings collapse to their single class label; object recordings
-// surface one entry per unique detected label (deduped via recording.labels
-// and the live track), each carrying its best-seen confidence.
+// One entry per unique detected label (deduped via recording.labels and the
+// live track), each carrying its best-seen confidence. A clip a sound started
+// lists its sounds first, then any object seen in it (marked ``object``).
 function recordingDetectionSummary(recording) {
   if (isSoundRecording(recording)) {
-    return soundDetectionSummary(recording);
+    return [
+      ...soundDetectionSummary(recording),
+      ...objectDetectionSummary(recording)
+        .filter((entry) => !isSoundLabel(entry.label))
+        .map((entry) => ({ ...entry, object: true })),
+    ];
   }
+  return objectDetectionSummary(recording);
+}
+
+function objectDetectionSummary(recording) {
   // Build best-confidence map from the saved event detections and, when
   // present, the clip's live detection track. Multi-object recordings can pick
   // up additional labels while the clip is extended; those labels are persisted
@@ -1547,6 +1573,12 @@ function recordingDetectionSummary(recording) {
   // per-event (not per raw detection) keeps the multiplier meaningful -- a
   // frame-by-frame track would otherwise inflate it into the hundreds.
   const eventCounts = labelEventCounts(recording);
+  if (isSoundRecording(recording)) {
+    // Its own detections are the sound event's; objects joined the clip later.
+    for (const event of (Array.isArray(recording.events) ? recording.events : [])) {
+      for (const d of (Array.isArray(event?.detections) ? event.detections : [])) rememberBest(d);
+    }
+  }
   // Use recording.labels as the authoritative label list when available.
   const authLabels = Array.isArray(recording.labels) && recording.labels.length
     ? recording.labels.map((l) => String(l || '').trim().toLowerCase()).filter((l) => l && !GENERIC_TRIGGER_LABELS.has(l))
@@ -1606,6 +1638,8 @@ function soundDetectionSummary(recording) {
       for (const d of soundDetections) add(d.label, d.confidence);
       continue;
     }
+    // An object that joined the clip is not a sound.
+    if (detections.length) continue;
     const meta = event?.metadata || {};
     const label = meta.class_label || meta.label || event?.trigger_label;
     if (label) add(label, typeof meta.confidence === 'number' ? meta.confidence : null);
@@ -2702,7 +2736,7 @@ window.daygleUi = {
   isGenericTriggerLabel, GENERIC_TRIGGER_LABELS,
   isMotionOnlyRecording, isContinuousOnlyRecording, motionConfidenceFor, motionFractionFor, recordingHasMotion,
   // Shared recording readers (recordings list + timeline).
-  isSoundRecording, recordingTriggerType, recordingTriggerLabel, recordingZoneNames, recordingDetectionSummary, cameraLabel,
+  isSoundRecording, recordingObjectLabels, recordingTriggerType, recordingTriggerLabel, recordingZoneNames, recordingDetectionSummary, cameraLabel,
   renderTimeSelect, timeSelectValue, setTimeSelectValue,
   // Logs (audit + camera-log share these)
   formatLogTime, LOG_PAGE_SIZE,

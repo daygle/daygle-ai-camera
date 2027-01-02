@@ -27,7 +27,7 @@ import app.state as _state
 from app.ai_verification import (
     VerificationError,
     VisionVerifier,
-    describe_mode,
+    describes_events,
     effective_ai_verification_settings,
 )
 from app.diagnostics import log_ai_diagnostic
@@ -239,7 +239,7 @@ def plan_with_keywords(query: str, now_utc: datetime) -> dict[str, Any]:
 
 
 def model_available(settings: dict[str, Any]) -> bool:
-    return describe_mode(settings) != 'off'
+    return describes_events(settings)
 
 
 def search_events(

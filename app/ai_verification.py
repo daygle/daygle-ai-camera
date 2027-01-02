@@ -35,6 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, UTC
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
@@ -99,6 +100,9 @@ DEFAULT_AI_VERIFICATION_SETTINGS: dict[str, Any] = {
     # Cameras with AI tag alert rules always get what their rules match on.
     'describe_alerts': 'off',
     'describe_other_events': 'off',
+    # The same for sound events, from a picture out of the clip the sound is
+    # in (a sound has no snapshot), once that clip is saved.
+    'describe_sounds': 'off',
 }
 
 _MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -259,7 +263,7 @@ def validate_ai_verification_settings(payload: dict[str, Any]) -> dict[str, Any]
         raise _bad('timeout_seconds must be an integer between 3 and 120.')
     settings['timeout_seconds'] = timeout
 
-    for key in ('describe_alerts', 'describe_other_events'):
+    for key in ('describe_alerts', 'describe_other_events', 'describe_sounds'):
         content = str(settings[key] or 'off').strip().lower()
         if content not in DESCRIBE_CONTENTS:
             raise _bad(f"{key} must be 'off', 'tags', 'description' or 'both'.")
@@ -280,8 +284,17 @@ def _resolve_content(settings: dict[str, Any], key: str) -> str:
     return content if content in DESCRIBE_CONTENTS else 'off'
 
 
+def is_sound_event(event: dict[str, Any] | None) -> bool:
+    return ((event or {}).get('metadata') or {}).get('source') == 'sound-detection'
+
+
+def describes_events(settings: dict[str, Any]) -> bool:
+    """Whether the settings describe any kind of event, sounds included."""
+    return describe_mode(settings) != 'off' or _resolve_content(settings, 'describe_sounds') != 'off'
+
+
 def describe_mode(settings: dict[str, Any]) -> str:
-    """Which events go to the model: 'all' (any event can be described),
+    """Which object events go to the model: 'all' (any event can be described),
     'alerts' (only events that alert) or 'off'."""
     if _resolve_content(settings, 'describe_other_events') != 'off':
         return 'all'
@@ -316,8 +329,11 @@ def camera_describe_content(camera_id: Any, settings: dict[str, Any], *, alerted
     With ``event`` (its detections are what matter), only the rules whose
     zone the event is in count: an event outside every rule's zone could
     fire none, so it costs no model call the settings did not ask for.
-    Without it, every rule on the camera counts.
+    Without it, every rule on the camera counts. A sound is in no zone, so it
+    has its own setting and no rule.
     """
+    if is_sound_event(event):
+        return _resolve_content(settings, 'describe_sounds') if _camera_in_scope(camera_id, settings) else 'off'
     content = _resolve_content(settings, 'describe_alerts' if alerted else 'describe_other_events')
     if not _camera_in_scope(camera_id, settings):
         content = 'off'
@@ -787,6 +803,39 @@ def _read_snapshot(event: dict[str, Any]) -> bytes | None:
         return None
 
 
+def _sound_clip(event: dict[str, Any]) -> tuple[Path, float] | None:
+    """The saved clip a sound event is in and how far into it the sound was
+    heard, or None (not recorded, not saved yet, or only a placeholder)."""
+    from app.media_utils import safe_storage_path
+    from app.utils import _parse_iso_datetime
+
+    if not event.get('recording_id') or (event.get('metadata') or {}).get('clip_placeholder'):
+        return None
+    recording = _state.database.get_recording(int(event['recording_id']))
+    clip = safe_storage_path((recording or {}).get('file_path'))
+    heard = _parse_iso_datetime(event.get('created_at'))
+    started = _parse_iso_datetime((recording or {}).get('started_at'))
+    try:
+        if clip is None or heard is None or started is None or not clip.is_file() or not clip.stat().st_size:
+            return None
+    except OSError:
+        return None
+    # A second later, so what made the sound has come into view; never past
+    # the last of the footage.
+    last = max(0.0, float((recording or {}).get('duration_seconds') or 0) - 0.5)
+    return clip, min(last, max(0.0, (heard - started).total_seconds() + 1.0))
+
+
+def _event_picture(event: dict[str, Any]) -> bytes | None:
+    """What to describe an event from: its snapshot, or for a sound a frame of its clip."""
+    if not is_sound_event(event):
+        return _read_snapshot(event)
+    from app.media_utils import clip_frame_jpeg
+
+    clip = _sound_clip(event)
+    return clip_frame_jpeg(*clip) if clip else None
+
+
 # ---------------------------------------------------------------------------
 # Verification flow
 # ---------------------------------------------------------------------------
@@ -1087,9 +1136,9 @@ def describe_event(
     slow request does not stop the model working on it, so a short timeout
     only wastes the answer and delays the next request.
     """
-    image = _read_snapshot(event)
+    image = _event_picture(event)
     if image is None:
-        raise VerificationError('no snapshot to describe')
+        raise VerificationError('no picture to describe')
     started = time.monotonic()
     detections = event.get('detections') or []
     labels = _object_labels(detections)
@@ -1215,7 +1264,8 @@ def _describe_and_store_claimed(
         note_tag_evidence(event_id, event, model_tags)
     except Exception:  # noqa: BLE001 - a hint; never break the description path
         logger.warning('Could not weigh AI tags for event %s', event_id, exc_info=True)
-    if evaluate_rules:
+    # A sound is described after its clip ends, too late and in no zone for an alert.
+    if evaluate_rules and not is_sound_event(event):
         from app.ai_tag_alerts import evaluate_event
 
         evaluate_event(event_id, {**event, 'id': event_id}, {**record, 'tags': model_tags})
@@ -1497,17 +1547,20 @@ def describe_only(event_id: int, camera_name: str = '', camera_id: Any = None) -
 
 
 def submit_event_description(event_id: int, *, camera_id: Any = None, camera_name: str = '',
-                             detections: list[dict[str, Any]] | None = None) -> bool:
+                             detections: list[dict[str, Any]] | None = None,
+                             event: dict[str, Any] | None = None) -> bool:
     """Queue a background description for an event without alerts.
 
     Only when other events are described for its camera, behind alert work
     (lower priority), and never blocking the live monitor: when the AI pool's
     queue is full the event is left for the catch-up below, which describes
     it once the model is idle. ``detections`` (the event's) let an event in
-    no AI tag rule's zone skip the queue when the settings describe nothing.
+    no AI tag rule's zone skip the queue when the settings describe nothing;
+    ``event`` is the stored event instead, for a sound.
     """
     settings = effective_ai_verification_settings()
-    event = {'detections': detections} if detections is not None else None
+    if event is None and detections is not None:
+        event = {'detections': detections}
     if camera_describe_content(camera_id, settings, alerted=False, event=event) == 'off':
         return False
     from app.postprocess_pool import PRIORITY_BACKGROUND, verification_pool
@@ -1519,6 +1572,29 @@ def submit_event_description(event_id: int, *, camera_id: Any = None, camera_nam
     if not queued:
         start_description_catch_up()
     return queued
+
+
+def submit_sound_descriptions(recording_id: int) -> int:
+    """Queue a description for each sound event in a clip that was just saved.
+
+    Never raises: the clip is finished and nothing waits on this. Returns how
+    many were queued.
+    """
+    try:
+        settings = effective_ai_verification_settings()
+        if _resolve_content(settings, 'describe_sounds') == 'off':
+            return 0
+        queued = 0
+        for event in _state.database.recording_events(int(recording_id)):
+            if is_sound_event(event):
+                metadata = event['metadata']
+                queued += submit_event_description(
+                    int(event['id']), camera_id=metadata.get('camera_id'),
+                    camera_name=str(metadata.get('camera_name') or ''), event=event)
+        return queued
+    except Exception:  # noqa: BLE001 - see above
+        logger.exception('Could not queue AI descriptions for the sounds in recording %s', recording_id)
+        return 0
 
 
 # ---------------------------------------------------------------------------
@@ -1572,7 +1648,10 @@ def _run_catch_up(idle_poll_seconds: float = 1.0) -> None:
 
 
 def _catch_up_describes(event: dict[str, Any], settings: dict[str, Any]) -> bool:
-    return event_describe_content(event, settings) != 'off'
+    if event_describe_content(event, settings) == 'off':
+        return False
+    # A sound waits for its clip to be saved.
+    return not is_sound_event(event) or _sound_clip(event) is not None
 
 
 def _undescribed_events(since: str):
@@ -1795,7 +1874,7 @@ def start_description_backfill(hours: int, *, limit: int = MAX_BACKFILL_EVENTS) 
     are switched off. Returns the status (``running`` is False if nothing to do).
     """
     settings = effective_ai_verification_settings()
-    if describe_mode(settings) == 'off':
+    if not describes_events(settings):
         raise VerificationError('turn on event descriptions first')
     since = (datetime.now(UTC) - timedelta(hours=max(1, int(hours)))).isoformat()
     with _backfill_lock:
@@ -1840,7 +1919,7 @@ def _run_backfill(events: list[dict[str, Any]]) -> None:
             while _ai_pool_busy() or model_cooling_down():
                 time.sleep(0.5)
             settings = effective_ai_verification_settings()
-            if describe_mode(settings) == 'off':
+            if not describes_events(settings):
                 break
             if not _catch_up_describes(event, settings):
                 continue

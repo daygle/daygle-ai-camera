@@ -101,3 +101,48 @@ test('Saved Videos lists protected clips from all dates and refreshes after unsa
     page.close();
   }
 });
+
+// A dog barks, then a cat walks into the clip the bark started. ``labels`` and
+// ``events`` are what the server sends; a sound event carries no detections.
+const barkThenCat = {
+  id: 81, event_id: 12, trigger_type: 'alert', trigger_label: 'dog_bark', media_ready: true,
+  started_at: new Date().toISOString(), duration_seconds: 70,
+  labels: ['cat', 'dog_bark'], label_confidences: { cat: 0.9, dog_bark: 0.8 },
+  event: { id: 12, metadata: { source: 'sound-detection', label: 'dog_bark', class_label: 'Dog Bark', confidence: 0.8 } },
+  detections: [],
+  events: [
+    { id: 12, metadata: { source: 'sound-detection', label: 'dog_bark', class_label: 'Dog Bark', confidence: 0.8 }, detections: [] },
+    { id: 13, metadata: { source: 'live-stream', ai_description: { text: 'A cat crosses the lawn.', tags: ['cat', 'garden'] } }, detections: [{ label: 'cat', confidence: 0.9 }] },
+  ],
+};
+
+test('a clip a sound started also lists the object seen in it', async () => {
+  const page = await loadPage('recordings.html', {
+    api: { ...libraryApi, 'GET /api/recordings': { items: [barkThenCat] } },
+  });
+  try {
+    const pills = (root) => [...page.window.document.querySelectorAll(`${root} .detection`)]
+      .map((pill) => [pill.classList.contains('detection-sound'), pill.textContent.replace('🔊', '').trim()]);
+    const expected = [[true, 'Dog Bark · 80%'], [false, 'Cat · 90%']];
+    assert.deepEqual(pills('[data-recording-row="81"]'), expected, 'the sound first, and the cat is not drawn as a sound');
+    assert.match(page.$('[data-recording-row="81"]').textContent, /Sound Recording/);
+    assert.match(page.$('[data-recording-row="81"]').innerHTML, /A cat crosses the lawn\./, 'the AI description comes from the event that has one');
+    page.window.renderRecordingDetails(barkThenCat);
+    assert.deepEqual(pills('#recordingDetails'), expected);
+    const details = Object.fromEntries([...page.window.document.querySelectorAll('#recordingDetails > div')]
+      .map((row) => [row.querySelector('span').textContent, row.querySelector('strong').textContent]));
+    assert.equal(details['Objects in Clip'], 'Cat');
+    assert.equal(details.Trigger, 'Dog Bark');
+
+    page.window.renderRecordingDetails({ ...barkThenCat, ai_labels: ['garden'] });
+    assert.match(page.$('#recordingDetails').textContent, /AI TagsGarden/i);
+
+    const barkOnly = { ...barkThenCat, labels: ['dog_bark'], events: [barkThenCat.events[0]] };
+    page.window.renderRecordingDetails(barkOnly);
+    assert.deepEqual(pills('#recordingDetails'), [[true, 'Dog Bark · 80%']]);
+    assert.doesNotMatch(page.$('#recordingDetails').textContent, /Objects in Clip/);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    page.close();
+  }
+});

@@ -169,7 +169,7 @@
         <div class="settings-section-icon" aria-hidden="true">💬</div>
         <div>
           <h2>Descriptions &amp; Search</h2>
-          <p class="settings-section-subtitle">The model writes a one-sentence description of events and/or tags notable objects (e.g. ladder, parcel), set separately for alert events and all other events. Descriptions lead your email and push notifications, show in the Events list, and make footage searchable in plain English on the <a href="/events">Events</a> page.</p>
+          <p class="settings-section-subtitle">The model writes a one-sentence description of events and/or tags notable objects (e.g. ladder, parcel), set separately for alert events, sound events and all other events. Descriptions lead your email and push notifications, show in the Events list, and make footage searchable in plain English on the <a href="/events">Events</a> page.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -189,8 +189,16 @@
             <option value="description">Description Only</option>
             <option value="both">Description and Tags</option>
           </select></label>
+        <label>
+          <span>Sound Events <span class="info-tip" role="img" data-tip="What the model writes for sound events (e.g. a dog bark), from one picture of the recording just after the sound, once the clip is saved. One request per sound, in the background; needs Record on for the sound. Default: Off" title="What the model writes for sound events (e.g. a dog bark), from one picture of the recording just after the sound, once the clip is saved. One request per sound, in the background; needs Record on for the sound. Default: Off" tabindex="0" aria-label="Help: What the model writes for sound events (e.g. a dog bark), from one picture of the recording just after the sound, once the clip is saved. One request per sound, in the background; needs Record on for the sound. Default: Off"></span></span>
+          <select name="describe_sounds">
+            <option value="off">Off</option>
+            <option value="tags">Tags Only</option>
+            <option value="description">Description Only</option>
+            <option value="both">Description and Tags</option>
+          </select></label>
         <fieldset class="ai-verification-cameras">
-          <legend>Cameras <span class="info-tip" role="img" data-tip="Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described." title="Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described." tabindex="0" aria-label="Help: Cameras whose events are described (per Alert Events and Other Events). None ticked = all cameras. Cameras with an AI tag alert are always described."></span></legend>
+          <legend>Cameras <span class="info-tip" role="img" data-tip="Cameras whose events are described (per Alert Events, Other Events and Sound Events). None ticked = all cameras. Cameras with an AI tag alert are always described." title="Cameras whose events are described (per Alert Events, Other Events and Sound Events). None ticked = all cameras. Cameras with an AI tag alert are always described." tabindex="0" aria-label="Help: Cameras whose events are described (per Alert Events, Other Events and Sound Events). None ticked = all cameras. Cameras with an AI tag alert are always described."></span></legend>
           <div id="aiCameras" class="ai-verification-camera-list"><span class="muted">Loading cameras…</span></div>
         </fieldset>
       </div>
@@ -207,7 +215,7 @@
         <button id="aiBackfillBtn" class="secondary" type="button">Describe Past Events</button>
         <span id="aiBackfillStatus" class="muted" aria-live="polite"></span>
       </div>
-      <p class="muted ai-page-note">Save <strong>Alert Events</strong> and <strong>Other Events</strong> first; past events use the saved settings.</p>
+      <p class="muted ai-page-note">Save <strong>Alert Events</strong>, <strong>Other Events</strong> and <strong>Sound Events</strong> first; past events use the saved settings.</p>
       <div class="button-row">
         <button type="submit">Save</button>
       </div>

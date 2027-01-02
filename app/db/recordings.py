@@ -368,7 +368,16 @@ class RecordingsMixin:
             if source_type == 'sound':
                 conditions.append("EXISTS (SELECT 1 FROM events e WHERE e.id = r.event_id AND e.source = 'sound')")
             elif source_type == 'object':
-                conditions.append("(r.event_id IS NULL OR NOT EXISTS (SELECT 1 FROM events e WHERE e.id = r.event_id AND e.source = 'sound'))")
+                # A clip a sound started counts too when an object was detected
+                # in it: a cat must not be missed because a dog barked first.
+                from app.sound_detector import SOUND_CLASSES
+                not_objects = sorted({*GENERIC_TRIGGER_LABELS, *SOUND_CLASSES})
+                conditions.append(
+                    "(r.event_id IS NULL OR NOT EXISTS (SELECT 1 FROM events e WHERE e.id = r.event_id AND e.source = 'sound')"
+                    " OR EXISTS (SELECT 1 FROM recording_labels ol WHERE ol.recording_id = r.id AND ol.source != 'ai'"
+                    f" AND ol.label NOT IN ({','.join('?' * len(not_objects))})))"
+                )
+                params.extend(not_objects)
             for extra in (
                 recording_query_condition('r', query),
                 recording_face_condition('r', face),
@@ -456,6 +465,11 @@ class RecordingsMixin:
         with self.connect() as db:
             row = db.execute("SELECT * FROM recordings WHERE id = ?", (recording_id,)).fetchone()
             return self._recording_with_event(db, row) if row else None
+
+    def recording_events(self, recording_id: int) -> list[dict[str, Any]]:
+        """Every event linked to a recording, oldest first, with its detections."""
+        with self.connect() as db:
+            return self._events_for_recordings(db, [int(recording_id)]).get(int(recording_id), [])
 
     def update_recording_timing(self, recording_id: int, *, ended_at: str, duration_seconds: float, started_at: str | None = None) -> bool:
         # Normalise timestamps to canonical UTC ``+00:00`` before binding
