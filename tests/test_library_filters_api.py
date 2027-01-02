@@ -452,3 +452,32 @@ def test_object_recordings_include_a_sound_clip_an_object_walked_into(tmp_path):
     assert ids(source_type='object') == {bark_then_cat, cat, cat_then_bark}, 'an AI tag is not a detection'
     assert ids(source_type='sound') == {bark, bark_then_cat, bark_tagged}
     assert ids(source_type='object', label='cat') == {bark_then_cat, cat, cat_then_bark}
+
+
+def test_an_object_that_joins_a_sound_clip_gives_the_recording_its_ai_tags(tmp_path, monkeypatch):
+    """Sounds are never described, so a clip with both a sound and an object
+    gets its AI tags from the object's event, whichever started the clip."""
+    from app import ai_verification
+    from app.database import EventDatabase
+
+    db = EventDatabase(str(tmp_path / 'tags.sqlite3'))
+    monkeypatch.setattr(ai_verification._state, 'database', db)
+    for starter in ('sound', 'rtsp'):
+        events = {
+            source: add_event(
+                db, created_at='2026-06-01T08:00:00+00:00', source=source, snapshot_path=None,
+                detections=[_det('cat')] if source == 'rtsp' else [], metadata={'camera_id': 'front'})
+            for source in ('sound', 'rtsp')
+        }
+        recording_id = db.add_recording(
+            event_id=events[starter], camera_id='front', started_at='2026-06-01T08:00:00+00:00',
+            ended_at='2026-06-01T08:01:00+00:00', duration_seconds=60, file_path=str(tmp_path / f'{starter}.mp4'),
+            thumbnail_path=None, source='rtsp', created_at='2026-06-01T08:00:00+00:00', labels=['cat', 'dog_bark'])
+        for event_id in events.values():
+            db.set_event_recording(event_id, recording_id)
+        ai_verification._describe_and_store(
+            db.get_event(events['rtsp']), events['rtsp'], {}, 'Front', evaluate_rules=False,
+            record={'text': 'A cat on the lawn.', 'tags': ['cat', 'garden'], 'created_at': '2026-06-01T08:00:05+00:00'})
+        found = next(item for item in db.list_recordings_page(limit=50)[0] if item['id'] == recording_id)
+        assert found['ai_labels'] == ['garden'], 'a tag naming a detected object is listed as the detection'
+        assert recording_id in {item['id'] for item in db.list_recordings_page(limit=50, ai_tag='garden')[0]}

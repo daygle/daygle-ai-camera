@@ -145,11 +145,13 @@ function recordingDetectionLabels(recording) {
 }
 
 // The local model's plain-English write-up for a clip is stored on the event
-// that triggered it, not on the recording row -- the recording keeps only the
-// derived ai_labels. Show it as an info-tip bubble so a full sentence does not
+// it is about, not on the recording row -- the recording keeps only the derived
+// ai_labels. Use the triggering event's, else the first one written for an
+// event that joined the clip (a sound that started it never has one). Show it as an info-tip bubble so a full sentence does not
 // stretch every row of the list.
 function recordingDescriptionTip(recording) {
-  return aiDescriptionTip(recording.event?.metadata?.ai_description?.text);
+  return aiDescriptionTip([recording.event, ...(recording.events || [])]
+    .map((event) => event?.metadata?.ai_description?.text).find(Boolean));
 }
 
 function recordingDisplayTrigger(recording) {
