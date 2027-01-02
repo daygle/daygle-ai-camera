@@ -7,6 +7,9 @@ Decides when a detection is a NEW event without cooldown timers:
 * A second object of the same type raises its own event when it is in view
   together with the first one (the count of that type seen at once rises).
 * An object of a different type raises its own event straight away.
+* An object first seen where no alert rule covers it (a zone that only records)
+  raises one more event when it first matches an alert rule: it has never
+  alerted (``claim_first_alerts``).
 
 Each ``key`` (a label such as ``cat``, or a face key such as ``person:<id>``)
 keeps the most objects of that key seen together (``high``). A cycle that sees
@@ -189,6 +192,7 @@ def reopen_rejected(camera_id: str, labels: set[str], *, recording_id: int | Non
                 continue
             entry['high'] = 0
             entry['pending_cycles'] = 0
+            entry['alerted'] = False
             entry['reopened'] = True
             reopened.add(key)
     return reopened
@@ -209,7 +213,7 @@ def claim_presence(camera_id: str, key: str, *, recording_id: int | None = None,
         entry = scope.setdefault(key, {'high': 0, 'pending_cycles': 0})
         if entry['high'] > 0:
             return False
-        entry.update(high=1, pending_cycles=0, last_seen=now)
+        entry.update(high=1, pending_cycles=0, last_seen=now, alerted=True)
         if recording_id is not None:
             entry['recording_id'] = recording_id
         return True
@@ -219,6 +223,24 @@ def motion_presence_key(detection: dict[str, Any]) -> str:
     """Use a separate presence entry for each motion zone."""
     zone = str(detection.get('zone_id') or detection.get('zone_name') or '').strip()
     return f'motion:{zone}' if zone else 'motion'
+
+
+def claim_first_alerts(camera_id: str, keys: set[str]) -> set[str]:
+    """Mark ``keys`` as alerted; return those on record that had not been.
+
+    Call with what matched an alert rule this cycle. Matching is what counts,
+    not delivery: an object seen outside the notify window does not alert later
+    just because the window opens while it is still in view.
+    """
+    first: set[str] = set()
+    with _state.live_event_presence_lock:
+        scope = _state.live_event_presence.get(camera_id) or {}
+        for key in keys:
+            entry = scope.get(key)
+            if entry is not None and not entry.get('alerted'):
+                entry['alerted'] = True
+                first.add(key)
+    return first
 
 
 def presence_unrecorded(camera_id: str, keys: set[str]) -> bool:

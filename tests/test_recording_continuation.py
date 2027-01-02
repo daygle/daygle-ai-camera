@@ -213,13 +213,13 @@ def _pipeline(tmp_path, monkeypatch, config, zones, box):
     return state, see, covered, clips
 
 
-def _zone(name, x, record):
+def _zone(name, x, record, alert=True):
     return {
         'id': name, 'name': name, 'x': x, 'y': 0, 'width': 0.5, 'height': 1,
         'monitor_motion': False, 'monitor_objects': True,
         'object_rules': [{
             'label': 'cat', 'enabled': True, 'record_on_detect': record, 'min_confidence': 0.5,
-            'alert_schedules': [{'push_enabled': True}],
+            'alert_schedules': [{'push_enabled': True}] if alert else [],
         }],
     }
 
@@ -267,3 +267,50 @@ def test_a_cat_first_seen_where_nothing_records_is_recorded_once_it_reaches_a_zo
     assert [a for a in state.database.alerts(limit=20) if a['event_id'] == entered] == [], 'the same cat: no second alert'
     assert see(6, CAT_RIGHT) is None
     assert len(clips) == 1
+
+
+def test_a_cat_first_seen_where_nothing_alerts_alerts_once_when_it_reaches_a_zone_that_does(tmp_path, monkeypatch):
+    """Already on record, so not a new object, but nobody was told about it."""
+    config = {'pre_event_seconds': 0, 'post_event_seconds': 30,
+              'extension_step_seconds': 30, 'max_clip_seconds': 300, 'continuous': False}
+    state, see, _covered, clips = _pipeline(
+        tmp_path, monkeypatch, config, [_zone('path', 0, True, alert=False), _zone('yard', 0.5, True)], CAT_LEFT)
+
+    def alerted():
+        return [row['event_id'] for row in state.database.alerts(limit=20)]
+
+    first = see(0)
+    assert first is not None and alerted() == []
+    assert see(2) is None
+    entered = see(4, CAT_RIGHT)
+    assert entered is not None and alerted() == [entered]
+    assert state.database.get_event(entered)['recording_id'] == state.database.get_event(first)['recording_id']
+    assert len(clips) == 1, 'the same visit stays in the same clip'
+    # Staying, or going back and forth, is still the same visit.
+    for at, where in ((6, CAT_RIGHT), (8, CAT_LEFT), (10, CAT_RIGHT)):
+        assert see(at, where) is None
+    assert alerted() == [entered]
+
+
+def test_a_cat_that_alerted_does_not_alert_again_in_the_next_alert_zone(tmp_path, monkeypatch):
+    config = {'pre_event_seconds': 0, 'post_event_seconds': 30,
+              'extension_step_seconds': 30, 'max_clip_seconds': 300, 'continuous': False}
+    state, see, _covered, _clips = _pipeline(
+        tmp_path, monkeypatch, config, [_zone('path', 0, True), _zone('yard', 0.5, True)], CAT_LEFT)
+    first = see(0)
+    assert see(2, CAT_RIGHT) is None
+    assert [row['event_id'] for row in state.database.alerts(limit=20)] == [first]
+
+
+def test_a_cat_covered_by_a_co_presence_alert_does_not_alert_when_the_cover_ends(tmp_path, monkeypatch):
+    config = {'pre_event_seconds': 0, 'post_event_seconds': 30,
+              'extension_step_seconds': 30, 'max_clip_seconds': 300, 'continuous': False}
+    state, see, _covered, _clips = _pipeline(
+        tmp_path, monkeypatch, config, [_zone('yard', 0, True)], CAT_LEFT)
+    monitor = _m().live_monitor
+    uncovered = monitor.suppress_co_presence_object_detections
+    monkeypatch.setattr(monitor, 'suppress_co_presence_object_detections', lambda _camera, _detections: [])
+    assert see(0) is not None
+    monkeypatch.setattr(monitor, 'suppress_co_presence_object_detections', uncovered)
+    assert see(2) is None
+    assert state.database.alerts(limit=20) == []

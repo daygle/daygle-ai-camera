@@ -153,6 +153,7 @@ from app.event_debounce import (
 from app.event_presence import (
     absence_seconds,
     bind_presence_recording,
+    claim_first_alerts,
     motion_presence_key,
     observe_presence,
     presence_keys,
@@ -2125,10 +2126,8 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # does not send two alerts. Only the AlertEngine's copy is filtered: the
     # same detections still count for presence (no delayed re-alert while the
     # object stays in view) and for recording.
-    triggered = _state.alerts.process(
-        suppress_co_presence_object_detections(camera_id, alert_detections),
-        rules=zone_rules,
-    )
+    _engine_detections = suppress_co_presence_object_detections(camera_id, alert_detections)
+    triggered = _state.alerts.process(_engine_detections, rules=zone_rules)
     # Zone-rule alerts lead ``triggered``; only those of NEW objects survive
     # the presence gate below (dwell and face alerts carry their own gating).
     _zone_alert_count = len(triggered)
@@ -2252,10 +2251,23 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
         camera_id, _presence_counts, absence=_presence_absence,
         recording_id=active_recording_id(camera_id), boxes=_presence_boxes,
     )
-    # Zone-rule alerts only for the objects that are new this cycle: a person
-    # walking into the cat's footage alerts for the person, not the cat again.
-    # A dwell's own zone-rule alert stays: it carries the dwell's email/push.
-    _alertable_labels = _presence_new | {
+    # An object can go on record where nothing alerts (a zone that only
+    # records) and reach an alert rule later in the same visit: that first match
+    # alerts, or the cat crossing from one zone to the next never would. What a
+    # co-presence alert covered this cycle counts as alerted.
+    _engine_ids = {id(_det) for _det in _engine_detections}
+    claim_first_alerts(camera_id, {
+        _presence_key_of.get(str(_det.get('label') or '').strip().lower(), '')
+        for _det in alert_detections if id(_det) not in _engine_ids
+    })
+    _first_alerts = claim_first_alerts(camera_id, {
+        _presence_key_of.get(str(_alert.get('label') or '').strip().lower(), '')
+        for _alert in triggered[:_zone_alert_count]
+    })
+    # Otherwise zone-rule alerts only for the objects that are new this cycle: a
+    # person walking into the cat's footage alerts for the person, not the cat
+    # again. A dwell's own zone-rule alert stays: it carries the dwell's email/push.
+    _alertable_labels = _presence_new | _first_alerts | {
         str(_dwell.get('label') or '').strip().lower() for _dwell in dwell_detections
     }
     # The alert engine reports one alert per matching detection, so two people
@@ -2282,7 +2294,7 @@ def process_live_stream_alerts(image: Any, frame: dict[str, Any], settings: dict
     # per still streak; faces went through the presence gate above), and face
     # recognition usually lands a cycle or two AFTER the event for the person
     # who walked in, so each gets its own event.
-    if not (_presence_new or dwell_detections or _unknown_face_alerts or _known_face_rule_alerts):
+    if not (_presence_new or _first_alerts or dwell_detections or _unknown_face_alerts or _known_face_rule_alerts):
         # Snapshot before extending: the extension retires a stale session itself.
         with _state.active_rtsp_recordings_lock:
             capture_blocked = (
